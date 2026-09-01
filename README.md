@@ -23,7 +23,7 @@ KylinMask 是一套**超高性能、低资源消耗、支持海量数据吞吐**
 │ FFI 标准适配层  kylinmask.h (C ABI: 入参/出参/错误码/批量)    │
 ├───────────────────────────────────────────────────────────┤
 │ 核心引擎层 (Rust)  SIMD扫描 · 预编译池 · 内存池 · 流式分片   │  (唯一算力层)
-└───────────────────────────────────────────────────────────┘
+└──────────────────────────────────────────────────────────┘
 ```
 
 **核心优化**
@@ -34,6 +34,22 @@ KylinMask 是一套**超高性能、低资源消耗、支持海量数据吞吐**
 - **无锁并发模型**：`Arc<CompiledRules>` 只读共享 + 线程本地缓冲，热路径零锁。
 
 ---
+
+## 环境准备 (Prerequisites)
+
+- **Rust** ≥ 1.74（`cargo` / `rustc`）— 核心以 Rust 编写，需本地工具链构建 `libkylinmask`。
+- 多语言 SDK 按需：Python 3.10+ / Node.js 20+ / Go 1.22+ / JDK 17+ / C++17 编译器。
+- 首次克隆后如需阅读工程文档，先按 `docs/references.md` 克隆中心文档仓 `kylin_app`。
+
+## 仓库结构 (Project Structure)
+
+| 路径 | 作用 |
+|------|------|
+| `core/` | Rust 脱敏内核 crate `kylinmask`：规则编译、引擎、流式、FFI、配置 |
+| `sdks/` | 多语言薄封装：`cpp/` `python/` `node/` `go/` `java/`（纯胶水，零算力） |
+| `configs/` | 默认规则配置 `default.json` 与示例 |
+| `docs/` | `references.md` 指针 + `engineering` / `production` 符号链接（指向中心仓 `kylin_app`） |
+| `.github/workflows/` | `ci.yml` / `release.yml` / `cleanup.yml`（GitHub Actions CI/CD） |
 
 ## 快速开始 (Rust)
 
@@ -122,6 +138,13 @@ cargo run --release --example bench
 产物位于 `target/release/`：`libkylinmask.{so,dylib,dll}`、`libkylinmask.a`、`kylinmask.rlib`。
 
 ---
+
+## 贡献 (Contributing)
+
+1. 从 `master` 切出功能分支；Gitee 为日常开发 `origin`，`git push origin master` 自动镜像到 GitHub（GitHub Actions 跑 CI）。
+2. 改动须附带测试：`cargo test --release` 与对应语言冒烟测试全绿方可提交。
+3. 架构 / 接口变更先读 `docs/references.md` 中的 `solution.md` / `core_module_design.md`，不要凭空改 C‑FFI 契约。
+4. 提交信息说明"为什么"，保持 surgical change；PR 合入后由 `task-implementer` 打 `pr-reviewed` 标签。
 
 ## 许可
 
