@@ -48,7 +48,7 @@ on `PATH`.)
 ## Expected output
 
 ```
-version: kylinmask/1.0.0
+version: kylinmask/1.1.0
 联系 13812345678 或 13900001111
 邮箱 a****@c.com
 卡号 621700********90123
