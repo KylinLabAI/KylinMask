@@ -1,0 +1,59 @@
+# AGENTS.md — KylinMask SDK
+
+Behavioral guidelines and repo instructions for AI agents working in this repo.
+
+## BLOCKING REQUIREMENT — READ THIS FIRST
+
+Before doing any work, your FIRST action MUST be to read [README.md](README.md)
+and [docs/references.md](docs/references.md). The engineering & production docs
+are symlinked from the centralized `kylin_app` doc repo
+(`kylin_app/draft/KylinMask/docs/{engineering,production}`); edit those
+canonical files, not copies. Do not skip this step.
+
+## Core Modules
+
+The SDK is a single Rust core (`kylinmask` crate) + a flat set of language
+wrappers. Module ownership (see `core_module_design.md` for contracts):
+
+- `core/src/rules.rs` — rule model + combined-regex compilation (`CompiledRules`).
+- `core/src/engine.rs` — `Engine` / `Masker`: single + batch masking.
+- `core/src/stream.rs` — `StreamMasker`: chunked streaming with overlap window.
+- `core/src/mask.rs` — `MaskStrategy` execution (keep_first/last, mask_char, …).
+- `core/src/ffi.rs` — C-ABI surface (`libkylinmask`): `kylinmask_*` functions,
+  error codes, string alloc/free owned by caller.
+- `core/src/config.rs` — JSON `Config` load + hot-reload.
+- `sdks/<lang>/` — thin glue only; **no compute** in any wrapper.
+
+## Skeleton Rules
+
+- **One compute layer.** All masking logic lives in `core/`. Wrappers are glue.
+- **Stable C-FFI.** The C ABI in `core/src/ffi.rs` is the contract; language
+  SDKs must not diverge in behavior — output must be byte-identical across
+  languages for the same input.
+- **No network, no telemetry.** The core never calls out; no PII leaves the process.
+- **No hardcoded secrets.** Config/keys are never embedded.
+- **Tests are a gate.** Every acceptance criterion has a test. `cargo test`
+  (unit + integration + FFI + doctest) and per-SDK smoke tests must be green.
+- **Docs are canonical in `kylin_app`.** This repo's `docs/engineering` and
+  `docs/production` are symlinks — do not commit resolved copies.
+- **Keep the brief's scope.** SDK only; no GUI, no productized compliance
+  reporting in this repo.
+
+## Common Commands
+
+```bash
+cargo build --release          # core + libkylinmask (.so/.dylib/.dll/.a/.rlib)
+cargo test --release           # unit + integration + FFI + doctest
+cargo run --release --example bench
+# Per-SDK smoke (see each sdks/<lang>/README.md)
+python3 sdks/python/test_kylinmask.py
+go test ./sdks/go/kylinmask
+node sdks/node/test/kylinmask.test.js   # after npm run build
+```
+
+## Editing Rules
+
+- Match existing Rust style; surgical changes only.
+- Update canonical docs in `kylin_app/draft/KylinMask/docs/` when behavior changes.
+- Do not modify generated `sdks/node/build/` artifacts by hand.
+- Write runtime/temp artifacts to `$TMPDIR`, never into the repo tree.

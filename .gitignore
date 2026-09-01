@@ -18,3 +18,7 @@ __pycache__/
 *.so
 *.dylib
 *.dll
+
+# canonical docs are symlinked from kylin_app (do not commit resolved copies)
+docs/engineering
+docs/production
