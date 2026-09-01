@@ -72,13 +72,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release
+      - name: Package into dist/
+        run: bash scripts/package.sh
       - uses: actions/upload-artifact@v4
         with:
           name: libkylinmask-${{ matrix.os }}
-          path: |
-            target/release/libkylinmask.so
-            target/release/libkylinmask.dylib
-            target/release/kylinmask.dll
-            target/release/libkylinmask.a
+          path: dist/packages/**
           if-no-files-found: ignore
