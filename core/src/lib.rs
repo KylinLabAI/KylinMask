@@ -10,7 +10,9 @@
 //! - Zero-copy, thread-local scratch buffers → lock-free concurrent masking.
 //! - Chunked streaming for TB-scale payloads without full in-memory load.
 //! - JSON-configurable rules with hot-reload (rebuild the engine, swap the Arc).
-//! - Built-in rules: phone, id-card, email, bank-card, IP (+ opt-in name/address).
+//! - Built-in rules: phone, id-card, email, bank-card, IP (+ opt-in
+//!   name/address) and opt-in secret rules (github/gitlab tokens, OpenAI /
+//!   Anthropic / AWS keys, SHA hex, URL credentials, api-key assignments).
 //!
 //! ## Example
 //! ```
@@ -29,8 +31,9 @@ pub mod ffi;
 pub mod masker;
 pub mod rules;
 pub mod stream;
+pub mod structured;
 
-pub use config::{builtin_rules, EngineConfig, MaskStrategyConfig, RuleConfig};
+pub use config::{builtin_rules, EngineConfig, MaskStrategyConfig, RuleConfig, StructuredConfig};
 pub use engine::{Engine, HitStats};
 pub use error::{MaskError, MaskErrorKind};
 pub use masker::MaskStrategy;
