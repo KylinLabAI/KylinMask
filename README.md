@@ -1,0 +1,128 @@
+# KylinMask — 高性能跨端文本脱敏 SDK 引擎
+
+> KylinMask‑SDK · 隶属于 KylinLab · 一款高性能原生文本脱敏内核组件
+
+KylinMask 是一套**超高性能、低资源消耗、支持海量数据吞吐**的通用文本脱敏引擎，用于手机号、身份证、邮箱、银行卡、IP、姓名、地址等敏感字段的高速遮蔽处理。核心采用 **Rust** 开发，通过 SIMD 字节扫描、预编译规则池、缓冲区复用、分块流式解析等手段，在极低资源占用下承接超大体积文本任务。
+
+- **单一算力层**：所有脱敏逻辑、性能优化、规则管理全部下沉至 Rust 内核。
+- **统一 C‑FFI**：对外导出标准 C 接口（`libkylinmask`），全语言、全终端调用结果 100% 一致。
+- **多语言轻量 SDK**：Rust / C++ / Go / Java / Python / Node‑TS 官方封装，薄胶水层、零算力开销。
+- **三种处理模式**：单条文本、批量数组、流式分片（TB 级、不占满内存）。
+- **JSON 可配置**：内置通用规则，支持自定义正则、自定义掩码、配置热更新。
+
+---
+
+## 架构
+
+```
+┌───────────────────────────────────────────────────────────┐
+│ 多端业务接入层 (服务端 / 桌面端 / 移动端 Android·iOS)        │
+├───────────────────────────────────────────────────────────┤
+│ 多语言轻量 SDK 层  Rust · C++ · Go · Java · Python · Node   │  (纯胶水, 零算力)
+├───────────────────────────────────────────────────────────┤
+│ FFI 标准适配层  kylinmask.h (C ABI: 入参/出参/错误码/批量)    │
+├───────────────────────────────────────────────────────────┤
+│ 核心引擎层 (Rust)  SIMD扫描 · 预编译池 · 内存池 · 流式分片   │  (唯一算力层)
+└───────────────────────────────────────────────────────────┘
+```
+
+**核心优化**
+- **SIMD 字节级扫描**：组合正则的预过滤阶段由正则引擎的 SIMD 前缀加速器完成，远胜逐字符遍历。
+- **预编译规则池**：启动时一次性编译全部规则为单一组合正则，运行时零编译开销。
+- **内存池 + 零拷贝**：线程本地可复用缓冲区，避免频繁堆分配与冗余拷贝。
+- **流式分片处理**：超大文本分块处理，过载窗口保留尾片以跨块命中敏感串，支持 TB 级数据。
+- **无锁并发模型**：`Arc<CompiledRules>` 只读共享 + 线程本地缓冲，热路径零锁。
+
+---
+
+## 快速开始 (Rust)
+
+```toml
+[dependencies]
+kylinmask = "1.0"
+```
+
+```rust
+use kylinmask::Engine;
+
+let eng = Engine::default();
+let out = eng.mask_text("联系 13812345678 或 alice@a.com");
+assert!(out.contains("138****5678"));
+assert!(out.contains("a****@a.com"));
+```
+
+## 多语言 SDK
+
+| 语言 | 目录 | 状态 | 接入方式 |
+|------|------|------|----------|
+| Rust | `core/` (crate `kylinmask`) | ✅ 已验证 | 原生零开销 API |
+| C++ | `sdks/cpp/` | ✅ 已验证 | 头文件 + 链接 `libkylinmask` |
+| Python | `sdks/python/` | ✅ 已验证 | `ctypes` 加载动态库 |
+| Node‑TS | `sdks/node/` | ✅ 已验证 | NAPI 原生插件 (`npm run build`) |
+| Go | `sdks/go/` | 📦 源码就绪 | `cgo` 链接 `libkylinmask` |
+| Java | `sdks/java/` | 📦 源码就绪 | JNA 加载 `libkylinmask` |
+
+> ✅ 已验证 = 本仓库 CI 与本地冒烟测试通过；📦 源码就绪 = 源码完整、提供构建说明（运行需对应工具链）。
+
+各语言示例见对应目录的 `README.md` / `test_*.{py,go,java,js}`。
+
+---
+
+## 内置脱敏规则
+
+| 规则 | 默认 | 示例输入 → 输出 |
+|------|------|----------------|
+| 手机号 phone | ✅ | `13812345678` → `138****5678` |
+| 身份证 idcard | ✅ | `11010519900307123X` → `110105********123X` |
+| 邮箱 email | ✅ | `alice@a.com` → `a****@a.com` |
+| 银行卡 bankcard | ✅ | `6217001234567890123` → `**************0123` |
+| IP ip | ✅ | `192.168.1.100` → `***.***.*.***` |
+| 姓名 name | 可选 | 需在配置中启用 |
+| 住址 address | 可选 | 需在配置中启用 |
+
+---
+
+## 配置 (JSON)
+
+默认配置（`configs/default.json`）启用全部内置规则：
+
+```json
+{ "include_builtin": true, "rules": [] }
+```
+
+自定义规则示例（关闭内置、只屏蔽关键词）：
+
+```json
+{
+  "include_builtin": false,
+  "rules": [
+    { "name": "word", "pattern": "SECRET",
+      "strategy": { "keep_first": 0, "keep_last": 0, "mask_char": "#", "mask_len": 6 } }
+  ]
+}
+```
+
+`strategy` 字段：`keep_first` / `keep_last`（保留首尾位数）、`mask_char`（占位符）、
+`mask_len`（`0`=自动按长度计算）、`mask_digits_only`（仅遮蔽数字串、保留分隔符）、
+`preserve_from`（从某字符起原样保留，如邮箱 `@` 之后的域名）。
+
+---
+
+## 构建
+
+```bash
+# 核心 + C 动态库 (.so/.dylib/.dll) + 静态库 (.a)
+cargo build --release
+# 测试 (Rust 单元/集成 + FFI + doctest)
+cargo test --release
+# 压测
+cargo run --release --example bench
+```
+
+产物位于 `target/release/`：`libkylinmask.{so,dylib,dll}`、`libkylinmask.a`、`kylinmask.rlib`。
+
+---
+
+## 许可
+
+[MIT](./LICENSE) © 2026 KylinLab

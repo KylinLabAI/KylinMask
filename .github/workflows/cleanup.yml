@@ -1,0 +1,27 @@
+name: Cleanup Prereleases
+
+# After an official release is published, remove stale prerelease/test packages
+# so only the latest production release remains prominent.
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const releases = await github.rest.repos.listReleases({ owner, repo, per_page: 100 });
+            for (const r of releases.data) {
+              if (r.prerelease && r.tag_name.startsWith('test-')) {
+                await github.rest.repos.deleteRelease({ owner, repo, release_id: r.id });
+                try { await github.rest.git.deleteRef({ owner, repo, ref: `tags/${r.tag_name}` }); } catch (e) {}
+              }
+            }

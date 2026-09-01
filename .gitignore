@@ -1,0 +1,20 @@
+# Rust
+/target
+**/target
+Cargo.lock
+
+# Node
+sdks/node/node_modules
+sdks/node/dist
+sdks/node/build
+
+# Python
+__pycache__/
+*.pyc
+
+# Build artifacts
+*.o
+*.a
+*.so
+*.dylib
+*.dll

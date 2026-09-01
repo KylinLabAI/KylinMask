@@ -1,0 +1,26 @@
+{
+  "name": "@kylinlab/kylinmask",
+  "version": "1.0.0",
+  "description": "KylinMask Node.js / TypeScript SDK — high-performance native text masking (NAPI addon)",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "type": "module",
+  "files": ["dist", "build/Release/kylinmask.node", "native", "binding.gyp"],
+  "scripts": {
+    "build:native": "node-gyp rebuild",
+    "build:ts": "tsc -p tsconfig.json",
+    "build": "npm run build:native && npm run build:ts",
+    "test": "node test/kylinmask.test.js"
+  },
+  "keywords": ["masking", "pii", "desensitization", "privacy", "native", "napi"],
+  "license": "MIT",
+  "dependencies": {
+    "node-addon-api": "^8.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "node-gyp": "^10.0.0",
+    "typescript": "^5.4.0"
+  },
+  "gypfile": true
+}
