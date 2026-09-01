@@ -4,9 +4,9 @@
 Cargo.lock
 
 # Node
-sdks/node/node_modules
-sdks/node/dist
-sdks/node/build
+wrappers/node/node_modules
+wrappers/node/dist
+wrappers/node/build
 
 # Python
 __pycache__/

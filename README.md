@@ -46,7 +46,7 @@ KylinMask 是一套**超高性能、低资源消耗、支持海量数据吞吐**
 | 路径 | 作用 |
 |------|------|
 | `core/` | Rust 脱敏内核 crate `kylinmask`：规则编译、引擎、流式、FFI、配置 |
-| `sdks/` | 多语言薄封装：`cpp/` `python/` `node/` `go/` `java/`（纯胶水，零算力） |
+| `wrappers/` | 多语言薄封装：`cpp/` `python/` `node/` `go/` `java/`（纯胶水，零算力） |
 | `configs/` | 默认规则配置 `default.json` 与示例 |
 | `docs/` | `references.md` 指针 + `engineering` / `production` 符号链接（指向中心仓 `kylin_app`） |
 | `.github/workflows/` | `ci.yml` / `release.yml` / `cleanup.yml`（GitHub Actions CI/CD） |
@@ -72,11 +72,11 @@ assert!(out.contains("a****@a.com"));
 | 语言 | 目录 | 状态 | 接入方式 |
 |------|------|------|----------|
 | Rust | `core/` (crate `kylinmask`) | ✅ 已验证 | 原生零开销 API |
-| C++ | `sdks/cpp/` | ✅ 已验证 | 头文件 + 链接 `libkylinmask` |
-| Python | `sdks/python/` | ✅ 已验证 | `ctypes` 加载动态库 |
-| Node‑TS | `sdks/node/` | ✅ 已验证 | NAPI 原生插件 (`npm run build`) |
-| Go | `sdks/go/` | 📦 源码就绪 | `cgo` 链接 `libkylinmask` |
-| Java | `sdks/java/` | 📦 源码就绪 | JNA 加载 `libkylinmask` |
+| C++ | `wrappers/cpp/` | ✅ 已验证 | 头文件 + 链接 `libkylinmask` |
+| Python | `wrappers/python/` | ✅ 已验证 | `ctypes` 加载动态库 |
+| Node‑TS | `wrappers/node/` | ✅ 已验证 | NAPI 原生插件 (`npm run build`) |
+| Go | `wrappers/go/` | 📦 源码就绪 | `cgo` 链接 `libkylinmask` |
+| Java | `wrappers/java/` | 📦 源码就绪 | JNA 加载 `libkylinmask` |
 
 > ✅ 已验证 = 本仓库 CI 与本地冒烟测试通过；📦 源码就绪 = 源码完整、提供构建说明（运行需对应工具链）。
 

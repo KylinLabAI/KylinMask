@@ -49,15 +49,15 @@ jobs:
       - name: C++ SDK
         run: |
           sudo apt-get update && sudo apt-get install -y g++
-          g++ -std=c++17 -I sdks/cpp/include -I core/include sdks/cpp/test.cpp \
+          g++ -std=c++17 -I wrappers/cpp/include -I core/include wrappers/cpp/test.cpp \
               -L target/release -lkylinmask -o /tmp/kylinmask_cpp_test
           LD_LIBRARY_PATH=target/release /tmp/kylinmask_cpp_test
       - name: Python SDK
         run: |
           python3 -m pip install --quiet pytest || true
-          python3 sdks/python/test_kylinmask.py
+          python3 wrappers/python/test_kylinmask.py
       - name: Node SDK
-        working-directory: sdks/node
+        working-directory: wrappers/node
         run: |
           npm install
           npm run build
