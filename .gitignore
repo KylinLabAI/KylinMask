@@ -22,3 +22,9 @@ __pycache__/
 # canonical docs are symlinked from kylin_app (do not commit resolved copies)
 docs/engineering
 docs/production
+
+# SDK build artifacts (repo-skeleton-creator SDK contract)
+dist/packages/
+dist/build/
+dist/out/
+build/
