@@ -1,0 +1,12 @@
+[package]
+name = "core_only_rust"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Standalone demo crate — deliberately NOT a member of the repo workspace.
+[workspace]
+
+[dependencies]
+kylinmask = { path = "../../core" }
