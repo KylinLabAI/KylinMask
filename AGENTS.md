@@ -40,7 +40,7 @@ wrappers. Module ownership (see `core_module_design.md` for contracts):
 - `core/src/mask.rs` — `MaskStrategy` execution (keep_first/last, mask_char, …).
 - `core/src/ffi.rs` — C-ABI surface (`libkylinmask`): `kylinmask_*` functions, error codes.
 - `core/src/config.rs` — JSON `Config` load + hot-reload.
-- `sdks/<lang>/` — thin glue only; **no compute** in any wrapper.
+- `wrappers/<lang>/` — thin glue only; **no compute** in any wrapper.
 
 ## Skeleton Rules
 
@@ -56,12 +56,12 @@ wrappers. Module ownership (see `core_module_design.md` for contracts):
 
 - Match existing Rust style; surgical changes only.
 - Update canonical docs in `kylin_app/draft/KylinMask/docs/` when behavior changes.
-- Do not modify generated `sdks/node/build/` artifacts by hand.
+- Do not modify generated `wrappers/node/build/` artifacts by hand.
 
 ## Quality Bar
 
 - `cargo test --release` green (unit + integration + FFI + doctest).
-- Per-SDK smoke tests green: `python3 sdks/python/test_kylinmask.py`, `go test ./sdks/go/kylinmask`, `node sdks/node/test/kylinmask.test.js` (after `npm run build`).
+- Per-SDK smoke tests green: `python3 wrappers/python/test_kylinmask.py`, `go test ./wrappers/go/kylinmask`, `node wrappers/node/test/kylinmask.test.js` (after `npm run build`).
 - `cargo clippy` clean; `cargo fmt --check` passes.
 - No compute leaks into a wrapper; FFI output byte-identical across languages.
 
@@ -81,8 +81,8 @@ into the repo tree:
 cargo build --release          # core + libkylinmask (.so/.dylib/.dll/.a/.rlib)
 cargo test --release           # unit + integration + FFI + doctest
 cargo run --release --example bench
-# Per-SDK smoke (see each sdks/<lang>/README.md)
-python3 sdks/python/test_kylinmask.py
-go test ./sdks/go/kylinmask
-node sdks/node/test/kylinmask.test.js   # after npm run build
+# Per-SDK smoke (see each wrappers/<lang>/README.md)
+python3 wrappers/python/test_kylinmask.py
+go test ./wrappers/go/kylinmask
+node wrappers/node/test/kylinmask.test.js   # after npm run build
 ```
