@@ -1,0 +1,51 @@
+{
+  "profile": "builtin-v1",
+  "description": "Canonical cross-language conformance fixtures. Golden outputs seeded from the Rust core 1.0.0 (Engine::default() + the custom config in case `custom_word_rule`). Every language wrapper must produce byte-identical output for the same input — see test/README.md.",
+  "cases": [
+    {
+      "name": "phone_keep_head_tail",
+      "input": "联系 13812345678 或 13900001111",
+      "expected": "联系 138****5678 或 139****1111"
+    },
+    {
+      "name": "idcard_keep_first6_last4",
+      "input": "身份证 11010519900307123X 已验证",
+      "expected": "身份证 110105********123X 已验证"
+    },
+    {
+      "name": "email_preserve_domain",
+      "input": "邮箱 alice.bob@example.com 收到",
+      "expected": "邮箱 a****@example.com 收到"
+    },
+    {
+      "name": "bankcard_keep_last4",
+      "input": "卡号 6217001234567890123 支付",
+      "expected": "卡号 621700********90123 支付"
+    },
+    {
+      "name": "ip_mask_digits_only",
+      "input": "来自 192.168.1.100 的请求",
+      "expected": "来自 ***.***.*.*** 的请求"
+    },
+    {
+      "name": "combined_phone_email",
+      "input": "电话13812345678 邮箱a@b.com",
+      "expected": "电话138****5678 邮箱a****@b.com"
+    },
+    {
+      "name": "custom_word_rule",
+      "config": {
+        "include_builtin": false,
+        "rules": [
+          {
+            "name": "word",
+            "pattern": "SECRET",
+            "strategy": { "keep_first": 0, "keep_last": 0, "mask_char": "#", "mask_len": 6 }
+          }
+        ]
+      },
+      "input": "this is SECRET data",
+      "expected": "this is ###### data"
+    }
+  ]
+}
