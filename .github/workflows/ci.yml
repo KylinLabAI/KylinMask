@@ -66,6 +66,13 @@ jobs:
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
         run: python3 test/runners/conformance.py --lang python --lang node
+      - name: Examples (core_only_rust + cpp_with_core)
+        run: |
+          cargo run --quiet --manifest-path examples/core_only_rust/Cargo.toml
+          bash scripts/package.sh
+          g++ -std=c++17 examples/cpp_with_core/main.cpp -o /tmp/cpp_with_core \
+              -I dist/packages/include -L dist/packages/lib -lkylinmask
+          LD_LIBRARY_PATH=dist/packages/lib /tmp/cpp_with_core
 
   artifact:
     name: Upload shared libs
