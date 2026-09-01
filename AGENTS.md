@@ -45,7 +45,7 @@ wrappers. Module ownership (see `core_module_design.md` for contracts):
 ## Skeleton Rules
 
 - **One compute layer.** All masking logic lives in `core/`. Wrappers are glue.
-- **Stable C-FFI.** The C ABI in `core/src/ffi.rs` is the contract; wrapper output must be byte-identical across languages for the same input.
+- **Stable C-FFI.** The C ABI in `core/src/ffi.rs` is the contract; wrapper output must be byte-identical across languages for the same input — enforced by the centralized conformance suite in `test/` (`fixtures/cases.json` + `runners/`).
 - **No network, no telemetry.** The core never calls out; no PII leaves the process.
 - **No hardcoded secrets.** Config/keys are never embedded.
 - **Tests are a gate.** Every acceptance criterion has a test. `cargo test` (unit + integration + FFI + doctest) and per-SDK smoke tests must be green.
@@ -62,6 +62,7 @@ wrappers. Module ownership (see `core_module_design.md` for contracts):
 
 - `cargo test --release` green (unit + integration + FFI + doctest).
 - Per-SDK smoke tests green: `python3 wrappers/python/test_kylinmask.py`, `go test ./wrappers/go/kylinmask`, `node wrappers/node/test/kylinmask.test.js` (after `npm run build`).
+- Cross-language conformance green: `python3 test/runners/conformance.py --lang python --lang node` (see `test/README.md`).
 - `cargo clippy` clean; `cargo fmt --check` passes.
 - No compute leaks into a wrapper; FFI output byte-identical across languages.
 
@@ -85,4 +86,8 @@ cargo run --release --example bench
 python3 wrappers/python/test_kylinmask.py
 go test ./wrappers/go/kylinmask
 node wrappers/node/test/kylinmask.test.js   # after npm run build
+# Cross-language conformance (byte-identical golden fixtures)
+python3 test/runners/conformance.py --lang python --lang node
+# Stage distributable libs + headers into dist/packages/{lib,include}
+bash scripts/package.sh        # (Windows: pwsh scripts/package.ps1)
 ```

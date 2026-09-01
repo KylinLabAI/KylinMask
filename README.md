@@ -47,7 +47,11 @@ KylinMask 是一套**超高性能、低资源消耗、支持海量数据吞吐**
 |------|------|
 | `core/` | Rust 脱敏内核 crate `kylinmask`：规则编译、引擎、流式、FFI、配置 |
 | `wrappers/` | 多语言薄封装：`cpp/` `python/` `node/` `go/` `java/`（纯胶水，零算力） |
+| `test/` | 集中式跨语言一致性测试：`fixtures/cases.json` 金标准 + `runners/` 各语言 runner |
+| `examples/` | 最小可运行示例：`core_only_rust/`（Rust path 依赖）、`cpp_with_core/`（链接 `dist/packages/` 预编译库） |
 | `configs/` | 默认规则配置 `default.json` 与示例 |
+| `dist/` | 分发根目录：`scripts/package.sh` 将库与头文件暂存至 `dist/packages/{lib,include}`（不提交） |
+| `scripts/` | 工程/打包脚本（`package.sh` / `package.ps1`） |
 | `docs/` | `references.md` 指针 + `engineering` / `production` 符号链接（指向中心仓 `kylin_app`） |
 | `.github/workflows/` | `ci.yml` / `release.yml` / `cleanup.yml`（GitHub Actions CI/CD） |
 
@@ -55,7 +59,7 @@ KylinMask 是一套**超高性能、低资源消耗、支持海量数据吞吐**
 
 ```toml
 [dependencies]
-kylinmask = "1.0"
+kylinmask = "1.1"
 ```
 
 ```rust
@@ -80,7 +84,8 @@ assert!(out.contains("a****@a.com"));
 
 > ✅ 已验证 = 本仓库 CI 与本地冒烟测试通过；📦 源码就绪 = 源码完整、提供构建说明（运行需对应工具链）。
 
-各语言示例见对应目录的 `README.md` / `test_*.{py,go,java,js}`。
+各语言示例见对应目录的 `README.md` / `test_*.{py,go,java,js}`；跨语言字节级一致的
+金标准用例与 runner 见 `test/README.md`；最小集成示例见 `examples/`。
 
 ---
 
