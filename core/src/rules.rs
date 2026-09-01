@@ -32,8 +32,9 @@ impl CompiledRules {
         }
 
         if pattern.is_empty() {
-            // Guarantee a compilable, never-matching pattern.
-            pattern.push_str("$(?!)"); // matches nothing
+            // Guarantee a compilable, never-matching pattern (the regex crate
+            // rejects look-around, so `$!?` tricks are not usable here).
+            pattern.push_str("[^\\s\\S]");
         }
 
         let regex = Regex::new(&pattern)?;

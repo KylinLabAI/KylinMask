@@ -72,6 +72,70 @@ pub struct RuleConfig {
     pub strategy: MaskStrategyConfig,
 }
 
+/// Structured (key-based) masking configuration — the log-sink redaction mode.
+///
+/// When present on an [`EngineConfig`], [`Engine::mask_structured`] walks a
+/// JSON value and replaces the value of every object key whose lowercased name
+/// appears in `key_denylist` with `value_mask` (default `"***"`), recursively.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct StructuredConfig {
+    /// Lowercased key names whose values must be masked.
+    #[serde(default)]
+    pub key_denylist: Vec<String>,
+    /// Replacement inserted for denied values.
+    #[serde(default = "default_value_mask")]
+    pub value_mask: String,
+    /// Maximum recursion depth; beyond it values are passed through unchanged.
+    #[serde(default = "default_max_depth")]
+    pub max_depth: usize,
+}
+
+fn default_value_mask() -> String {
+    "***".to_string()
+}
+fn default_max_depth() -> usize {
+    64
+}
+
+impl Default for StructuredConfig {
+    fn default() -> Self {
+        Self {
+            key_denylist: Vec::new(),
+            value_mask: default_value_mask(),
+            max_depth: default_max_depth(),
+        }
+    }
+}
+
+impl StructuredConfig {
+    /// The workspace unified-logger deny list (contract §6.3).
+    pub fn logger_denylist() -> Vec<String> {
+        [
+            "password",
+            "token",
+            "authorization",
+            "secret",
+            "cookie",
+            "ssn",
+            "id_card",
+            "phone",
+            "email",
+            "api_key",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    }
+
+    /// Structured config for the `logger-v1` profile.
+    pub fn logger_v1() -> Self {
+        Self {
+            key_denylist: Self::logger_denylist(),
+            ..Default::default()
+        }
+    }
+}
+
 /// Top-level engine configuration.
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 pub struct EngineConfig {
@@ -82,6 +146,9 @@ pub struct EngineConfig {
     /// Whether to prepend the built-in rule set before user rules. Default true.
     #[serde(default = "default_true")]
     pub include_builtin: bool,
+    /// Optional structured (key-based) masking mode. Absent = disabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structured: Option<StructuredConfig>,
 }
 
 /// Built-in rule set covering common PII fields. Some broad/optional rules
@@ -118,6 +185,40 @@ pub fn builtin_rules() -> Vec<RuleConfig> {
         r("address", false, r"\p{Han}{1,7}(?:省|市|区|县|路|街|巷|号|栋|幢|单元|室|大厦|广场)", MaskStrategyConfig {
             keep_first: 0, keep_last: 0, mask_char: '*', mask_len: 6, ..Default::default()
         }),
+        // Secret/token rules (opt-in; regexes adopted from the JinJinXia
+        // desensitize crate so patterns stay single-sourced across the
+        // workspace). Disabled by default to keep the default engine
+        // byte-compatible for existing consumers.
+        r("github_token", false, r"\b(?:gh[pousr]|github_pat)_[A-Za-z0-9]{20,}\b", MaskStrategyConfig {
+            keep_first: 4, keep_last: 4, mask_char: '*', mask_len: 0, ..Default::default()
+        }),
+        r("gitlab_token", false, r"\bglpat-[A-Za-z0-9_-]{20,}\b", MaskStrategyConfig {
+            keep_first: 4, keep_last: 4, mask_char: '*', mask_len: 0, ..Default::default()
+        }),
+        r("openai_key", false, r"\bsk-[A-Za-z0-9]{20,}\b", MaskStrategyConfig {
+            keep_first: 4, keep_last: 4, mask_char: '*', mask_len: 0, ..Default::default()
+        }),
+        r("anthropic_key", false, r"\bsk-ant-[A-Za-z0-9_-]{20,}\b", MaskStrategyConfig {
+            keep_first: 4, keep_last: 4, mask_char: '*', mask_len: 0, ..Default::default()
+        }),
+        r("aws_access_key", false, r"\bAKIA[0-9A-Z]{16}\b", MaskStrategyConfig {
+            keep_first: 4, keep_last: 4, mask_char: '*', mask_len: 0, ..Default::default()
+        }),
+        r("sha_hex", false, r"\b[0-9a-f]{40,64}\b", MaskStrategyConfig {
+            keep_first: 6, keep_last: 0, mask_char: '*', mask_len: 0, ..Default::default()
+        }),
+        // `scheme://user:pass@` — the combined regex keeps `://` (3 chars) and
+        // the trailing `@` (1 char); everything between is masked, so both the
+        // userinfo and password are hidden: `https://****@host`.
+        r("url_credentials", false, r"://[^:/@\s]+:[^@/\s]+@", MaskStrategyConfig {
+            keep_first: 3, keep_last: 1, mask_char: '*', mask_len: 0, ..Default::default()
+        }),
+        // `api_key: <value>` / `bearer <value>` assignments — the whole
+        // assignment (keyword + separator + value) is masked because the
+        // whole-match strategy model cannot keep a variable-length keyword.
+        r("api_key_assign", false, r#"(?i)\b(?:api[_-]?key|bearer)\b["']?\s*[:=]\s*["']?[A-Za-z0-9._\-]{8,}"#, MaskStrategyConfig {
+            keep_first: 0, keep_last: 0, mask_char: '*', mask_len: 0, ..Default::default()
+        }),
     ]
 }
 
@@ -127,6 +228,34 @@ impl EngineConfig {
         let mut c = EngineConfig::default();
         c.include_builtin = true;
         c
+    }
+
+    /// `logger-v1` profile: sink-level key-denylist redaction only (unified
+    /// logger contract §6.3). No content rules — callers layer their own.
+    pub fn logger_v1() -> Self {
+        EngineConfig {
+            include_builtin: false,
+            structured: Some(StructuredConfig::logger_v1()),
+            ..EngineConfig::default()
+        }
+    }
+
+    /// `lite` profile: the three highest-value PII content rules only
+    /// (phone, idcard, email) — for size/latency-constrained targets.
+    pub fn lite() -> Self {
+        let keep = |name: &str| {
+            let mut r = builtin_rules()
+                .into_iter()
+                .find(|rule| rule.name == name)
+                .unwrap_or_else(|| panic!("builtin rule {name} must exist"));
+            r.enabled = true;
+            r
+        };
+        EngineConfig {
+            include_builtin: false,
+            rules: vec![keep("phone"), keep("idcard"), keep("email")],
+            ..EngineConfig::default()
+        }
     }
 
     /// Parse a config from a JSON string.

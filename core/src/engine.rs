@@ -1,10 +1,12 @@
 //! The masking engine — the single compute layer.
 
 use crate::buffer::with_scratch;
-use crate::config::EngineConfig;
+use crate::config::{EngineConfig, StructuredConfig};
 use crate::error::MaskError;
 use crate::rules::CompiledRules;
 use crate::stream::StreamMasker;
+use crate::structured;
+use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -37,6 +39,7 @@ impl HitStats {
 pub struct Engine {
     rules: Arc<CompiledRules>,
     stats: Arc<HitStats>,
+    structured: Option<StructuredConfig>,
 }
 
 impl Engine {
@@ -49,7 +52,7 @@ impl Engine {
     pub fn from_config(cfg: &EngineConfig) -> Result<Self, MaskError> {
         let rules = Arc::new(CompiledRules::from_config(cfg)?);
         let stats = HitStats::new(rules.names.clone());
-        Ok(Self { rules, stats })
+        Ok(Self { rules, stats, structured: cfg.structured.clone() })
     }
 
     /// Build an engine from a JSON config string.
@@ -110,6 +113,27 @@ impl Engine {
     /// Mask a single text string.
     pub fn mask_text(&self, text: &str) -> String {
         self.mask_bytes(text.as_bytes())
+    }
+
+    /// Structured (key-based) masking of a JSON value. Returns the input
+    /// unchanged when no structured config is present on the engine.
+    pub fn mask_structured(&self, value: &Value) -> Value {
+        match &self.structured {
+            Some(cfg) => structured::mask_value(value, cfg),
+            None => value.clone(),
+        }
+    }
+
+    /// Structured (key-based) masking of a JSON string.
+    ///
+    /// When structured mode is active, errors with
+    /// [`MaskErrorKind::InvalidArg`] if `json` is not valid JSON. Without a
+    /// structured config the input is returned unchanged (no parse).
+    pub fn mask_json_str(&self, json: &str) -> Result<String, MaskError> {
+        match &self.structured {
+            Some(cfg) => structured::mask_json_str(json, cfg),
+            None => Ok(json.to_string()),
+        }
     }
 
     /// Mask a batch of texts.
