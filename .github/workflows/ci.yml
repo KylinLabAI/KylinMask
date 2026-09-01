@@ -62,6 +62,10 @@ jobs:
           npm install
           npm run build
           LD_LIBRARY_PATH=../../target/release node test/kylinmask.test.js
+      - name: Cross-language conformance
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
+        run: python3 test/runners/conformance.py --lang python --lang node
 
   artifact:
     name: Upload shared libs
