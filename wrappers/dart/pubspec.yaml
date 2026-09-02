@@ -1,0 +1,18 @@
+name: kylinmask
+description: >-
+  KylinMask — cross-language data-masking SDK. Dart FFI binding over the
+  C-FFI core (libkylinmask) with a pure-Dart fallback engine (structured
+  key-denylist masking + PII content subset) for platforms without the
+  native library.
+version: 1.1.0
+homepage: https://gitee.com/KylinLab/KylinMask
+repository: https://gitee.com/KylinLab/KylinMask
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  ffi: ^2.1.0
+
+dev_dependencies:
+  test: ^1.25.0
