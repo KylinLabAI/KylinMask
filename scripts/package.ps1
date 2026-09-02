@@ -33,6 +33,9 @@ foreach ($name in $libNames) {
 }
 
 Copy-Item (Join-Path $RepoRoot "core\include\kylinmask.h") $IncludeDir
+# C++ wrapper header — C++ consumers (e.g. KylinOCR's unified logger) include
+# <kylinmask.hpp>, so the artifact must ship it alongside the C header.
+Copy-Item (Join-Path $RepoRoot "wrappers\cpp\include\kylinmask.hpp") $IncludeDir
 
 # 3) Summary.
 Write-Host ""

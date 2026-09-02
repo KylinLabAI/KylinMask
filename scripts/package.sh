@@ -40,6 +40,9 @@ done
 shopt -u nullglob
 
 cp "$REPO_ROOT/core/include/kylinmask.h" "$INCLUDE_DIR/"
+# C++ wrapper header — C++ consumers (e.g. KylinOCR's unified logger) include
+# <kylinmask.hpp>, so the artifact must ship it alongside the C header.
+cp "$REPO_ROOT/wrappers/cpp/include/kylinmask.hpp" "$INCLUDE_DIR/"
 
 # 3) Summary.
 echo
