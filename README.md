@@ -46,7 +46,7 @@ KylinMask 是一套**超高性能、低资源消耗、支持海量数据吞吐**
 | 路径 | 作用 |
 |------|------|
 | `core/` | Rust 脱敏内核 crate `kylinmask`：规则编译、引擎、流式、FFI、配置 |
-| `wrappers/` | 多语言薄封装：`cpp/` `python/` `node/` `go/` `java/` `swift/` `kotlin/` `dart/`（纯胶水，零算力） |
+| `wrappers/` | 多语言薄封装：`cpp/` `python/` `node/` `go/` `java/` `swift/` `kotlin/` `dart/` `js-lite/`（纯胶水，零算力） |
 | `test/` | 集中式跨语言一致性测试：`fixtures/cases.json` 金标准 + `runners/` 各语言 runner |
 | `examples/` | 最小可运行示例：`core_only_rust/`（Rust path 依赖）、`cpp_with_core/`（链接 `dist/packages/` 预编译库） |
 | `configs/` | 默认规则配置 `default.json` 与示例 |
@@ -84,6 +84,7 @@ assert!(out.contains("a****@a.com"));
 | Swift | `wrappers/swift/` | ✅ 已验证 | SPM 包，C-FFI (`CKylinMask`) |
 | Kotlin | `wrappers/kotlin/` | ✅ 已验证 | Kotlin facade + JNA（Java SDK 复用） |
 | Dart | `wrappers/dart/` | ✅ 已验证 | `dart:ffi` 加载 `libkylinmask`，无原生库时纯 Dart fallback |
+| JS‑lite | `wrappers/js-lite/` | ✅ 已验证 | 纯 JS ESM 回退引擎（浏览器 / Electron / 小程序，零依赖） |
 
 > ✅ 已验证 = 本仓库 CI 与本地冒烟测试通过；📦 源码就绪 = 源码完整、提供构建说明（运行需对应工具链）。
 
