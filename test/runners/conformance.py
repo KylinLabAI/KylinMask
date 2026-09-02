@@ -14,6 +14,8 @@ Languages:
             cd wrappers/node && npm install && npm run build).
     dart    runs wrappers/dart/tool/conformance_runner.dart via `dart run`
             from wrappers/dart (run `cd wrappers/dart && dart pub get` first).
+    js-lite runs test/runners/jslite_runner.mjs via `node` (zero-dependency
+            pure-JS engine, no build step).
 
 Exit code 0 = all cases byte-identical for every requested language.
 """
@@ -81,7 +83,21 @@ def run_dart(cases: list[dict]) -> list[str]:
     return json.loads(stdout)
 
 
-RUNNERS = {"python": run_python, "node": run_node, "dart": run_dart}
+def run_jslite(cases: list[dict]) -> list[str]:
+    runner = REPO_ROOT / "test" / "runners" / "jslite_runner.mjs"
+    proc = subprocess.run(
+        ["node", str(runner), str(FIXTURES)],
+        capture_output=True,
+        cwd=REPO_ROOT,
+    )
+    stdout = proc.stdout.decode("utf-8", errors="replace")
+    stderr = proc.stderr.decode("utf-8", errors="replace")
+    if proc.returncode != 0:
+        raise RuntimeError(f"js-lite runner failed (exit {proc.returncode}): {stderr}")
+    return json.loads(stdout)
+
+
+RUNNERS = {"python": run_python, "node": run_node, "dart": run_dart, "js-lite": run_jslite}
 
 
 def main() -> int:

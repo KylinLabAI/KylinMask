@@ -70,10 +70,13 @@ jobs:
         run: |
           dart pub get
           dart test
+      - name: JS-lite fallback SDK
+        working-directory: wrappers/js-lite
+        run: npm test
       - name: Cross-language conformance
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
-        run: python3 test/runners/conformance.py --lang python --lang node --lang dart
+        run: python3 test/runners/conformance.py --lang python --lang node --lang dart --lang js-lite
       - name: Kotlin SDK (Java facade)
         working-directory: wrappers/kotlin
         env:

@@ -1,0 +1,27 @@
+{
+  "name": "@kylinlab/kylinmask-lite",
+  "version": "1.1.0",
+  "description": "KylinMask pure-JS fallback engine — structured + builtin PII masking for browsers, Electron and WeChat miniprograms (no native library or WASM required)",
+  "main": "lib/engine.js",
+  "type": "module",
+  "exports": {
+    ".": "./lib/engine.js"
+  },
+  "files": ["lib"],
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [
+    "masking",
+    "pii",
+    "desensitization",
+    "privacy",
+    "fallback",
+    "miniprogram",
+    "browser"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=16"
+  }
+}
