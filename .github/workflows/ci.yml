@@ -66,6 +66,14 @@ jobs:
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
         run: python3 test/runners/conformance.py --lang python --lang node
+      - name: Swift SDK header sync
+        run: cmp core/include/kylinmask.h wrappers/swift/Sources/CKylinMask/include/kylinmask.h
+      - name: Swift SDK
+        working-directory: wrappers/swift
+        env:
+          LIBRARY_PATH: ${{ github.workspace }}/target/release
+          LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
+        run: swift test
       - name: Examples (core_only_rust + cpp_with_core)
         run: |
           cargo run --quiet --manifest-path examples/core_only_rust/Cargo.toml
