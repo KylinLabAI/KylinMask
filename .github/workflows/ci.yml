@@ -62,10 +62,18 @@ jobs:
           npm install
           npm run build
           LD_LIBRARY_PATH=../../target/release node test/kylinmask.test.js
+      - name: Dart SDK
+        working-directory: wrappers/dart
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
+          KYLINMASK_LIB: ${{ github.workspace }}/target/release/libkylinmask.so
+        run: |
+          dart pub get
+          dart test
       - name: Cross-language conformance
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
-        run: python3 test/runners/conformance.py --lang python --lang node
+        run: python3 test/runners/conformance.py --lang python --lang node --lang dart
       - name: Kotlin SDK (Java facade)
         working-directory: wrappers/kotlin
         env:

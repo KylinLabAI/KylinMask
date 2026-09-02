@@ -12,6 +12,8 @@ Languages:
     python  imports wrappers/python/kylinmask directly (ctypes over libkylinmask).
     node    runs test/runners/node_runner.mjs via `node` (wrapper must be built:
             cd wrappers/node && npm install && npm run build).
+    dart    runs wrappers/dart/tool/conformance_runner.dart via `dart run`
+            from wrappers/dart (run `cd wrappers/dart && dart pub get` first).
 
 Exit code 0 = all cases byte-identical for every requested language.
 """
@@ -19,6 +21,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -44,6 +48,7 @@ def run_node(cases: list[dict]) -> list[str]:
         ["node", str(runner), str(FIXTURES)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         cwd=REPO_ROOT,
     )
     if proc.returncode != 0:
@@ -51,7 +56,32 @@ def run_node(cases: list[dict]) -> list[str]:
     return json.loads(proc.stdout)
 
 
-RUNNERS = {"python": run_python, "node": run_node}
+def run_dart(cases: list[dict]) -> list[str]:
+    dart = shutil.which("dart") or "dart"
+    # On Windows `dart` is a .bat shim that CreateProcess cannot exec directly.
+    if os.name == "nt" and dart.lower().endswith((".bat", ".cmd")):
+        cmd = ["cmd", "/c", dart]
+    else:
+        cmd = [dart]
+    proc = subprocess.run(
+        cmd + [
+            "run",
+            "tool/conformance_runner.dart",
+            str(FIXTURES),
+        ],
+        capture_output=True,
+        cwd=REPO_ROOT / "wrappers" / "dart",
+    )
+    # Decode manually: the default text mode uses the Windows locale codec
+    # (e.g. GBK) which cannot round-trip the UTF-8 fixture output.
+    stdout = proc.stdout.decode("utf-8", errors="replace")
+    stderr = proc.stderr.decode("utf-8", errors="replace")
+    if proc.returncode != 0:
+        raise RuntimeError(f"dart runner failed (exit {proc.returncode}): {stderr}")
+    return json.loads(stdout)
+
+
+RUNNERS = {"python": run_python, "node": run_node, "dart": run_dart}
 
 
 def main() -> int:
