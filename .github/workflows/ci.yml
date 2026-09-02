@@ -73,6 +73,11 @@ jobs:
       - name: JS-lite fallback SDK
         working-directory: wrappers/js-lite
         run: npm test
+      - name: Go SDK (cgo, fixture conformance)
+        working-directory: wrappers/go
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
+        run: go test ./...
       - name: Cross-language conformance
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
