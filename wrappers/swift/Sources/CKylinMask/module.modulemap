@@ -1,0 +1,5 @@
+module CKylinMask {
+    header "include/kylinmask.h"
+    link "kylinmask"
+    export *
+}
