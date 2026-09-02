@@ -34,6 +34,8 @@ public class KylinMask {
 
         Pointer kylinmask_mask_text(Pointer e, String text);
 
+        Pointer kylinmask_mask_json(Pointer e, String json);
+
         void kylinmask_free_string(Pointer p);
 
         StringArray.ByValue kylinmask_mask_batch(Pointer e, Pointer texts, long count);
@@ -137,6 +139,30 @@ public class KylinMask {
                 return p.getString(0);
             } finally {
                 Lib.INSTANCE.kylinmask_free_string(p);
+            }
+        }
+
+        /**
+         * Structured (key-based) masking of a JSON string. Requires an engine
+         * created with a structured config (e.g. the logger-v1 profile);
+         * throws when the engine has no structured config or the input is
+         * invalid JSON. Output is byte-identical across all language SDKs.
+         */
+        public String maskJson(String json) {
+            Pointer p = Lib.INSTANCE.kylinmask_mask_json(handle, json);
+            if (p == null) throw new RuntimeException("KylinMask: mask_json unsupported or invalid JSON");
+            try {
+                return p.getString(0);
+            } finally {
+                Lib.INSTANCE.kylinmask_free_string(p);
+            }
+        }
+
+        /** Deterministically release the native engine (idempotent). */
+        public void destroy() {
+            if (handle != null) {
+                Lib.INSTANCE.kylinmask_destroy(handle);
+                handle = null;
             }
         }
 

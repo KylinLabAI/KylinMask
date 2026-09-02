@@ -66,6 +66,11 @@ jobs:
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
         run: python3 test/runners/conformance.py --lang python --lang node
+      - name: Kotlin SDK (Java facade)
+        working-directory: wrappers/kotlin
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
+        run: gradle test -PkylinmaskLibDir=${{ github.workspace }}/target/release --no-daemon
       - name: Examples (core_only_rust + cpp_with_core)
         run: |
           cargo run --quiet --manifest-path examples/core_only_rust/Cargo.toml

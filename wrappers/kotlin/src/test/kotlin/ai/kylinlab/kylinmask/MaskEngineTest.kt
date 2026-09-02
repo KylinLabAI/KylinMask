@@ -1,0 +1,123 @@
+package ai.kylinlab.kylinmask
+
+import com.google.gson.Gson
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/**
+ * KylinMask Kotlin SDK tests.
+ *
+ * Requires libkylinmask (pass -PkylinmaskLibDir or set KYLINMASK_LIB_DIR).
+ *
+ * 1. Conformance: every case in test/fixtures/cases.json must produce
+ *    byte-identical output (exact String equality) — the cross-language
+ *    contract shared by all SDKs.
+ * 2. Structured masking: logger-v1 profile masks deny-listed keys.
+ * 3. Batch / stream smoke tests.
+ */
+class MaskEngineTest {
+
+    private fun repoRoot(): File {
+        var dir = File(".").absoluteFile
+        repeat(4) {
+            if (File(dir, "test/fixtures/cases.json").exists()) return dir
+            dir = dir.parentFile ?: return@repeat
+        }
+        error("repo root not found (run from wrappers/kotlin)")
+    }
+
+    private fun fixtures(): List<Map<String, Any>> {
+        val json = Gson().fromJson(
+            File(repoRoot(), "test/fixtures/cases.json").readText(),
+            Map::class.java
+        ) as Map<*, *>
+        @Suppress("UNCHECKED_CAST")
+        return json["cases"] as List<Map<String, Any>>
+    }
+
+    @Test
+    fun versionIsReported() {
+        assertTrue(KylinMask.version().startsWith("kylinmask/"), KylinMask.version())
+    }
+
+    @Test
+    fun fixtureCasesAreByteIdentical() {
+        val cases = fixtures()
+        assertTrue(cases.isNotEmpty())
+        for (c in cases) {
+            val name = c["name"].toString()
+            val input = c["input"].toString()
+            val expected = c["expected"].toString()
+            val configJson = (c["config"] as Map<*, *>?)?.let { Gson().toJson(it) }
+            MaskEngine(configJson).use { eng ->
+                assertEquals(expected, eng.mask(input), "case $name diverged")
+            }
+        }
+    }
+
+    @Test
+    fun masksPhoneAndEmail() {
+        MaskEngine().use { eng ->
+            assertEquals("联系 138****5678 或 139****1111", eng.mask("联系 13812345678 或 13900001111"))
+            assertEquals("邮箱 a****@example.com 收到", eng.mask("邮箱 alice.bob@example.com 收到"))
+        }
+    }
+
+    @Test
+    fun structuredMasksDenyListedKeys() {
+        val cfg = File(repoRoot(), "configs/profiles/logger-v1.json").readText()
+        MaskEngine(cfg).use { eng ->
+            assertEquals("""{"token":"***"}""", eng.maskJson("""{"token":"abc"}"""))
+            // Structured mode replaces deny-listed key values only (no content
+            // rules) and re-serializes keys in sorted order — the byte-identical
+            // contract every SDK shares.
+            assertEquals(
+                """{"note":"call 13812345678","session":{"token":"***"},"user":"alice"}""",
+                eng.maskJson("""{"user":"alice","session":{"token":"t2"},"note":"call 13812345678"}""")
+            )
+        }
+    }
+
+    @Test
+    fun structuredRejectsInvalidJson() {
+        val cfg = File(repoRoot(), "configs/profiles/logger-v1.json").readText()
+        MaskEngine(cfg).use { eng ->
+            assertFailsWith<KylinMaskException> { eng.maskJson("{not-json") }
+        }
+    }
+
+    @Test
+    fun batchMatchesSingleCalls() {
+        MaskEngine().use { eng ->
+            val inputs = listOf("a@b.com", "13812345678", "no secrets here")
+            val batch = eng.maskBatch(inputs)
+            assertEquals(inputs.size, batch.size)
+            inputs.zip(batch).forEach { (input, masked) ->
+                assertEquals(eng.mask(input), masked)
+            }
+        }
+    }
+
+    @Test
+    fun streamAcrossSplitMatch() {
+        MaskEngine().use { eng ->
+            val s = eng.stream()
+            var acc = s.push("call 13812")
+            acc += s.push("345678 end")
+            acc += s.finish()
+            assertEquals("call 138****5678 end", acc)
+        }
+    }
+
+    @Test
+    fun statsCountHits() {
+        MaskEngine().use { eng ->
+            eng.mask("13812345678")
+            eng.mask("13812345678")
+            assertEquals(2L, eng.totalHits())
+        }
+    }
+}
