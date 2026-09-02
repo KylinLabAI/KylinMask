@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Build, pack and publish KylinMask native artifacts to KylinArtifacts.
+
+Per kylinartifacts-adoption-plan.md §P4, publishes one artifact:
+  `kylinmask` — cdylib + import lib + C header, per platform
+                (windows-amd64 first; full matrix later via CI)
+
+The single source of truth for the version is `[workspace.package] version`
+in Cargo.toml (the same version the release tag v<ver> pins — Rust consumers
+pin these tags).
+
+Packaging runs scripts/package.ps1 (Windows) / scripts/package.sh (posix) to
+stage dist/packages/{lib,include}, then tars them as
+`kylinmask-<version>-<platform>.tar.gz` in dist/.
+
+The KylinArtifacts tooling directory is resolved per plan §3.4:
+  --kylinartifacts-dir flag -> $KYLIN_OPC_DIR/KylinArtifacts
+
+Usage:
+  python scripts/publish.py                # build + pack + publish
+  python scripts/publish.py --dry-run      # build + pack, print publish cmd
+  python scripts/publish.py --skip-build   # pack existing dist/packages only
+
+Requirements: cargo (Rust toolchain) for the build; gitee push credentials in
+the system git config for the manifest push (publish step).
+"""
+
+import argparse
+import os
+import platform as pyplatform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DIST_DIR = REPO_ROOT / "dist"
+PRODUCT = "kylinmask"
+
+
+def run(cmd, cwd=None):
+    cmd = list(cmd)
+    if os.name == "nt":
+        # Windows: cargo/pwsh may be .cmd/.exe shims; CreateProcess needs the path.
+        resolved = shutil.which(cmd[0])
+        if resolved:
+            cmd[0] = resolved
+    print(f"==> {' '.join(cmd)}")
+    result = subprocess.run(cmd, cwd=cwd)
+    if result.returncode != 0:
+        sys.exit(f"error: command failed (rc={result.returncode}): {' '.join(cmd)}")
+
+
+def resolve_kyart(cli_dir):
+    if cli_dir:
+        return Path(cli_dir) / "scripts" / "kyart.py"
+    opc = os.environ.get("KYLIN_OPC_DIR")
+    if opc:
+        candidate = Path(opc).expanduser() / "KylinArtifacts" / "scripts" / "kyart.py"
+        if candidate.is_file():
+            return candidate
+    sys.exit("error: cannot locate KylinArtifacts tooling — set KYLIN_OPC_DIR "
+             "or pass --kylinartifacts-dir")
+
+
+def read_version():
+    """Single source of truth: [workspace.package] version in Cargo.toml."""
+    text = (REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    section = text.split("[workspace.package]", 1)
+    if len(section) < 2:
+        sys.exit("error: [workspace.package] not found in Cargo.toml")
+    m = re.search(r'^version\s*=\s*"([^"]+)"', section[1], re.MULTILINE)
+    if not m:
+        sys.exit("error: cannot read version from [workspace.package]")
+    return m.group(1)
+
+
+def native_platform():
+    """Map the host to the KylinArtifacts os-arch platform string."""
+    machine = pyplatform.machine().lower()
+    arch = "arm64" if machine in ("arm64", "aarch64") else "amd64"
+    if sys.platform.startswith("win"):
+        return f"windows-{arch}"
+    if sys.platform == "darwin":
+        return f"darwin-{arch}"
+    return f"linux-{arch}"
+
+
+def build_and_pack(version, plat):
+    """Run the platform package script, then tar dist/packages -> dist/."""
+    if os.name == "nt":
+        run(["pwsh", "-NoProfile", "-File", str(REPO_ROOT / "scripts" / "package.ps1")])
+    else:
+        run(["bash", "scripts/package.sh"], cwd=REPO_ROOT)
+
+    staged = DIST_DIR / "packages"
+    if not (staged / "include" / "kylinmask.h").is_file():
+        sys.exit(f"error: header not staged: {staged / 'include' / 'kylinmask.h'}")
+    libs = sorted(p.name for p in (staged / "lib").iterdir())
+    if not libs:
+        sys.exit("error: no libraries staged under dist/packages/lib")
+
+    tgz = DIST_DIR / f"{PRODUCT}-{version}-{plat}.tar.gz"
+    with tarfile.open(tgz, "w:gz") as tf:
+        tf.add(staged / "lib", arcname="lib")
+        tf.add(staged / "include", arcname="include")
+    print(f"==> packed {tgz.name} (libs: {', '.join(libs)})")
+    return tgz
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Publish KylinMask native artifacts to KylinArtifacts.")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="build + pack only; print the publish command")
+    parser.add_argument("--skip-build", action="store_true",
+                        help="pack the existing dist/packages staging only")
+    parser.add_argument("--kylinartifacts-dir", default=None,
+                        help="explicit path to the KylinArtifacts checkout")
+    args = parser.parse_args()
+
+    version = read_version()
+    plat = native_platform()
+    print(f"==> publishing KylinMask v{version} (platform: {plat})")
+
+    kyart = resolve_kyart(args.kylinartifacts_dir)
+    if not args.skip_build:
+        tgz = build_and_pack(version, plat)
+    else:
+        tgz = DIST_DIR / f"{PRODUCT}-{version}-{plat}.tar.gz"
+        if not tgz.is_file():
+            sys.exit(f"error: --skip-build but tarball missing: {tgz}")
+
+    cmd = [sys.executable, str(kyart), "publish",
+           "--product", PRODUCT, "--version", version,
+           "--platform", plat, "--file", str(tgz)]
+    if args.dry_run:
+        print(f"==> dry-run, would run:\n  {' '.join(cmd)}")
+        return
+    run(cmd)
+    print(f"==> published {PRODUCT} v{version} ({plat})")
+
+
+if __name__ == "__main__":
+    main()
