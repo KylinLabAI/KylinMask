@@ -18,7 +18,7 @@ import os
 from ctypes import c_char, c_char_p, c_void_p, c_size_t, c_uint64, POINTER, Structure
 from typing import Iterable, List, Optional
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 _LIB_NAME = "libkylinmask"
 

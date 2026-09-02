@@ -146,7 +146,7 @@ final class FfiEngine implements MaskEngine {
   }
 }
 
-/// Library version string, e.g. "kylinmask/1.1.0" (null when unavailable).
+/// Library version string, e.g. "kylinmask/1.2.0" (null when unavailable).
 String? nativeVersion() {
   final lib = FfiEngine._lib;
   if (lib == null) return null;

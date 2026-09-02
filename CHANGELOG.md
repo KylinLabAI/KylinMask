@@ -3,6 +3,38 @@
 All notable changes to KylinMask are documented here. This project follows
 semantic versioning (`MAJOR.MINOR.PATCH`).
 
+## [1.2.0] — 2026-09-02
+
+### Added
+- **Structured (key-based) masking** in the core: recursive JSON walk with a
+  case-insensitive key deny-list, whole-value mask (`***`) and depth caps;
+  exposed via FFI (`kylinmask_mask_json`) and every language SDK. Output is
+  re-serialized with recursively sorted keys — byte-identical across languages.
+- **New built-in content rules**: `github_token`, `git_sha` (hex 40/64),
+  `url_credentials`, `api_key` assignment.
+- **Profiles** under `configs/profiles/`: `logger-v1` (logger deny-list +
+  content rules) and `lite` (phone/idcard/email only).
+- **Swift SDK** (`wrappers/swift`): SPM package over C-FFI (`CKylinMask`).
+- **Kotlin facade SDK** (`wrappers/kotlin`): thin facade over the Java/JNA
+  binding; Java gains `maskJson`/`destroy`.
+- **Dart SDK** (`wrappers/dart`): `dart:ffi` binding with an automatic
+  pure-Dart fallback engine (structured + PII subset) for platforms without
+  the native library.
+- **JS-lite fallback engine** (`wrappers/js-lite`): zero-dependency pure-JS
+  ESM engine for browsers, Electron renderers and WeChat miniprograms
+  (no lookbehind regexes).
+- **9-language canonical-fixture conformance in CI**: the `bindings` job now
+  runs byte-identity checks against `test/fixtures/cases.json` for
+  Rust/Python/Node/Dart/JS-lite/Java/Kotlin/Swift/Go/C++ — via the
+  `conformance.py` orchestrator or each language's native suite
+  (`test/README.md` has the coverage table).
+
+### Changed
+- Consumers should pin the released version: language wrappers now carry
+  matching `1.2.0` versions (Node `@kylinlab/kylinmask`, Python, Dart,
+  JS-lite `@kylinlab/kylinmask-lite`); Go/Java/Swift/Kotlin report the core
+  version via `kylinmask_version()`.
+
 ## [1.1.0] — 2026-09-01
 
 ### Changed
