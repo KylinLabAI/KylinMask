@@ -51,6 +51,12 @@ void kylinmask_destroy(KylinMaskEngine *e);
  * Returns NULL on bad arguments. */
 char *kylinmask_mask_text(KylinMaskEngine *e, const char *text);
 
+/* Structured (key-based) masking of a NUL-terminated JSON string.
+ * Requires an engine created with a structured config; returns NULL when the
+ * engine has no structured config (unsupported) or the input is invalid JSON.
+ * Free with kylinmask_free_string. */
+char *kylinmask_mask_json(KylinMaskEngine *e, const char *json);
+
 /* Free a string returned by any kylinmask_* allocator. */
 void kylinmask_free_string(char *p);
 

@@ -32,6 +32,40 @@ int main() {
         std::cout << "  " << name << ": " << c << "\n";
     }
 
+    // structured (key-based) masking via the logger-v1 deny-list profile
+    const char *logger_v1_cfg =
+        "{\"include_builtin\":false,"
+        "\"structured\":{\"key_denylist\":[\"password\",\"token\","
+        "\"authorization\",\"secret\",\"cookie\",\"ssn\",\"id_card\","
+        "\"phone\",\"email\",\"api_key\"]}}";
+    Engine log_eng(logger_v1_cfg);
+    const std::string rec =
+        "{\"user\":\"alice\",\"token\":\"ghp_secret99\",\"nested\":{\"phone\":\"13812345678\"}}";
+    std::string masked = log_eng.mask_json(rec);
+    std::cout << "structured -> " << masked << "\n";
+    assert(masked.find("ghp_secret99") == std::string::npos);
+    assert(masked.find("13812345678") == std::string::npos);
+    assert(masked.find("\"user\":\"alice\"") != std::string::npos);
+    assert(masked.find("\"token\":\"***\"") != std::string::npos);
+    assert(masked.find("\"phone\":\"***\"") != std::string::npos);
+    bool threw = false;
+    try {
+        log_eng.mask_json("{not json");
+    } catch (const std::runtime_error &) {
+        threw = true;
+    }
+    assert(threw);
+    // engine WITHOUT structured config: mask_json reports unsupported via null
+    // (wrapper throws) — content rules stay available through mask().
+    threw = false;
+    try {
+        eng.mask_json("{\"token\":\"leak\"}");
+    } catch (const std::runtime_error &) {
+        threw = true;
+    }
+    assert(threw);
+    assert(eng.mask("13812345678") == "138****5678");
+
     std::cout << "C++ SDK smoke test PASSED\n";
     return 0;
 }

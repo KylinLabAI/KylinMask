@@ -91,6 +91,33 @@ pub unsafe extern "C" fn kylinmask_mask_text(e: *mut c_void, text: *const c_char
     CString::new(out).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
+/// Structured (key-based) masking of a NUL-terminated JSON string. Returns a
+/// heap string (free with [`kylinmask_free_string`]). Returns null when the
+/// engine has no structured config (nothing to do) — callers should treat
+/// null as "unsupported", not "error" — or on bad arguments / invalid JSON
+/// while structured mode is active.
+///
+/// # Safety
+/// `e` must be a valid engine; `json` must be a valid NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn kylinmask_mask_json(e: *mut c_void, json: *const c_char) -> *mut c_char {
+    if e.is_null() || json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let eng = &*(e as *const EngineHandle);
+    if eng.0.has_structured() {
+        let s = CStr::from_ptr(json).to_str().unwrap_or("");
+        match eng.0.mask_json_str(s) {
+            Ok(out) => CString::new(out).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut()),
+            Err(_) => std::ptr::null_mut(),
+        }
+    } else {
+        // No structured config on this engine: unsupported, per the header
+        // contract — never echo the input back unmasked (silent failure).
+        std::ptr::null_mut()
+    }
+}
+
 /// Free a string returned by any `kylinmask_*` function.
 ///
 /// # Safety

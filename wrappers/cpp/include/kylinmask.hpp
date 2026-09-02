@@ -85,6 +85,18 @@ public:
         return r;
     }
 
+    /// Structured (key-based) masking of a JSON string. Requires an engine
+    /// created with a structured config (e.g. the `logger-v1` deny-list
+    /// profile); throws when the engine has no structured config or the input
+    /// is not valid JSON.
+    std::string mask_json(const std::string &json) const {
+        char *out = kylinmask_mask_json(e_, json.c_str());
+        if (!out) throw std::runtime_error("KylinMask: mask_json failed (no structured config or invalid JSON)");
+        std::string r(out);
+        kylinmask_free_string(out);
+        return r;
+    }
+
     /// Mask a batch of strings.
     std::vector<std::string> mask_batch(const std::vector<std::string> &texts) const {
         std::vector<const char *> ptrs;

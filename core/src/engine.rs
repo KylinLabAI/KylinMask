@@ -115,6 +115,13 @@ impl Engine {
         self.mask_bytes(text.as_bytes())
     }
 
+    /// Whether this engine carries a structured (key-based) masking config.
+    /// The C-FFI `kylinmask_mask_json` uses this to report "unsupported" via
+    /// NULL instead of silently echoing unmasked JSON.
+    pub fn has_structured(&self) -> bool {
+        self.structured.is_some()
+    }
+
     /// Structured (key-based) masking of a JSON value. Returns the input
     /// unchanged when no structured config is present on the engine.
     pub fn mask_structured(&self, value: &Value) -> Value {
