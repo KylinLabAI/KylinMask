@@ -29,7 +29,23 @@ python3 test/runners/conformance.py --lang node
 python3 test/runners/conformance.py --lang python --lang node
 ```
 
-CI runs both languages in the `bindings` job of `.github/workflows/ci.yml`.
+CI runs the conformance runners in the `bindings` job of
+`.github/workflows/ci.yml`.
+
+## Coverage (K8 — all 9 languages)
+
+| Language | Fixture-driven conformance | Where it runs |
+|---|---|---|
+| Rust | `cargo test` (source of truth) | `test` job |
+| Python | `conformance.py --lang python` | `bindings` job |
+| Node/TS | `conformance.py --lang node` | `bindings` job |
+| Dart | `conformance.py --lang dart` + `dart test` | `bindings` job |
+| JS-lite | `conformance.py --lang js-lite` + `node --test` | `bindings` job |
+| Java | via Kotlin module (Java sources are compiled into it) | `bindings` job (`gradle test`) |
+| Kotlin | `MaskEngineTest.fixtureCasesAreByteIdentical` | `bindings` job (`gradle test`) |
+| Swift | `KylinMaskTests.testFixtureCasesAreByteIdentical` | `bindings` job (`swift test`) |
+| Go | `conformance_test.go` (encoding/json) | `bindings` job (`go test`) |
+| C++ | fixture cases embedded in `test.cpp` (no JSON dep) | `bindings` job |
 
 ## Adding a language
 
@@ -37,3 +53,9 @@ CI runs both languages in the `bindings` job of `.github/workflows/ci.yml`.
    JSON array of masked outputs (same order, one per case) on stdout.
 2. Register it in `RUNNERS` in `conformance.py`.
 3. Wire it into the CI `bindings` job after that wrapper's build step.
+
+   Alternatively, if the language's test suite already iterates
+   `test/fixtures/cases.json` directly (Swift/Kotlin/Go) or embeds the cases
+   with a sync note (C++), wire the suite itself into the `bindings` job —
+   the conformance runners in `test/runners/` are only for languages without
+   their own JSON parsing.
