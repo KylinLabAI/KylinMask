@@ -25,6 +25,7 @@ docs/production
 
 # SDK build artifacts (repo-skeleton-creator SDK contract)
 dist/packages/
+dist/*.tar.gz
 dist/build/
 dist/out/
 build/
