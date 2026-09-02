@@ -39,7 +39,7 @@ public enum KylinMaskError: Error, CustomStringConvertible {
     }
 }
 
-/// Library version, e.g. "kylinmask/1.1.0".
+/// Library version, e.g. "kylinmask/1.2.0".
 public func version() -> String {
     String(cString: kylinmask_version())
 }
