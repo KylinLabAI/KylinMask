@@ -2,7 +2,7 @@
 name = "core_only_rust"
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license-file = "LICENSE"
 publish = false
 
 # Standalone demo crate — deliberately NOT a member of the repo workspace.

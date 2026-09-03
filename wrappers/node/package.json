@@ -13,7 +13,7 @@
     "test": "node test/kylinmask.test.js"
   },
   "keywords": ["masking", "pii", "desensitization", "privacy", "native", "napi"],
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "dependencies": {
     "node-addon-api": "^8.0.0"
   },

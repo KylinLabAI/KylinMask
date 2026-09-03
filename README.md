@@ -157,4 +157,4 @@ cargo run --release --example bench
 
 ## 许可
 
-[MIT](./LICENSE) © 2026 KylinLab
+[Commercial License](./LICENSE) © 2026 KylinLab
