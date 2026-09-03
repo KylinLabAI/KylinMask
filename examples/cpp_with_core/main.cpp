@@ -1,5 +1,5 @@
 // main.cpp — cpp_with_core example: link the prebuilt libkylinmask staged in
-// dist/packages by scripts/package.sh.
+// dist/packages by scripts/package.py.
 //
 // Demonstrates the prebuilt-library path: include <kylinmask.h>, call
 // kylinmask_create / kylinmask_mask_text / kylinmask_mask_batch, and free

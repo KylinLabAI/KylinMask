@@ -1,121 +1,147 @@
-# KylinMask — 高性能跨端文本脱敏 SDK 引擎
+# KylinMask — High-Performance Cross-Platform Text Masking SDK Engine
 
-> KylinMask‑SDK · 隶属于 KylinLab · 一款高性能原生文本脱敏内核组件
+> KylinMask‑SDK · Part of KylinLab · A high-performance native text-masking kernel component
 
-KylinMask 是一套**超高性能、低资源消耗、支持海量数据吞吐**的通用文本脱敏引擎，用于手机号、身份证、邮箱、银行卡、IP、姓名、地址等敏感字段的高速遮蔽处理。核心采用 **Rust** 开发，通过 SIMD 字节扫描、预编译规则池、缓冲区复用、分块流式解析等手段，在极低资源占用下承接超大体积文本任务。
+KylinMask is a **high-performance, low-resource, high-throughput** general-purpose text-masking engine for fast redaction of sensitive fields such as phone numbers, ID cards, emails, bank cards, IPs, names, and addresses. The core is written in **Rust** and leverages SIMD byte scanning, a precompiled rule pool, buffer reuse, and chunked streaming parsing to handle very large text workloads at minimal resource cost.
 
-- **单一算力层**：所有脱敏逻辑、性能优化、规则管理全部下沉至 Rust 内核。
-- **统一 C‑FFI**：对外导出标准 C 接口（`libkylinmask`），全语言、全终端调用结果 100% 一致。
-- **多语言轻量 SDK**：Rust / C++ / Go / Java / Python / Node‑TS 官方封装，薄胶水层、零算力开销。
-- **三种处理模式**：单条文本、批量数组、流式分片（TB 级、不占满内存）。
-- **JSON 可配置**：内置通用规则，支持自定义正则、自定义掩码、配置热更新。
+- **Single compute layer**: All masking logic, performance optimizations, and rule management are pushed down into the Rust kernel.
+- **Unified C‑FFI**: Exposes a standard C interface (`libkylinmask`); results are 100% consistent across all languages and platforms.
+- **Lightweight multi-language SDKs**: Official thin wrappers for Rust / C++ / Go / Java / Python / Node‑TS — thin glue, zero compute overhead.
+- **Three processing modes**: single text, batch array, and streaming chunks (TB-scale, memory-bounded).
+- **JSON-configurable**: Built-in generic rules plus custom regex, custom masks, and hot config reload.
 
 ---
 
-## 架构
+## Architecture
 
 ```
 ┌───────────────────────────────────────────────────────────┐
-│ 多端业务接入层 (服务端 / 桌面端 / 移动端 Android·iOS)        │
+│ Multi-platform business access layer (server / desktop / mobile Android·iOS) │
 ├───────────────────────────────────────────────────────────┤
-│ 多语言轻量 SDK 层  Rust · C++ · Go · Java · Python · Node   │  (纯胶水, 零算力)
+│ Lightweight multi-language SDK layer  Rust · C++ · Go · Java · Python · Node │  (pure glue, zero compute)
 ├───────────────────────────────────────────────────────────┤
-│ FFI 标准适配层  kylinmask.h (C ABI: 入参/出参/错误码/批量)    │
+│ FFI standard adaptation layer  kylinmask.h (C ABI: inputs/outputs/error codes/batch) │
 ├───────────────────────────────────────────────────────────┤
-│ 核心引擎层 (Rust)  SIMD扫描 · 预编译池 · 内存池 · 流式分片   │  (唯一算力层)
+│ Core engine layer (Rust)  SIMD scan · precompiled pool · memory pool · streaming chunks │  (sole compute layer)
 └──────────────────────────────────────────────────────────┘
 ```
 
-**核心优化**
-- **SIMD 字节级扫描**：组合正则的预过滤阶段由正则引擎的 SIMD 前缀加速器完成，远胜逐字符遍历。
-- **预编译规则池**：启动时一次性编译全部规则为单一组合正则，运行时零编译开销。
-- **内存池 + 零拷贝**：线程本地可复用缓冲区，避免频繁堆分配与冗余拷贝。
-- **流式分片处理**：超大文本分块处理，过载窗口保留尾片以跨块命中敏感串，支持 TB 级数据。
-- **无锁并发模型**：`Arc<CompiledRules>` 只读共享 + 线程本地缓冲，热路径零锁。
+**Core optimizations**
+- **SIMD byte-level scanning**: The prefilter stage that combines regexes is accelerated by the regex engine's SIMD prefix accelerator, far outperforming character-by-character traversal.
+- **Precompiled rule pool**: All rules are compiled once at startup into a single combined regex, so there is zero compile cost at runtime.
+- **Memory pool + zero-copy**: Thread-local reusable buffers avoid frequent heap allocation and redundant copies.
+- **Streaming chunk processing**: Very large text is processed in chunks; an overlap window retains the tail slice to hit sensitive strings across chunk boundaries, supporting TB-scale data.
+- **Lock-free concurrency model**: `Arc<CompiledRules>` read-only sharing + thread-local buffers, with a zero-lock hot path.
 
 ---
 
-## 环境准备 (Prerequisites)
+## Prerequisites
 
-- **Rust** ≥ 1.74（`cargo` / `rustc`）— 核心以 Rust 编写，需本地工具链构建 `libkylinmask`。
-- 多语言 SDK 按需：Python 3.10+ / Node.js 20+ / Go 1.22+ / JDK 17+ / C++17 编译器。
-- 首次克隆后如需阅读工程文档，先按 `docs/references.md` 克隆中心文档仓 `kylin_app`。
+- **Rust** ≥ 1.74 (`cargo` / `rustc`) — the core is written in Rust and requires the local toolchain to build `libkylinmask`.
+- Multi-language SDKs as needed: Python 3.10+ / Node.js 20+ / Go 1.22+ / JDK 17+ / C++17 compiler.
+- After the first clone, if you want to read the engineering docs, first clone the central doc repo `kylin_app` per `docs/references.md`.
 
-## 仓库结构 (Project Structure)
+## Project Structure
 
-| 路径 | 作用 |
-|------|------|
-| `core/` | Rust 脱敏内核 crate `kylinmask`：规则编译、引擎、流式、FFI、配置 |
-| `wrappers/` | 多语言薄封装：`cpp/` `python/` `node/` `go/` `java/` `swift/` `kotlin/` `dart/` `js-lite/`（纯胶水，零算力） |
-| `test/` | 集中式跨语言一致性测试：`fixtures/cases.json` 金标准 + `runners/` 各语言 runner |
-| `examples/` | 最小可运行示例：`core_only_rust/`（Rust path 依赖）、`cpp_with_core/`（链接 `dist/packages/` 预编译库） |
-| `configs/` | 默认规则配置 `default.json` 与示例 |
-| `dist/` | 分发根目录：`scripts/package.sh` 将库与头文件暂存至 `dist/packages/{lib,include}`（不提交） |
-| `scripts/` | 工程/打包脚本（`package.sh` / `package.ps1`） |
-| `docs/` | `references.md` 指针 + `engineering` / `production` 符号链接（指向中心仓 `kylin_app`） |
-| `.github/workflows/` | `ci.yml` / `release.yml` / `cleanup.yml`（GitHub Actions CI/CD） |
+| Path | Purpose |
+|------|---------|
+| `core/` | Rust masking kernel crate `kylinmask`: rule compilation, engine, streaming, FFI, config |
+| `wrappers/` | Thin multi-language wrappers: `cpp/` `python/` `node/` `go/` `java/` `swift/` `kotlin/` `dart/` `js-lite/` (pure glue, zero compute) |
+| `test/` | Centralized cross-language consistency tests: `fixtures/cases.json` golden standard + `runners/` per-language runners |
+| `examples/` | Minimal runnable examples: `core_only_rust/` (Rust path dependency), `cpp_with_core/` (links prebuilt libs from `dist/packages/`) |
+| `configs/` | Default rule config `default.json` and samples |
+| `dist/` | Distribution root: `scripts/package.py` stages libs and headers to `dist/packages/{lib,include}` (not committed) |
+| `scripts/` | Engineering / packaging / release scripts (`package.py` / `publish.py`) |
+| `docs/` | `references.md` pointer + `engineering` / `production` symlinks (to central repo `kylin_app`) |
+| `.github/workflows/` | `ci.yml` / `release.yml` / `cleanup.yml` (GitHub Actions CI/CD) |
 
-## 快速开始 (Rust)
+## Quick Start (Rust)
+
+KylinMask is **not published to crates.io**; Rust consumers pin a git tag and build from source (see [Distribution](#distribution) below):
 
 ```toml
 [dependencies]
-kylinmask = "1.1"
+kylinmask = { git = "https://gitee.com/KylinLab/KylinMask.git", tag = "v1.2.0" }
 ```
 
 ```rust
 use kylinmask::Engine;
 
 let eng = Engine::default();
-let out = eng.mask_text("联系 13812345678 或 alice@a.com");
+let out = eng.mask_text("Contact 13812345678 or alice@a.com");
 assert!(out.contains("138****5678"));
 assert!(out.contains("a****@a.com"));
 ```
 
-## 多语言 SDK
+## Multi-Language SDKs
 
-| 语言 | 目录 | 状态 | 接入方式 |
-|------|------|------|----------|
-| Rust | `core/` (crate `kylinmask`) | ✅ 已验证 | 原生零开销 API |
-| C++ | `wrappers/cpp/` | ✅ 已验证 | 头文件 + 链接 `libkylinmask` |
-| Python | `wrappers/python/` | ✅ 已验证 | `ctypes` 加载动态库 |
-| Node‑TS | `wrappers/node/` | ✅ 已验证 | NAPI 原生插件 (`npm run build`) |
-| Go | `wrappers/go/` | 📦 源码就绪 | `cgo` 链接 `libkylinmask` |
-| Java | `wrappers/java/` | 📦 源码就绪 | JNA 加载 `libkylinmask` |
-| Swift | `wrappers/swift/` | ✅ 已验证 | SPM 包，C-FFI (`CKylinMask`) |
-| Kotlin | `wrappers/kotlin/` | ✅ 已验证 | Kotlin facade + JNA（Java SDK 复用） |
-| Dart | `wrappers/dart/` | ✅ 已验证 | `dart:ffi` 加载 `libkylinmask`，无原生库时纯 Dart fallback |
-| JS‑lite | `wrappers/js-lite/` | ✅ 已验证 | 纯 JS ESM 回退引擎（浏览器 / Electron / 小程序，零依赖） |
+| Language | Directory | Status | Integration |
+|----------|-----------|--------|-------------|
+| Rust | `core/` (crate `kylinmask`) | ✅ Verified | Native zero-overhead API |
+| C++ | `wrappers/cpp/` | ✅ Verified | Header + link `libkylinmask` |
+| Python | `wrappers/python/` | ✅ Verified | Load dynamic lib via `ctypes` |
+| Node‑TS | `wrappers/node/` | ✅ Verified | NAPI native plugin (`npm run build`) |
+| Go | `wrappers/go/` | 📦 Source ready | `cgo` link `libkylinmask` |
+| Java | `wrappers/java/` | 📦 Source ready | Load `libkylinmask` via JNA |
+| Swift | `wrappers/swift/` | ✅ Verified | SPM package, C-FFI (`CKylinMask`) |
+| Kotlin | `wrappers/kotlin/` | ✅ Verified | Kotlin facade + JNA (reuses Java SDK) |
+| Dart | `wrappers/dart/` | ✅ Verified | Load `libkylinmask` via `dart:ffi`; pure-Dart fallback when native lib absent |
+| JS‑lite | `wrappers/js-lite/` | ✅ Verified | Pure JS ESM fallback engine (browser / Electron / mini-program, zero dependency) |
 
-> ✅ 已验证 = 本仓库 CI 与本地冒烟测试通过；📦 源码就绪 = 源码完整、提供构建说明（运行需对应工具链）。
+> ✅ Verified = passes this repo's CI and local smoke tests; 📦 Source ready = complete source with build instructions (corresponding toolchain required to run).
 
-各语言示例见对应目录的 `README.md` / `test_*.{py,go,java,js}`；跨语言字节级一致的
-金标准用例与 runner 见 `test/README.md`；最小集成示例见 `examples/`。
+Per-language examples are in each directory's `README.md` / `test_*.{py,go,java,js}`; the cross-language byte-level consistent golden-standard cases and runners are in `test/README.md`; minimal integration examples are in `examples/`.
 
 ---
 
-## 内置脱敏规则
+## Distribution
 
-| 规则 | 默认 | 示例输入 → 输出 |
-|------|------|----------------|
-| 手机号 phone | ✅ | `13812345678` → `138****5678` |
-| 身份证 idcard | ✅ | `11010519900307123X` → `110105********123X` |
-| 邮箱 email | ✅ | `alice@a.com` → `a****@a.com` |
-| 银行卡 bankcard | ✅ | `6217001234567890123` → `**************0123` |
+KylinMask is a **commercial closed-source SDK** distributed to only two destinations; it is **not published to any language registry** (crates.io / PyPI / npm / pub.dev / Maven Central / Go proxy are not targets).
+
+| Destination | Audience | Contents | How to obtain |
+|-------------|----------|----------|---------------|
+| **KylinArtifacts** (product `kylinmask`) | **Kylin internal apps** (CeXia / JinJinXia / LianXia / KuXia / FaXia / RecXia …) | Native lib `libkylinmask` + header `kylinmask.h`, per `os-arch` platform | `python3 $KYLIN_OPC_DIR/KylinArtifacts/scripts/kyart.py pull --product kylinmask --version v1.2.0 --platform <os-arch> --out vendor` |
+| **`KylinMask-SDK` repo Releases** | **External / authorized parties** | Cross-platform binary packages and per-language distribution artifacts | GitHub `KylinLabAI/KylinMask-SDK` Releases (Gitee `KylinLab/KylinMask-SDK` is a mirror) |
+
+Rules:
+
+- **Binaries are the default delivery form**. Source is published only when a registry mandates it (Rust / Go ecosystems) — so Rust consumers pin a git tag to build rather than "publishing to crates.io":
+  ```toml
+  kylinmask = { git = "https://gitee.com/KylinLab/KylinMask.git", tag = "v1.2.0" }
+  ```
+- **Binaries do not enter git**; they exist only as Release Assets; the release repo itself holds no source.
+- The single source of truth for the version is the `[workspace.package] version` in `Cargo.toml`; the release tag is `v<ver>`, and each language wrapper version aligns with it.
+- Release entry point: **local** `python3 scripts/publish.py` (build → package → push KylinArtifacts); `--dry-run` only builds and packages and prints the publish commands; `--skip-build` reuses the staged `dist/packages/`.
+- **CI**: pushing a `v*` tag triggers `.github/workflows/release.yml`; each of the 3 platforms builds `kylinmask-<ver>-<platform>.tar.gz` and then ships via two routes — `publish-kylinartifacts` (via `kyart.py publish`) and `publish-sdk-repo` + `mirror-gitee` (dual-platform Release for the `KylinMask-SDK` repo). The source repo itself **does not create a Release**.
+
+> KylinArtifacts is dual-hosted: code / `manifest.json` live in the Gitee primary repo; binary assets are on GitHub Releases only, with sha256 verification; `kylinmask` is a target artifact directory registered in its `design.md`.
+> See `KylinLab.OPC/KylinAgents/knowledges/qa-release-manager/ReleaseManagement/publishing-client-service-sdk.md` for the full release process.
+
+---
+
+## Built-in Masking Rules
+
+| Rule | Default | Example input → output |
+|------|---------|------------------------|
+| Phone phone | ✅ | `13812345678` → `138****5678` |
+| ID card idcard | ✅ | `11010519900307123X` → `110105********123X` |
+| Email email | ✅ | `alice@a.com` → `a****@a.com` |
+| Bank card bankcard | ✅ | `6217001234567890123` → `**************0123` |
 | IP ip | ✅ | `192.168.1.100` → `***.***.*.***` |
-| 姓名 name | 可选 | 需在配置中启用 |
-| 住址 address | 可选 | 需在配置中启用 |
+| Name name | Optional | Must be enabled in config |
+| Address address | Optional | Must be enabled in config |
 
 ---
 
-## 配置 (JSON)
+## Configuration (JSON)
 
-默认配置（`configs/default.json`）启用全部内置规则：
+Default config (`configs/default.json`) enables all built-in rules:
 
 ```json
 { "include_builtin": true, "rules": [] }
 ```
 
-自定义规则示例（关闭内置、只屏蔽关键词）：
+Custom rule example (disable built-ins, mask only a keyword):
 
 ```json
 {
@@ -127,34 +153,32 @@ assert!(out.contains("a****@a.com"));
 }
 ```
 
-`strategy` 字段：`keep_first` / `keep_last`（保留首尾位数）、`mask_char`（占位符）、
-`mask_len`（`0`=自动按长度计算）、`mask_digits_only`（仅遮蔽数字串、保留分隔符）、
-`preserve_from`（从某字符起原样保留，如邮箱 `@` 之后的域名）。
+`strategy` fields: `keep_first` / `keep_last` (preserve leading/trailing characters), `mask_char` (placeholder), `mask_len` (`0` = auto based on length), `mask_digits_only` (mask digits only, preserving separators), `preserve_from` (preserve verbatim from a character onward, e.g. the domain after `@` in emails).
 
 ---
 
-## 构建
+## Build
 
 ```bash
-# 核心 + C 动态库 (.so/.dylib/.dll) + 静态库 (.a)
+# Core + C dynamic lib (.so/.dylib/.dll) + static lib (.a)
 cargo build --release
-# 测试 (Rust 单元/集成 + FFI + doctest)
+# Tests (Rust unit/integration + FFI + doctest)
 cargo test --release
-# 压测
+# Benchmark
 cargo run --release --example bench
 ```
 
-产物位于 `target/release/`：`libkylinmask.{so,dylib,dll}`、`libkylinmask.a`、`kylinmask.rlib`。
+Artifacts are in `target/release/`: `libkylinmask.{so,dylib,dll}`, `libkylinmask.a`, `kylinmask.rlib`.
 
 ---
 
-## 贡献 (Contributing)
+## Contributing
 
-1. 从 `master` 切出功能分支；Gitee 为日常开发 `origin`，`git push origin master` 自动镜像到 GitHub（GitHub Actions 跑 CI）。
-2. 改动须附带测试：`cargo test --release` 与对应语言冒烟测试全绿方可提交。
-3. 架构 / 接口变更先读 `docs/references.md` 中的 `solution.md` / `core_module_design.md`，不要凭空改 C‑FFI 契约。
-4. 提交信息说明"为什么"，保持 surgical change；PR 合入后由 `task-implementer` 打 `pr-reviewed` 标签。
+1. Cut a feature branch from `master`; Gitee is the daily-development `origin`, and `git push origin master` auto-mirrors to GitHub (GitHub Actions runs CI).
+2. Changes must be accompanied by tests: `cargo test --release` and the corresponding language smoke tests must be fully green before commit.
+3. For architecture / interface changes, first read `solution.md` / `core_module_design.md` in `docs/references.md`; do not change the C‑FFI contract arbitrarily.
+4. Commit messages should explain "why" and stay surgical; after a PR is merged, `task-implementer` applies the `pr-reviewed` label.
 
-## 许可
+## License
 
 [Commercial License](./LICENSE) © 2026 KylinLab

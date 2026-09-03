@@ -1,7 +1,7 @@
 # examples/cpp_with_core
 
 Demo for the **prebuilt-library path**: compile and link against the
-`libkylinmask` artifacts staged in `dist/packages/` by `scripts/package.sh`,
+`libkylinmask` artifacts staged in `dist/packages/` by `scripts/package.py`,
 calling the stable C ABI directly — the same path every language wrapper
 (C++, Go, Java/JNA, Python/ctypes, Node/NAPI) builds on.
 
@@ -10,7 +10,7 @@ calling the stable C ABI directly — the same path every language wrapper
 - Stage the packaged artifacts first (requires a Rust toolchain):
 
   ```bash
-  ./scripts/package.sh
+  python3 ../../scripts/package.py
   ```
 
   This creates `dist/packages/lib/` (shared/static libs) and
@@ -40,7 +40,7 @@ cl /nologo /W4 /I..\..\dist\packages\include main.cpp ^
 .\cpp_with_core.exe
 ```
 
-(`kylinmask.lib` staged by `scripts/package.sh` is the static library, so the
+(`kylinmask.lib` staged by `scripts/package.py` is the static library, so the
 `.exe` runs without the DLL on `PATH`. With MinGW g++, link `-lkylinmask`
 against `dist/packages/lib` and put the directory containing `kylinmask.dll`
 on `PATH`.)

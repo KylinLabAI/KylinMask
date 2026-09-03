@@ -1,79 +1,354 @@
+# release.yml — KylinMask SDK release (binary-only distribution)
+#
+# Distribution policy (README §分发与获取 / AGENTS.md "Distribution Policy"):
+#   KylinMask is NOT published to any language registry (crates.io / PyPI / npm /
+#   pub.dev / Maven Central / Go proxy). Binary artifacts go to exactly TWO
+#   destinations:
+#
+#   1. KylinArtifacts (product `kylinmask`) — Kylin INTERNAL consumers.
+#        assets -> GitHub KylinLabAI/KylinArtifacts Releases (the only host that
+#                  takes the assets; Gitee release assets are size-limited)
+#        index  -> manifest.json + checksums.txt on the Gitee PRIMARY
+#                  KylinLab/KylinArtifacts (sha256 verified by `kyart pull`)
+#   2. KylinMask-SDK repo Releases — EXTERNAL / licensed consumers.
+#        GitHub KylinLabAI/KylinMask-SDK, mirrored to Gitee KylinLab/KylinMask-SDK.
+#
+# The SOURCE repo (Gitee KylinLab/KylinMask -> GitHub mirror) deliberately gets
+# NO release: release repos hold assets + docs only, never source.
+#
+# Platform matrix -> KylinArtifacts platform strings. The arch is always
+# explicit, never inferred from the runner (macos-latest is arm64-only):
+#   ubuntu-latest   -> linux-amd64
+#   macos-latest    -> darwin-arm64
+#   windows-latest  -> windows-amd64
+#
+# Secrets (set once on THIS repo — all CI/CD lives in the source repo):
+#   GH_CI_PUBLIC_TOKEN   PAT (repo scope): cross-repo release to
+#                        KylinLabAI/KylinMask-SDK and KylinLabAI/KylinArtifacts
+#   GITEE_RELEASE_TOKEN  Gitee PAT (repo + release scope): create/upload the
+#                        KylinLab/KylinMask-SDK mirror release, and push
+#                        manifest.json to the KylinArtifacts Gitee primary
+#
+# GITHUB_MIRROR_TOKEN is deliberately NOT used: that token drives the opposite
+# direction (source repo Gitee -> GitHub). Never wire it into the release flow.
+
 name: Release
 
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  # ─── Guard: workflow_dispatch without a tag ───────────────────────────────
+  no-tag-info:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Skipped — no tag selected
+        run: |
+          echo "::warning::Triggered without a tag (ref: ${{ github.ref_name }}) — build/publish skipped."
+          echo ""
+          echo "To cut a release:"
+          echo "  1. Bump [workspace.package] version in Cargo.toml."
+          echo "  2. git tag -a v1.2.0 -m 'Release notes here'"
+          echo "  3. git push origin v1.2.0"
+
+  # ─── Version gate ─────────────────────────────────────────────────────────
+  verify-version:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cargo.toml version must match the tag
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          # Same read as scripts/publish.py: [workspace.package] version is the
+          # single source of truth that the release tag pins.
+          CARGO_VERSION=$(python3 -c "
+          import re
+          text = open('Cargo.toml', encoding='utf-8').read().split('[workspace.package]', 1)[1]
+          print(re.search(r'^version\s*=\s*\"([^\"]+)\"', text, re.M).group(1))
+          ")
+          echo "tag:   $TAG_VERSION"
+          echo "cargo: $CARGO_VERSION"
+          if [ "$TAG_VERSION" != "$CARGO_VERSION" ]; then
+            echo "::error::Version mismatch: tag is v$TAG_VERSION but Cargo.toml is $CARGO_VERSION."
+            exit 1
+          fi
+          echo "✓ Version check passed"
+
+  # ─── Build native libs per platform ───────────────────────────────────────
   build-libs:
-    name: Build lib (${{ matrix.os }})
+    name: Build native lib (${{ matrix.platform }})
+    if: github.ref_type == 'tag'
+    needs: verify-version
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            platform: linux-amd64
+          - os: macos-latest
+            platform: darwin-arm64
+          - os: windows-latest
+            platform: windows-amd64
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release
-      - name: Package (unix)
-        if: runner.os != 'Windows'
+
+      # Same staging path as ci.yml's artifact job, so CI and the local
+      # scripts/publish.py produce byte-identical tarball layouts.
+      - name: Build + stage dist/packages/{lib,include}
+        shell: bash
+        run: bash scripts/package.sh
+
+      - name: Tar as kylinmask-<version>-<platform>.tar.gz
+        shell: bash
         run: |
-          mkdir -p dist
-          cp target/release/libkylinmask.so dist/ 2>/dev/null || true
-          cp target/release/libkylinmask.dylib dist/ 2>/dev/null || true
-          cp target/release/libkylinmask.a dist/ 2>/dev/null || true
-          cp core/include/kylinmask.h dist/
-          tar czf libkylinmask-${{ matrix.os }}.tar.gz -C dist .
-      - name: Package (windows)
-        if: runner.os == 'Windows'
-        run: |
-          mkdir dist
-          cp target/release/kylinmask.dll dist/ 2>$null || true
-          cp target/release/libkylinmask.a dist/ 2>$null || true
-          cp core/include/kylinmask.h dist/
-          Compress-Archive -Path dist/* -DestinationPath libkylinmask-${{ matrix.os }}.zip
+          set -euo pipefail
+          OUT="kylinmask-${GITHUB_REF_NAME#v}-${{ matrix.platform }}.tar.gz"
+          tar czf "$OUT" -C dist/packages lib include
+          ls -l "$OUT"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: libs-${{ matrix.os }}
-          path: |
-            libkylinmask-${{ matrix.os }}.tar.gz
-            libkylinmask-${{ matrix.os }}.zip
-          if-no-files-found: ignore
+          name: kylinmask-${{ matrix.platform }}
+          path: kylinmask-*.tar.gz
+          retention-days: 1
+          if-no-files-found: error
 
-  release:
-    name: GitHub Release
-    runs-on: ubuntu-latest
+  # ─── Destination 1: KylinArtifacts (Kylin internal) ───────────────────────
+  publish-kylinartifacts:
+    name: Publish to KylinArtifacts
+    if: github.ref_type == 'tag'
     needs: build-libs
+    runs-on: ubuntu-latest
+    env:
+      # Both are read by the KylinArtifacts publisher: GH_TOKEN drives the `gh`
+      # transport, GITHUB_TOKEN the REST fallback.
+      GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          pattern: kylinmask-*
           merge-multiple: true
-      - name: Create release
+
+      - name: Provision KylinArtifacts tooling
+        run: |
+          set -euo pipefail
+          KA_DIR="$RUNNER_TEMP/kylinartifacts"
+          REF="${{ vars.KYLINARTIFACTS_VERSION || 'master' }}"
+          if [ "$REF" = "master" ]; then
+            echo "::warning::KYLINARTIFACTS_VERSION repo variable is unset — cloning the default branch. Pin it once KylinArtifacts is tagged."
+          fi
+          git clone --depth 1 --branch "$REF" \
+            https://gitee.com/KylinLab/KylinArtifacts.git "$KA_DIR"
+          echo "KA_DIR=$KA_DIR" >> "$GITHUB_ENV"
+
+      - name: Publish every platform
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+
+          # Gitee credentials ride in the clone URL: the publisher commits
+          # manifest.json + checksums.txt back to the Gitee primary with plain git.
+          MANIFEST_REPO="https://oauth2:${GITEE_RELEASE_TOKEN}@gitee.com/KylinLab/KylinArtifacts.git"
+
+          # publish.py now gates the mirror-sync check ONLY when it creates the
+          # release (first platform of a version). Subsequent platforms just
+          # append via `gh release upload --clobber` and skip the check, so no
+          # per-platform wait is needed — the publish loop runs straight through.
+          for f in kylinmask-*.tar.gz; do
+            PLATFORM="$(basename "$f" .tar.gz)"
+            PLATFORM="${PLATFORM#kylinmask-${VERSION}-}"
+
+            echo "::group::kylinmask ${VERSION} (${PLATFORM})"
+            python3 "$KA_DIR/scripts/kyart.py" publish \
+              --kylinartifacts-dir "$KA_DIR" \
+              --product kylinmask \
+              --version "$VERSION" \
+              --platform "$PLATFORM" \
+              --file "$f" \
+              --manifest-repo "$MANIFEST_REPO" \
+              --notes "KylinMask ${VERSION} native libraries (${PLATFORM})"
+            echo "::endgroup::"
+          done
+
+  # ─── Destination 2: KylinMask-SDK Releases (external) ─────────────────────
+  publish-sdk-repo:
+    name: Release on KylinMask-SDK
+    if: github.ref_type == 'tag'
+    needs: build-libs
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      SDK_REPO: KylinLabAI/KylinMask-SDK
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kylinmask-*
+          merge-multiple: true
+
+      - name: Extract annotated tag message as release notes
+        run: |
+          TAG_SHA=$(gh api "repos/${{ github.repository }}/git/ref/tags/${{ github.ref_name }}" --jq '.object.sha')
+          # Annotated tags resolve to a tag object; lightweight tags point
+          # straight at a commit and have no message.
+          gh api "repos/${{ github.repository }}/git/tags/$TAG_SHA" --jq '.message' \
+            > /tmp/release-notes.md 2>/dev/null || : > /tmp/release-notes.md
+          echo "--- release notes ---"
+          cat /tmp/release-notes.md
+
+      - name: Ensure KylinMask-SDK release repo exists
+        run: |
+          if gh repo view "$SDK_REPO" > /dev/null 2>&1; then
+            echo "✓ $SDK_REPO already exists."
+          else
+            echo "$SDK_REPO does not exist — creating..."
+            gh repo create "$SDK_REPO" --public \
+              --description "KylinMask SDK Releases (binary distribution)"
+          fi
+
+      - name: Clean up stale release from previous runs
+        run: gh release delete "${{ github.ref_name }}" --repo "$SDK_REPO" --yes --cleanup-tag 2>/dev/null || true
+
+      - name: Create Release on KylinMask-SDK
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/*
-          generate_release_notes: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          repository: KylinLabAI/KylinMask-SDK
+          token: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          body_path: /tmp/release-notes.md
+          files: kylinmask-*.tar.gz
+          generate_release_notes: false
+          draft: false
+          prerelease: ${{ contains(github.ref, 'beta') || contains(github.ref, 'rc') }}
 
+  # ─── Mirror the SDK release to Gitee ──────────────────────────────────────
+  # Gitee Actions cannot build, so the finished GitHub release is mirrored.
+  # Inline (not mirror.py) to keep the workflow self-contained.
   mirror-gitee:
-    name: Mirror to Gitee
+    name: Mirror to Gitee (KylinMask-SDK)
+    if: github.ref_type == 'tag'
+    needs: publish-sdk-repo
     runs-on: ubuntu-latest
-    needs: release
-    if: ${{ env.GITEE_TOKEN != '' }}
     env:
-      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+      GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      GITHUB_SDK_REPO: KylinLabAI/KylinMask-SDK
+      GITEE_OWNER: ${{ vars.GITEE_OWNER || 'KylinLab' }}
+      GITEE_REPO: KylinMask-SDK
+      GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Push mirror
+      - name: Check if the Gitee release already exists
+        id: mirror-check
         run: |
-          git remote add gitee https://oauth2:${GITEE_TOKEN}@gitee.com/KylinLab/KylinMask.git
-          git push gitee --tags --force
+          VERSION="${{ github.ref_name }}"
+          RELEASES=$(curl -s "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases?access_token=${GITEE_RELEASE_TOKEN}&per_page=100")
+          if echo "$RELEASES" | jq -e ".[] | select(.tag_name == \"${VERSION}\")" > /dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "  ⏩ Gitee release ${VERSION} already exists — nothing to mirror."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download GitHub release assets and notes
+        if: steps.mirror-check.outputs.skip != 'true'
+        run: |
+          mkdir -p /tmp/gitee-mirror
+          gh release download "${{ github.ref_name }}" --repo "$GITHUB_SDK_REPO" --dir /tmp/gitee-mirror
+          gh release view "${{ github.ref_name }}" --repo "$GITHUB_SDK_REPO" --json body -q '.body' \
+            > /tmp/gitee-mirror/release-notes.md
+          {
+            echo ""
+            echo "---"
+            echo ""
+            echo "📎 官方发布（GitHub）: https://github.com/${GITHUB_SDK_REPO}/releases/tag/${{ github.ref_name }}"
+          } >> /tmp/gitee-mirror/release-notes.md
+          ls -la /tmp/gitee-mirror
+
+      - name: Ensure Gitee repo exists
+        if: steps.mirror-check.outputs.skip != 'true'
+        run: |
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}")
+          if [ "$HTTP_CODE" = "200" ]; then
+            echo "✓ Gitee repo ${GITEE_OWNER}/${GITEE_REPO} already exists."
+            exit 0
+          fi
+          echo "Creating Gitee repo ${GITEE_OWNER}/${GITEE_REPO}..."
+          RESP=$(curl -s -w "\n%{http_code}" -X POST "https://gitee.com/api/v5/orgs/${GITEE_OWNER}/repos" \
+            -H "Content-Type: application/json" \
+            -d "{\"access_token\":\"${GITEE_RELEASE_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"KylinMask SDK Releases\",\"private\":\"false\"}")
+          CODE=$(echo "$RESP" | tail -1)
+          if [ "$CODE" != "201" ]; then
+            echo "Org endpoint returned ${CODE}, trying user endpoint..."
+            RESP=$(curl -s -w "\n%{http_code}" -X POST "https://gitee.com/api/v5/users/${GITEE_OWNER}/repos" \
+              -H "Content-Type: application/json" \
+              -d "{\"access_token\":\"${GITEE_RELEASE_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"KylinMask SDK Releases\",\"private\":\"false\"}")
+            CODE=$(echo "$RESP" | tail -1)
+          fi
+          echo "Create repo response: HTTP ${CODE}"
+
+      - name: Create Gitee release
+        id: gitee_release
+        if: steps.mirror-check.outputs.skip != 'true'
+        run: |
+          VERSION="${{ github.ref_name }}"
+          RELEASES=$(curl -s "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases?access_token=${GITEE_RELEASE_TOKEN}&per_page=100")
+          EXISTING_ID=$(echo "$RELEASES" | jq -r ".[] | select(.tag_name == \"${VERSION}\") | .id")
+          if [ -n "$EXISTING_ID" ] && [ "$EXISTING_ID" != "null" ]; then
+            curl -s -X DELETE "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${EXISTING_ID}?access_token=${GITEE_RELEASE_TOKEN}" > /dev/null
+          fi
+          jq -n \
+            --arg access_token "$GITEE_RELEASE_TOKEN" \
+            --arg tag_name "$VERSION" \
+            --arg name "$VERSION" \
+            --rawfile body /tmp/gitee-mirror/release-notes.md \
+            --arg target_commitish "master" \
+            '{access_token: $access_token, tag_name: $tag_name, name: $name, body: $body, target_commitish: $target_commitish}' \
+            > /tmp/gitee-release-body.json
+          RESPONSE=$(curl -s -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases" \
+            -H "Content-Type: application/json" -d @/tmp/gitee-release-body.json)
+          RELEASE_ID=$(echo "$RESPONSE" | jq -r '.id')
+          if [ -z "$RELEASE_ID" ] || [ "$RELEASE_ID" = "null" ]; then
+            echo "::error::Failed to create Gitee release. Response: $RESPONSE"
+            exit 1
+          fi
+          echo "release_id=${RELEASE_ID}" >> "$GITHUB_OUTPUT"
+          echo "✓ Gitee release created (id=${RELEASE_ID})."
+
+      - name: Upload assets to Gitee release
+        if: steps.mirror-check.outputs.skip != 'true'
+        run: |
+          for asset in /tmp/gitee-mirror/*; do
+            [ -f "$asset" ] || continue
+            NAME=$(basename "$asset")
+            [ "$NAME" = "release-notes.md" ] && continue
+            SIZE=$(stat -c%s "$asset")
+            # Gitee hard-caps a single attachment at 100 MB.
+            if [ "$SIZE" -gt $((100 * 1024 * 1024)) ]; then
+              echo "::error::Asset ${NAME} exceeds Gitee's 100MB cap — split it before mirroring."
+              exit 1
+            fi
+            echo "  Uploading ${NAME} ($(du -h "$asset" | cut -f1))"
+            curl -s -X POST \
+              "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${{ steps.gitee_release.outputs.release_id }}/attach_files" \
+              -F "access_token=${GITEE_RELEASE_TOKEN}" -F "file=@${asset}" > /dev/null
+          done
+          echo "✓ All assets uploaded."
+
+      - name: Print Gitee release URL
+        if: steps.mirror-check.outputs.skip != 'true'
+        run: |
+          echo "============================================"
+          echo "  ✓ Gitee release published!"
+          echo "  URL: https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/tag/${{ github.ref_name }}"
+          echo "============================================"

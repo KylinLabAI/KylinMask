@@ -1,6 +1,17 @@
 #!/usr/bin/env python3
 """Build, pack and publish KylinMask native artifacts to KylinArtifacts.
 
+KylinMask is a commercial closed-source SDK with exactly TWO distribution
+destinations, and it is NOT published to any language registry
+(crates.io / PyPI / npm / pub.dev / Maven Central / Go proxy):
+
+  1. KylinArtifacts (product `kylinmask`)  <- THIS SCRIPT
+     Native lib + C header for Kylin INTERNAL apps. Consumed via
+     `kyart.py pull --product kylinmask --version <v> --platform <os-arch>`.
+  2. `KylinMask-SDK` repo Releases (GitHub KylinLabAI, Gitee mirror)
+     Binary assets for EXTERNAL / licensed consumers. Uploaded as release
+     assets by the release flow, not by this script.
+
 Per kylinartifacts-adoption-plan.md §P4, publishes one artifact:
   `kylinmask` — cdylib + import lib + C header, per platform
                 (windows-amd64 first; full matrix later via CI)
@@ -9,7 +20,7 @@ The single source of truth for the version is `[workspace.package] version`
 in Cargo.toml (the same version the release tag v<ver> pins — Rust consumers
 pin these tags).
 
-Packaging runs scripts/package.ps1 (Windows) / scripts/package.sh (posix) to
+Packaging runs scripts/package.py (cross-platform) to
 stage dist/packages/{lib,include}, then tars them as
 `kylinmask-<version>-<platform>.tar.gz` in dist/.
 
@@ -89,11 +100,8 @@ def native_platform():
 
 
 def build_and_pack(version, plat):
-    """Run the platform package script, then tar dist/packages -> dist/."""
-    if os.name == "nt":
-        run(["pwsh", "-NoProfile", "-File", str(REPO_ROOT / "scripts" / "package.ps1")])
-    else:
-        run(["bash", "scripts/package.sh"], cwd=REPO_ROOT)
+    """Run the platform-agnostic package script, then tar dist/packages -> dist/."""
+    run([sys.executable, str(REPO_ROOT / "scripts" / "package.py")])
 
     staged = DIST_DIR / "packages"
     if not (staged / "include" / "kylinmask.h").is_file():
