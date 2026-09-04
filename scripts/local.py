@@ -184,11 +184,19 @@ def test_python():
 def build_go():
     if skip("go", "go"):
         return
+    if not (REPO_ROOT / "wrappers" / "go" / "go.mod").is_file():
+        # The go wrapper is cgo source consumed elsewhere; without a module here
+        # `go build ./...` errors. Skip (best-effort) rather than fail the build.
+        print("-- skip [go] — wrappers/go has no go.mod (not a buildable module here)")
+        return
     run(["go", "build", "./..."], cwd=REPO_ROOT / "wrappers" / "go", env=lib_env())
 
 
 def test_go():
     if skip("go", "go"):
+        return
+    if not (REPO_ROOT / "wrappers" / "go" / "go.mod").is_file():
+        print("-- skip [go] — wrappers/go has no go.mod (not a buildable module here)")
         return
     run(["go", "test", "./..."], cwd=REPO_ROOT / "wrappers" / "go", env=lib_env())
 
@@ -347,7 +355,6 @@ def cmd_clean(args):
               *REPO_ROOT.glob("kylinmask-*.tar.gz"),
               REPO_ROOT / "wrappers" / "node" / "build",
               REPO_ROOT / "wrappers" / "node" / "dist",
-              REPO_ROOT / "wrappers" / "js-lite" / "lib",
               REPO_ROOT / "wrappers" / "kotlin" / "build",
               REPO_ROOT / "wrappers" / "dart" / ".dart_tool"):
         if p.is_dir():
