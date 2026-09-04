@@ -102,19 +102,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
 
-      # Same staging path as ci.yml's artifact job, so CI and the local
-      # scripts/publish.py produce byte-identical tarball layouts.
-      - name: Build + stage dist/packages/{lib,include}
+      # Delegates to the shared engine (scripts/local.py) — same build/stage
+      # path as ci.yml's `bindings` job, so CI and local engineers produce
+      # byte-identical kylinmask-<version>-<platform>.tar.gz layouts.
+      - name: Build + package kylinmask-<version>-<platform>.tar.gz
         shell: bash
-        run: bash scripts/package.sh
-
-      - name: Tar as kylinmask-<version>-<platform>.tar.gz
-        shell: bash
-        run: |
-          set -euo pipefail
-          OUT="kylinmask-${GITHUB_REF_NAME#v}-${{ matrix.platform }}.tar.gz"
-          tar czf "$OUT" -C dist/packages lib include
-          ls -l "$OUT"
+        run: python3 scripts/local.py package --platform ${{ matrix.platform }}
 
       - uses: actions/upload-artifact@v4
         with:

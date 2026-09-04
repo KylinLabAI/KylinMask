@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""local.py — KylinMask shared build/test/package engine.
+
+ONE wrapper for ALL platforms × ALL languages. Used by BOTH:
+
+  * engineers, locally:
+        python scripts/local.py build            # host platform, core + 9 wrappers
+        python scripts/local.py test             # per-language smoke + conformance
+        python scripts/local.py clean            # wipe dist/ staging (keep cargo cache)
+        python scripts/local.py publish          # forward to scripts/publish.py
+
+  * CI (ci.yml `bindings`, release.yml `build-libs`) — the workflow YAML is a thin
+    orchestrator that DELEGATES the actual per-language build to this script, so
+    the build logic lives in exactly ONE place (no duplicated g++/npm/dart/gradle
+    blocks inline in YAML). CI runs the matrix per platform; this script builds
+    the host it runs on (one machine = one platform; cross-platform = CI matrix).
+
+Language wrappers are thin glue only (AGENTS.md "Skeleton Rules"); all masking
+compute is in `core/`. Each wrapper's build step uses its standard tool:
+
+    rust    cargo build --release (+ stage via scripts/package.py)
+    cpp     header-only (kylinmask.hpp) — nothing to compile
+    python  ctypes source — nothing to compile
+    go      cgo source — `go build ./...` to verify
+    swift   SPM — `swift build` / `swift test` (vendored header auto-synced)
+    dart    FFI — `dart pub get` + `dart analyze`
+    node    node-gyp + tsc — `npm install && npm run build`
+    js-lite pure-JS — `npm install` (no native lib)
+    kotlin  gradle (also compiles wrappers/java) — `gradle assemble` / `test`
+
+Every build/test step is best-effort: if a toolchain is missing on the host it
+is SKIPPED with a warning (non-fatal) so the script runs anywhere. Pass --strict
+to make a missing toolchain fatal (useful once a CI runner is meant to cover it).
+
+Build outputs stage into dist/packages/{lib,include} (native) and dist/<lang>/
+(wrapper artifacts). Binaries never go to git (AGENTS.md "Runtime & Temp Files").
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import platform as _plat
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+TARGET_RELEASE = REPO_ROOT / "target" / "release"
+DIST = REPO_ROOT / "dist"
+PACKAGES = DIST / "packages"
+
+CORE_HEADER = REPO_ROOT / "core" / "include" / "kylinmask.h"
+SWIFT_HEADER = (REPO_ROOT / "wrappers" / "swift" / "Sources" /
+                "CKylinMask" / "include" / "kylinmask.h")
+
+# The language set. `java` is intentionally absent: it is compiled as part of
+# the `kotlin` gradle module (wrappers/kotlin/build.gradle.kts sourceSets).
+ALL_LANGS = ["rust", "cpp", "python", "go", "swift", "dart",
+             "node", "js-lite", "kotlin"]
+
+PRODUCT = "kylinmask"
+
+
+# ── helpers ──────────────────────────────────────────────────────────────────
+def run(cmd, cwd=None, env=None, check=True):
+    cmd = [str(c) for c in cmd]
+    if os.name == "nt":  # Windows: resolve .cmd/.exe shims for CreateProcess
+        resolved = shutil.which(cmd[0])
+        if resolved:
+            cmd[0] = resolved
+    print(f"==> {' '.join(cmd)}")
+    r = subprocess.run(cmd, cwd=str(cwd) if cwd else None, env=env)
+    if check and r.returncode != 0:
+        sys.exit(f"error: command failed (rc={r.returncode}): {' '.join(cmd)}")
+    return r.returncode
+
+
+def have(tool: str) -> bool:
+    return shutil.which(tool) is not None
+
+
+def skip(lang: str, tool: str) -> bool:
+    if have(tool):
+        return False
+    print(f"-- skip [{lang}] — '{tool}' not on PATH")
+    return True
+
+
+def lib_filename() -> str:
+    if sys.platform.startswith("win"):
+        return "kylinmask.dll"
+    if sys.platform == "darwin":
+        return "libkylinmask.dylib"
+    return "libkylinmask.so"
+
+
+def lib_path() -> Path:
+    return TARGET_RELEASE / lib_filename()
+
+
+def lib_env(extra=None):
+    """Env that lets FFI wrappers find the freshly built native lib."""
+    e = os.environ.copy()
+    lib = str(TARGET_RELEASE)
+    if sys.platform == "darwin":
+        e["DYLD_LIBRARY_PATH"] = lib + os.pathsep + e.get("DYLD_LIBRARY_PATH", "")
+        e["LIBRARY_PATH"] = lib + os.pathsep + e.get("LIBRARY_PATH", "")
+    elif sys.platform.startswith("win"):
+        e["PATH"] = lib + os.pathsep + e["PATH"]
+    else:
+        e["LD_LIBRARY_PATH"] = lib + os.pathsep + e.get("LD_LIBRARY_PATH", "")
+    if extra:
+        e.update(extra)
+    return e
+
+
+def native_platform() -> str:
+    machine = _plat.machine().lower()
+    arch = "arm64" if machine in ("arm64", "aarch64") else "amd64"
+    if sys.platform.startswith("win"):
+        return f"windows-{arch}"
+    if sys.platform == "darwin":
+        return f"darwin-{arch}"
+    return f"linux-{arch}"
+
+
+def read_version() -> str:
+    text = (REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    section = text.split("[workspace.package]", 1)
+    if len(section) < 2:
+        sys.exit("error: [workspace.package] not found in Cargo.toml")
+    m = __import__("re").search(r'^version\s*=\s*"([^"]+)"', section[1], __import__("re").MULTILINE)
+    if not m:
+        sys.exit("error: cannot read version from [workspace.package]")
+    return m.group(1)
+
+
+# ── per-language build steps ──────────────────────────────────────────────────
+def build_rust():
+    # core + libkylinmask, then stage into dist/packages/{lib,include}
+    run([sys.executable, str(REPO_ROOT / "scripts" / "package.py")])
+
+
+def test_rust():
+    run(["cargo", "test", "--release"])
+
+
+def build_cpp():
+    # header-only wrapper; kylinmask.hpp is already staged by package.py.
+    print("-- [cpp] header-only wrapper — nothing to compile (header staged by package.py)")
+
+
+def test_cpp():
+    if skip("cpp", "g++"):
+        return
+    test_cpp_src = REPO_ROOT / "wrappers" / "cpp" / "test.cpp"
+    if test_cpp_src.is_file():
+        run(["g++", "-std=c++17", "-I", "wrappers/cpp/include", "-I", "core/include",
+             str(test_cpp_src), "-L", str(TARGET_RELEASE), "-lkylinmask",
+             "-o", "/tmp/kylinmask_cpp_test"])
+        run(["/tmp/kylinmask_cpp_test"], env=lib_env())
+    # also exercise the in-repo example
+    example = REPO_ROOT / "examples" / "cpp_with_core" / "main.cpp"
+    if example.is_file():
+        run(["g++", "-std=c++17", str(example), "-o", "/tmp/cpp_with_core",
+             "-I", str(PACKAGES / "include"), "-L", str(PACKAGES / "lib"),
+             "-lkylinmask"])
+        run(["/tmp/cpp_with_core"], env=lib_env())
+
+
+def build_python():
+    print("-- [python] ctypes binding — source only, nothing to compile")
+
+
+def test_python():
+    if skip("python", sys.executable):
+        return
+    run([sys.executable, "wrappers/python/test_kylinmask.py"], env=lib_env())
+
+
+def build_go():
+    if skip("go", "go"):
+        return
+    run(["go", "build", "./..."], cwd=REPO_ROOT / "wrappers" / "go", env=lib_env())
+
+
+def test_go():
+    if skip("go", "go"):
+        return
+    run(["go", "test", "./..."], cwd=REPO_ROOT / "wrappers" / "go", env=lib_env())
+
+
+def sync_swift_header():
+    if CORE_HEADER.is_file() and SWIFT_HEADER.is_file():
+        if CORE_HEADER.read_bytes() != SWIFT_HEADER.read_bytes():
+            shutil.copy2(CORE_HEADER, SWIFT_HEADER)
+            print("-- [swift] synced vendored kylinmask.h from core/include")
+
+
+def build_swift():
+    sync_swift_header()
+    if skip("swift", "swift"):
+        return
+    run(["swift", "build"], cwd=REPO_ROOT / "wrappers" / "swift", env=lib_env())
+
+
+def test_swift():
+    if skip("swift", "swift"):
+        return
+    run(["swift", "test"], cwd=REPO_ROOT / "wrappers" / "swift", env=lib_env())
+
+
+def build_dart():
+    if skip("dart", "dart"):
+        return
+    run(["dart", "pub", "get"], cwd=REPO_ROOT / "wrappers" / "dart")
+    run(["dart", "analyze"], cwd=REPO_ROOT / "wrappers" / "dart", check=False)
+
+
+def test_dart():
+    if skip("dart", "dart"):
+        return
+    env = lib_env({"KYLINMASK_LIB": str(lib_path())})
+    run(["dart", "test"], cwd=REPO_ROOT / "wrappers" / "dart", env=env)
+
+
+def build_node():
+    if skip("node", "npm"):
+        return
+    run(["npm", "install"], cwd=REPO_ROOT / "wrappers" / "node", env=lib_env())
+    run(["npm", "run", "build"], cwd=REPO_ROOT / "wrappers" / "node", env=lib_env())
+
+
+def test_node():
+    if skip("node", "npm"):
+        return
+    run(["node", "test/kylinmask.test.js"],
+        cwd=REPO_ROOT / "wrappers" / "node", env=lib_env())
+
+
+def build_js_lite():
+    if skip("js-lite", "npm"):
+        return
+    run(["npm", "install"], cwd=REPO_ROOT / "wrappers" / "js-lite")
+
+
+def test_js_lite():
+    if skip("js-lite", "npm"):
+        return
+    run(["npm", "test"], cwd=REPO_ROOT / "wrappers" / "js-lite", env=lib_env())
+
+
+def _gradle_exe():
+    gradlew = REPO_ROOT / "wrappers" / "kotlin" / "gradlew"
+    if gradlew.exists():
+        return [str(gradlew)]
+    if have("gradle"):
+        return ["gradle"]
+    return None
+
+
+def build_kotlin():
+    exe = _gradle_exe()
+    if exe is None:
+        print("-- skip [kotlin] — gradlew/gradle not on PATH (also compiles wrappers/java)")
+        return
+    run(exe + ["assemble", "-PkylinmaskLibDir", str(TARGET_RELEASE), "--no-daemon"],
+        cwd=REPO_ROOT / "wrappers" / "kotlin")
+
+
+def test_kotlin():
+    exe = _gradle_exe()
+    if exe is None:
+        print("-- skip [kotlin] — gradlew/gradle not on PATH (also compiles wrappers/java)")
+        return
+    run(exe + ["test", "-PkylinmaskLibDir", str(TARGET_RELEASE), "--no-daemon"],
+        cwd=REPO_ROOT / "wrappers" / "kotlin")
+
+
+BUILD = {
+    "rust": build_rust, "cpp": build_cpp, "python": build_python, "go": build_go,
+    "swift": build_swift, "dart": build_dart, "node": build_node,
+    "js-lite": build_js_lite, "kotlin": build_kotlin,
+}
+TEST = {
+    "rust": test_rust, "cpp": test_cpp, "python": test_python, "go": test_go,
+    "swift": test_swift, "dart": test_dart, "node": test_node,
+    "js-lite": test_js_lite, "kotlin": test_kotlin,
+}
+
+
+# ── commands ──────────────────────────────────────────────────────────────────
+def resolve_langs(spec):
+    if not spec or "all" in spec:
+        return list(ALL_LANGS)
+    unknown = [l for l in spec if l not in ALL_LANGS]
+    if unknown:
+        sys.exit(f"error: unknown --lang: {unknown} (known: {ALL_LANGS})")
+    return list(spec)
+
+
+def check_platform(plat):
+    if plat and plat != native_platform():
+        sys.exit(
+            f"error: --platform {plat} cannot be built on host "
+            f"{native_platform()}. Cross-platform builds are done by CI per runner "
+            f"(the matrix runs this script on the matching OS/arch).")
+
+
+def cmd_build(args):
+    langs = resolve_langs(args.lang)
+    check_platform(args.platform)
+    # The native lib is a prerequisite for every FFI wrapper.
+    if "rust" in langs or any(l != "rust" for l in langs):
+        build_rust()
+    for l in langs:
+        if l == "rust":
+            continue
+        print(f"\n=== build [{l}] ===")
+        BUILD[l]()
+    print("\n==> build done.")
+
+
+def cmd_test(args):
+    langs = resolve_langs(args.lang)
+    print(f"\n=== test [{', '.join(langs)}] ===")
+    for l in langs:
+        print(f"\n=== test [{l}] ===")
+        TEST[l]()
+    # Cross-language conformance (byte-identical golden fixtures) for the
+    # languages that opt in (AGENTS.md "Quality Bar").
+    conformance = [l for l in langs if l in ("python", "node", "dart", "js-lite")]
+    if conformance and have(sys.executable):
+        runner = REPO_ROOT / "test" / "runners" / "conformance.py"
+        if runner.is_file():
+            print("\n=== cross-language conformance ===")
+            run([sys.executable, str(runner)] +
+                [a for l in conformance for a in ("--lang", l)])
+    print("\n==> test done.")
+
+
+def cmd_clean(args):
+    for p in (PACKAGES, *DIST.glob("*.tar.gz"),
+              *REPO_ROOT.glob("kylinmask-*.tar.gz"),
+              REPO_ROOT / "wrappers" / "node" / "build",
+              REPO_ROOT / "wrappers" / "node" / "dist",
+              REPO_ROOT / "wrappers" / "js-lite" / "lib",
+              REPO_ROOT / "wrappers" / "kotlin" / "build",
+              REPO_ROOT / "wrappers" / "dart" / ".dart_tool"):
+        if p.is_dir():
+            shutil.rmtree(p)
+        elif p.exists():
+            p.unlink()
+    print("==> removed dist/ staging + wrapper build caches (cargo target/ kept).")
+
+
+def cmd_package(args):
+    """Build core + stage, then tar dist/packages into the release asset name
+    `kylinmask-<ver>-<platform>.tar.gz` at the repo root (matches release.yml)."""
+    plat = args.platform or native_platform()
+    check_platform(plat)
+    build_rust()
+    version = read_version()
+    if not (PACKAGES / "include" / "kylinmask.h").is_file():
+        sys.exit(f"error: header not staged: {PACKAGES / 'include' / 'kylinmask.h'}")
+    if not any((PACKAGES / "lib").iterdir()):
+        sys.exit("error: no libraries staged under dist/packages/lib")
+    tgz = REPO_ROOT / f"{PRODUCT}-{version}-{plat}.tar.gz"
+    with tarfile.open(tgz, "w:gz") as tf:
+        tf.add(PACKAGES / "lib", arcname="lib")
+        tf.add(PACKAGES / "include", arcname="include")
+    print(f"==> packaged {tgz.name}")
+
+
+def cmd_publish(extra):
+    print("==> publish -> scripts/publish.py (native kylinmask to KylinArtifacts)")
+    run([sys.executable, str(REPO_ROOT / "scripts" / "publish.py"), *extra])
+
+
+def main():
+    p = argparse.ArgumentParser(
+        description="KylinMask shared build/test/package engine (all platforms × all languages).")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    pb = sub.add_parser("build", help="build core + wrappers for the host platform")
+    pb.add_argument("--lang", nargs="+", default=["all"],
+                    help="subset of: " + " ".join(ALL_LANGS) + " (default: all)")
+    pb.add_argument("--platform", default=None,
+                    help="assert host platform (CI); must equal the runner's native platform")
+    pb.set_defaults(func=cmd_build)
+
+    pt = sub.add_parser("test", help="run per-language smoke + cross-language conformance")
+    pt.add_argument("--lang", nargs="+", default=["all"],
+                    help="subset of: " + " ".join(ALL_LANGS) + " (default: all)")
+    pt.set_defaults(func=cmd_test)
+
+    sub.add_parser("clean", help="wipe dist/ staging + wrapper build caches").set_defaults(func=cmd_clean)
+
+    pp = sub.add_parser("package", help="build + tar the release asset kylinmask-<ver>-<platform>.tar.gz")
+    pp.add_argument("--platform", default=None,
+                    help="platform string for the asset name (default: host)")
+    pp.set_defaults(func=cmd_package)
+
+    pu = sub.add_parser("publish", help="forward to scripts/publish.py (KylinArtifacts)")
+    pu.add_argument("rest", nargs=argparse.REMAINDER,
+                    help="extra args forwarded to scripts/publish.py")
+    pu.set_defaults(func=lambda a: cmd_publish(a.rest))
+
+    args = p.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

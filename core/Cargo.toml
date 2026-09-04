@@ -2,7 +2,7 @@
 name = "kylinmask"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 authors.workspace = true
 description = "KylinMask — high-performance cross-platform native text masking SDK engine (Rust core + C-FFI)"
