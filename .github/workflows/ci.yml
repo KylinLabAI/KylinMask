@@ -1,19 +1,70 @@
-name: CI
+# ci.yml — INTERNAL TEST ENV (Stage J, J-0) — KylinMask SDK (binary, B.4b)
+#
+# Tag separation (critical — per app-ci-workflow-creator skill):
+#   - test-* tags  -> quality gate + build test packages -> KylinArtifacts (internal QA channel, this file)
+#   - v*    tags   -> official release via release.yml (Stage K) — NEVER here
+#
+# This file is INTERNAL QA ONLY. It reacts ONLY to `test-*` tags (tag-only, to
+# save GitHub Free build minutes — no branch-push, no PR). A manual
+# `workflow_dispatch` off a branch is a no-op because EVERY job guards with
+# `if: startsWith(github.ref, 'refs/tags/test-')`. It publishes the release-shaped
+# native libs to **KylinArtifacts** (the org's central internal artifacts repo,
+# internal QA channel) — NEVER a GitHub release on the source repo, NEVER a Gitee
+# release mirror. QA pulls them via `kyart pull` and tests against them.
+#
+# Build command parity: `build-test-package` runs the EXACT same command as
+# release.yml's `build-libs` (scripts/local.py package --platform <p>) and the
+# local tools/build.py — a local build is byte-identical to what CI ships.
+
+name: CI — Internal Test Environment
 
 on:
   push:
-    branches: [main, master]
-    tags-ignore: ['v*']
-  pull_request:
+    tags: ['test-*']
+  workflow_dispatch:
 
-env:
-  CARGO_TERM_COLOR: always
-  RUST_BACKTRACE: 1
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  quality:
-    name: Format & Clippy
+  # ------------------------------------------------------------------
+  # Version gate — tag (after stripping test-) must match Cargo.toml.
+  # ------------------------------------------------------------------
+  verify-version:
+    if: startsWith(github.ref, 'refs/tags/test-')
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cargo.toml version must match the test-* tag
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${GITHUB_REF_NAME#test-}"   # test-v1.2.0 -> v1.2.0
+          TAG_VERSION="${TAG_VERSION#v}"           # v1.2.0     -> 1.2.0
+          CARGO_VERSION=$(python3 -c "
+          import re
+          text = open('Cargo.toml', encoding='utf-8').read().split('[workspace.package]', 1)[1]
+          print(re.search(r'^version\s*=\s*\"([^\"]+)\"', text, re.M).group(1))
+          ")
+          echo "tag:   $TAG_VERSION"
+          echo "cargo: $CARGO_VERSION"
+          if [ "$TAG_VERSION" != "$CARGO_VERSION" ]; then
+            echo "::error::Version mismatch: tag is test-v$TAG_VERSION but Cargo.toml is $CARGO_VERSION."
+            exit 1
+          fi
+          echo "✓ Version check passed"
+
+  # ------------------------------------------------------------------
+  # Quality gate — lint + unit tests (3-platform matrix). Tag-only.
+  # ------------------------------------------------------------------
+  lint:
+    name: Lint (fmt + clippy)
+    needs: verify-version
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/test-')
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -23,8 +74,10 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
 
   test:
-    name: Test (${{ matrix.os }})
+    name: Unit tests (${{ matrix.os }})
+    needs: lint
     runs-on: ${{ matrix.os }}
+    if: startsWith(github.ref, 'refs/tags/test-')
     strategy:
       fail-fast: false
       matrix:
@@ -32,90 +85,138 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build & test core
+      - name: Build shared lib + run tests
         run: cargo test --release
-      - name: Build shared lib
-        run: cargo build --release
 
+  # ------------------------------------------------------------------
+  # Multi-language wrapper build + conformance gate (shared engine local.py).
+  # Swift needs macOS; local.py skips a wrapper gracefully when its toolchain
+  # is absent — so this job runs anywhere CI provisions the toolchains.
+  # ------------------------------------------------------------------
   bindings:
-    name: Language bindings smoke
+    name: Language bindings (build + smoke)
+    needs: lint
     runs-on: ubuntu-latest
-    needs: test
+    if: startsWith(github.ref, 'refs/tags/test-')
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build shared lib
-        run: cargo build --release
-      - name: C++ SDK
+      - name: Install language toolchains
         run: |
           sudo apt-get update && sudo apt-get install -y g++
-          g++ -std=c++17 -I wrappers/cpp/include -I core/include wrappers/cpp/test.cpp \
-              -L target/release -lkylinmask -o /tmp/kylinmask_cpp_test
-          LD_LIBRARY_PATH=target/release /tmp/kylinmask_cpp_test
-      - name: Python SDK
-        run: |
-          python3 -m pip install --quiet pytest || true
-          python3 wrappers/python/test_kylinmask.py
-      - name: Node SDK
-        working-directory: wrappers/node
-        run: |
-          npm install
-          npm run build
-          LD_LIBRARY_PATH=../../target/release node test/kylinmask.test.js
-      - name: Dart SDK
-        working-directory: wrappers/dart
-        env:
-          LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
-          KYLINMASK_LIB: ${{ github.workspace }}/target/release/libkylinmask.so
-        run: |
-          dart pub get
-          dart test
-      - name: JS-lite fallback SDK
-        working-directory: wrappers/js-lite
-        run: npm test
-      - name: Go SDK (cgo, fixture conformance)
-        working-directory: wrappers/go
-        env:
-          LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
-        run: go test ./...
-      - name: Cross-language conformance
-        env:
-          LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
-        run: python3 test/runners/conformance.py --lang python --lang node --lang dart --lang js-lite
-      - name: Kotlin SDK (Java facade)
-        working-directory: wrappers/kotlin
-        env:
-          LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
-        run: gradle test -PkylinmaskLibDir=${{ github.workspace }}/target/release --no-daemon
-      - name: Swift SDK header sync
-        run: cmp core/include/kylinmask.h wrappers/swift/Sources/CKylinMask/include/kylinmask.h
-      - name: Swift SDK
-        working-directory: wrappers/swift
-        env:
-          LIBRARY_PATH: ${{ github.workspace }}/target/release
-          LD_LIBRARY_PATH: ${{ github.workspace }}/target/release
-        run: swift test
-      - name: Examples (core_only_rust + cpp_with_core)
-        run: |
-          cargo run --quiet --manifest-path examples/core_only_rust/Cargo.toml
-          bash scripts/package.sh
-          g++ -std=c++17 examples/cpp_with_core/main.cpp -o /tmp/cpp_with_core \
-              -I dist/packages/include -L dist/packages/lib -lkylinmask
-          LD_LIBRARY_PATH=dist/packages/lib /tmp/cpp_with_core
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk-version: stable
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build shared lib
+        run: cargo build --release
+      - name: Build all language wrappers (shared engine)
+        run: python3 scripts/local.py build --lang all
+      - name: Language smoke + conformance (shared engine)
+        run: python3 scripts/local.py test --lang all
 
-  artifact:
-    name: Upload shared libs
+  # ------------------------------------------------------------------
+  # Test packages — only when a test-* tag is pushed. Builds release-shaped
+  # native libs per platform (same command as release.yml) and uploads them.
+  # Platform strings follow the KylinArtifacts convention (explicit os-arch).
+  # ------------------------------------------------------------------
+  build-test-package:
+    name: Build test package (${{ matrix.platform }})
+    needs: verify-version
     runs-on: ${{ matrix.os }}
+    if: startsWith(github.ref, 'refs/tags/test-')
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            platform: linux-amd64
+          - os: macos-latest
+            platform: darwin-arm64
+          - os: windows-latest
+            platform: windows-amd64
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Package into dist/
-        run: bash scripts/package.sh
+      - name: Build + package kylinmask-<version>-<platform>.tar.gz (release-shaped)
+        shell: bash
+        run: python3 scripts/local.py package --platform ${{ matrix.platform }}
+      - name: Debug list artifacts
+        shell: bash
+        run: ls -l kylinmask-*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
-          name: libkylinmask-${{ matrix.os }}
-          path: dist/packages/**
-          if-no-files-found: ignore
+          name: kylinmask-${{ matrix.platform }}
+          path: kylinmask-*.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
+  # ------------------------------------------------------------------
+  # Publish test packages to KylinArtifacts (internal QA channel).
+  # NEVER a GitHub release on the source repo, NEVER a Gitee release mirror.
+  # QA pulls via `kyart pull`. Idempotent: re-pushing the same test-* tag
+  # re-publishes (the publisher appends, not errors). Secrets mirror release.yml.
+  # ------------------------------------------------------------------
+  publish-test-package:
+    name: Publish internal test packages (KylinArtifacts)
+    needs: build-test-package
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/test-')
+    env:
+      # Internal QA test packages go to KylinArtifacts (the org's central
+      # internal artifacts repo) — same secrets as release.yml.
+      GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kylinmask-*
+          merge-multiple: true
+          path: packages/
+      - name: Generate SHA256 checksums
+        shell: bash
+        run: |
+          cd packages
+          for f in kylinmask-*.tar.gz; do
+            sha256sum "$f" > "$f.sha256"
+          done
+          ls -l
+      - name: Provision KylinArtifacts tooling
+        run: |
+          set -euo pipefail
+          KA_DIR="$RUNNER_TEMP/kylinartifacts"
+          REF="${{ vars.KYLINARTIFACTS_VERSION || 'master' }}"
+          [ "$REF" = "master" ] && echo "::warning::KYLINARTIFACTS_VERSION unset — cloning default branch."
+          git clone --depth 1 --branch "$REF" \
+            https://gitee.com/KylinLab/KylinArtifacts.git "$KA_DIR"
+      - name: Publish to KylinArtifacts (internal QA channel)
+        run: |
+          set -euo pipefail
+          cd packages
+          VERSION="${GITHUB_REF_NAME#test-}"   # test-v0.1.0-rc1 -> v0.1.0-rc1
+          VER="${VERSION#v}"                   # v0.1.0-rc1     -> 0.1.0-rc1
+          MANIFEST_REPO="https://oauth2:${GITEE_RELEASE_TOKEN}@gitee.com/KylinLab/KylinArtifacts.git"
+          # Publish with the FULL tag (test-v0.1.0-rc1): the prune job keeps only
+          # newest test-* releases (^test-), and this never collides with the
+          # official 0.1.0-rc1 published by release.yml.
+          for f in kylinmask-*.tar.gz; do
+            PLATFORM="$(basename "$f" .tar.gz)"
+            PLATFORM="${PLATFORM#kylinmask-${VER}-}"
+            echo "::group::kylinmask ${VER} (${PLATFORM})"
+            python3 "$KA_DIR/scripts/kyart.py" publish \
+              --kylinartifacts-dir "$KA_DIR" \
+              --product kylinmask \
+              --version "${{ github.ref_name }}" \
+              --platform "$PLATFORM" \
+              --file "$f" \
+              --manifest-repo "$MANIFEST_REPO" \
+              --notes "KylinMask ${VER} internal test build (${PLATFORM})"
+            echo "::endgroup::"
+          done
