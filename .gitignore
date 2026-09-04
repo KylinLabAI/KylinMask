@@ -11,6 +11,9 @@ wrappers/node/build
 # Kotlin / Gradle
 wrappers/kotlin/.gradle/
 
+# Swift
+wrappers/swift/.build/
+
 # Python
 __pycache__/
 *.pyc
