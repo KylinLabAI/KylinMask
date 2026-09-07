@@ -9,6 +9,11 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
 - `wrappers/python/README.md`: the Python wrapper had no README (unlike the
   other wrappers); it now documents install, `KYLINMASK_LIB` lookup and
   `mask_json`.
+- **Go SDK**: `Engine.MaskJson()` — structured (key-based) JSON masking, bound to
+  the `kylinmask_mask_json` FFI. Returns `(string, error)`; the error is non-nil
+  when the engine has no structured config or the input is not valid JSON.
+- **Node SDK**: `Engine.maskJson()` — same contract, surfaced through the NAPI
+  addon and the TypeScript API; throws on the unsupported / invalid-JSON cases.
 
 ### Fixed
 - **Python SDK**: `Engine.mask_json()` (structured, key-based JSON masking) was
@@ -16,6 +21,11 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
   now binds `kylinmask_mask_json` and raises `RuntimeError` when the engine has
   no structured config or the input is not valid JSON — same contract as the
   C++/Swift/Java/Kotlin/Dart/js-lite wrappers.
+- **Go SDK**: `Engine.ptr` / `Stream.ptr` were declared as value types
+  (`C.KylinMaskEngine` / `C.KylinMaskStream`) but the FFI returns pointers, so
+  `MaskJson` never compiled under cgo (there is no `go.mod`, so CI skipped it).
+  Both handles are now pointers — also required for `Mask` / `MaskBatch` /
+  `Stream` / `Stats` to build.
 
 ## [1.2.0] — 2026-09-02
 

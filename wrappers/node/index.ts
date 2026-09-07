@@ -43,6 +43,12 @@ export class Engine {
   mask(text: string): string {
     return this.handle.mask(text);
   }
+  /** Mask a JSON string by key (structured masking).
+   *  Requires an engine created with a structured config; throws when the
+   *  engine has no structured config or the input is not valid JSON. */
+  maskJson(json: string): string {
+    return this.handle.maskJson(json);
+  }
   /** Mask a batch of strings. */
   maskBatch(texts: string[]): string[] {
     return this.handle.maskBatch(texts);

@@ -37,9 +37,8 @@ CI runs the conformance runners in the `bindings` job of
 
 The table below lists 10 rows: the Rust core (source of truth) plus the 9
 language wrappers. `conformance.py` currently drives the text `mask()` path
-only; structured (`mask_json`) cases live in each supporting SDK's own test
-suite (C++/Swift/Java/Kotlin/Dart/js-lite/Python — Go and Node do not expose
-it).
+only; structured (`mask_json`) cases live in each SDK's own test suite (C++ /
+Swift / Java / Kotlin / Dart / js-lite / Python / Go / Node).
 
 | Language | Fixture-driven conformance | Where it runs |
 |---|---|---|

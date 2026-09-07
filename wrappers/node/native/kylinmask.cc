@@ -69,6 +69,7 @@ class EngineWrap : public Napi::ObjectWrap<EngineWrap> {
     Napi::Function func = DefineClass(
         env, "Engine",
         {InstanceMethod("mask", &EngineWrap::Mask),
+         InstanceMethod("maskJson", &EngineWrap::MaskJson),
          InstanceMethod("maskBatch", &EngineWrap::MaskBatch),
          InstanceMethod("stream", &EngineWrap::Stream),
          InstanceMethod("stats", &EngineWrap::Stats)});
@@ -103,6 +104,24 @@ class EngineWrap : public Napi::ObjectWrap<EngineWrap> {
     std::string t = info[0].As<Napi::String>().Utf8Value();
     char *out = kylinmask_mask_text(engine_, t.c_str());
     if (!out) return info.Env().Undefined();
+    Napi::String r = Napi::String::New(info.Env(), out);
+    kylinmask_free_string(out);
+    return r;
+  }
+
+  // Structured (key-based) masking. The FFI returns NULL both when the engine
+  // has no structured config (unsupported) and when the input is not valid
+  // JSON — so the input is never echoed back unmasked.
+  Napi::Value MaskJson(const Napi::CallbackInfo &info) {
+    std::string j = info[0].As<Napi::String>().Utf8Value();
+    char *out = kylinmask_mask_json(engine_, j.c_str());
+    if (!out) {
+      Napi::Error::New(info.Env(),
+                       "KylinMask: mask_json failed (no structured config or "
+                       "invalid JSON)")
+          .ThrowAsJavaScriptException();
+      return info.Env().Undefined();
+    }
     Napi::String r = Napi::String::New(info.Env(), out);
     kylinmask_free_string(out);
     return r;

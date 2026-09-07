@@ -77,8 +77,7 @@ Notes:
 
 - **Output keys are re-serialized in sorted order**, so the result is
   byte-identical to every SDK that exposes structured masking (Python, C++,
-  Swift, Java, Kotlin, Dart, js-lite; Go and Node currently ship `mask()` /
-  `mask_batch()` only).
+  Swift, Java, Kotlin, Dart, js-lite, Go and Node).
 - `RuntimeError` is raised when the engine has **no structured config** or when
   the input is **not valid JSON**. The FFI reports both cases as `NULL`, so the
   input is never echoed back unmasked.

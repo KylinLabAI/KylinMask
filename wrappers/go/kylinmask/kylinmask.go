@@ -25,7 +25,7 @@ func Version() string {
 
 // Engine is a handle to a masking engine.
 type Engine struct {
-	ptr C.KylinMaskEngine
+	ptr *C.KylinMaskEngine
 }
 
 // New creates an engine. Pass an empty string for the built-in default rules.
@@ -112,7 +112,7 @@ func (e *Engine) MaskBatch(texts []string) ([]string, error) {
 
 // Stream is a chunked streaming masker.
 type Stream struct {
-	ptr C.KylinMaskStream
+	ptr *C.KylinMaskStream
 }
 
 // Stream starts a streaming session.
