@@ -63,6 +63,23 @@ func (e *Engine) Mask(text string) (string, error) {
 	return s, nil
 }
 
+// MaskJson performs structured (key-based) masking of a JSON string.
+// Requires an engine created with a structured config (e.g. the `logger-v1`
+// deny-list profile); returns an error when the engine has no structured
+// config or the input is not valid JSON. The result is a new heap string
+// freed through the library (never C.free).
+func (e *Engine) MaskJson(json string) (string, error) {
+	cj := C.CString(json)
+	defer C.free(unsafe.Pointer(cj))
+	out := C.kylinmask_mask_json(e.ptr, cj)
+	if out == nil {
+		return "", errors.New("kylinmask: mask_json failed (no structured config or invalid JSON)")
+	}
+	s := C.GoString(out)
+	C.kylinmask_free_string(out)
+	return s, nil
+}
+
 // MaskBatch masks a batch of strings.
 func (e *Engine) MaskBatch(texts []string) ([]string, error) {
 	n := len(texts)
