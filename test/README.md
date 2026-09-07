@@ -17,8 +17,9 @@ language wrapper** (the C-FFI in `core/` is the only compute layer).
 ## Running
 
 ```bash
-# Python wrapper (needs libkylinmask built: cargo build --release;
-# on Windows also set KYLINMASK_LIB=target\release\kylinmask.dll)
+# Python wrapper (needs libkylinmask built: cargo build --release; the loader
+# finds target/release/{libkylinmask.so|libkylinmask.dylib|kylinmask.dll}
+# automatically — set KYLINMASK_LIB only to override)
 python3 test/runners/conformance.py --lang python
 
 # Node wrapper (needs the addon built first)
@@ -32,7 +33,13 @@ python3 test/runners/conformance.py --lang python --lang node
 CI runs the conformance runners in the `bindings` job of
 `.github/workflows/ci.yml`.
 
-## Coverage (K8 — all 9 languages)
+## Coverage (Rust core + 9 language wrappers)
+
+The table below lists 10 rows: the Rust core (source of truth) plus the 9
+language wrappers. `conformance.py` currently drives the text `mask()` path
+only; structured (`mask_json`) cases live in each supporting SDK's own test
+suite (C++/Swift/Java/Kotlin/Dart/js-lite/Python — Go and Node do not expose
+it).
 
 | Language | Fixture-driven conformance | Where it runs |
 |---|---|---|

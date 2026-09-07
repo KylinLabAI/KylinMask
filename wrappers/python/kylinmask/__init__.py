@@ -10,12 +10,20 @@ Quick start
     eng = Engine()
     eng.mask("call 13812345678 or me@a.com")
     # -> "call 138****5678 or m****@a.com"
+
+    # structured (key-based) JSON masking needs a config with `structured`
+    with open("configs/profiles/logger-v1.json", encoding="utf-8") as f:
+        log = Engine(f.read())
+    log.mask_json('{"token":"abc"}')
+    # -> '{"token":"***"}'
+    # NOTE: logger-v1 sets "include_builtin": false, so log.mask() does not
+    # apply content rules — only key-based (structured) masking is active.
 """
 from __future__ import annotations
 
 import ctypes
 import os
-from ctypes import c_char, c_char_p, c_void_p, c_size_t, c_uint64, POINTER, Structure
+from ctypes import c_char_p, c_void_p, c_size_t, c_uint64, POINTER, Structure
 from typing import Iterable, List, Optional
 
 __version__ = "1.2.0"
@@ -28,12 +36,15 @@ def _find_library() -> str:
     if env:
         return env
     here = os.path.dirname(os.path.abspath(__file__))
+    # Cargo emits `libkylinmask.*` on Unix but `kylinmask.*` on Windows
+    # (no `lib` prefix) — accept both.
+    names = (_LIB_NAME, "kylinmask")
     candidates = []
-    for sub in ("../../../target/release", "../../../target/debug", "../target/release",
-               "../target/debug", "."):
+    for sub in ("../../../target/release", "../../../target/debug", "."):
         base = os.path.abspath(os.path.join(here, sub))
-        for ext in (".dylib", ".so", ".dll"):
-            candidates.append(os.path.join(base, _LIB_NAME + ext))
+        for name in names:
+            for ext in (".dylib", ".so", ".dll"):
+                candidates.append(os.path.join(base, name + ext))
     candidates.append(_LIB_NAME)
     for c in candidates:
         if c and os.path.exists(c):
@@ -70,6 +81,8 @@ _lib.kylinmask_create.restype = c_void_p
 _lib.kylinmask_destroy.argtypes = [c_void_p]
 _lib.kylinmask_mask_text.argtypes = [c_void_p, c_char_p]
 _lib.kylinmask_mask_text.restype = c_void_p
+_lib.kylinmask_mask_json.argtypes = [c_void_p, c_char_p]
+_lib.kylinmask_mask_json.restype = c_void_p
 _lib.kylinmask_free_string.argtypes = [c_void_p]
 _lib.kylinmask_mask_batch.argtypes = [c_void_p, POINTER(c_char_p), c_size_t]
 _lib.kylinmask_mask_batch.restype = _StringArray
@@ -138,6 +151,24 @@ class Engine:
     def mask(self, text: str) -> str:
         b = text.encode("utf-8")
         return _to_str(_lib.kylinmask_mask_text(self._handle, b))
+
+    def mask_json(self, json_str: str) -> str:
+        """Structured (key-based) masking of a JSON string.
+
+        Requires an engine created with a structured config (e.g. the
+        `logger-v1` profile). Raises RuntimeError when the engine has no
+        structured config or the input is not valid JSON — the FFI reports
+        both cases as NULL, so the input is never echoed back unmasked.
+        The output is re-serialized with recursively sorted keys, making it
+        byte-identical across every language SDK.
+        """
+        b = json_str.encode("utf-8")
+        ptr = _lib.kylinmask_mask_json(self._handle, b)
+        if not ptr:
+            raise RuntimeError(
+                "KylinMask: mask_json failed (no structured config or invalid JSON)"
+            )
+        return _to_str(ptr)
 
     def mask_batch(self, texts: Iterable[str]) -> List[str]:
         items = [t.encode("utf-8") for t in texts]

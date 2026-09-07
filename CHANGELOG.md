@@ -3,6 +3,20 @@
 All notable changes to KylinMask are documented here. This project follows
 semantic versioning (`MAJOR.MINOR.PATCH`).
 
+## [Unreleased]
+
+### Added
+- `wrappers/python/README.md`: the Python wrapper had no README (unlike the
+  other wrappers); it now documents install, `KYLINMASK_LIB` lookup and
+  `mask_json`.
+
+### Fixed
+- **Python SDK**: `Engine.mask_json()` (structured, key-based JSON masking) was
+  missing even though 1.2.0 advertised the feature for every language SDK. It
+  now binds `kylinmask_mask_json` and raises `RuntimeError` when the engine has
+  no structured config or the input is not valid JSON — same contract as the
+  C++/Swift/Java/Kotlin/Dart/js-lite wrappers.
+
 ## [1.2.0] — 2026-09-02
 
 ### Added

@@ -33,6 +33,42 @@ def main():
     e2 = Engine(cfg)
     assert e2.mask("this is SECRET data") == "this is ###### data"
 
+    # structured (key-based) JSON masking — logger-v1 deny-list profile.
+    # Output keys are re-serialized in sorted order: byte-identical to the
+    # other language SDKs.
+    profile = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "..", "..", "configs", "profiles", "logger-v1.json",
+    )
+    with open(profile, encoding="utf-8") as f:
+        e3 = Engine(f.read())
+    assert e3.mask_json('{"token":"abc"}') == '{"token":"***"}'
+    assert e3.mask_json(
+        '{"user":"alice","session":{"token":"t2"},"note":"call 13812345678"}'
+    ) == '{"note":"call 13812345678","session":{"token":"***"},"user":"alice"}'
+    assert e3.mask_json('{"secret":{"inner":"data"},"n":3}') == '{"n":3,"secret":"***"}'
+    # case-insensitive deny-list + objects nested inside arrays
+    assert e3.mask_json(
+        '{"user":{"name":"a","API_KEY":"k"},"list":[{"phone":"1"}],"plain":"x"}'
+    ) == '{"list":[{"phone":"***"}],"plain":"x","user":{"API_KEY":"***","name":"a"}}'
+
+    # invalid JSON is reported as NULL by the FFI -> RuntimeError
+    for bad in ("{not-json}", "{oops"):
+        try:
+            e3.mask_json(bad)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("invalid JSON must raise: %r" % bad)
+
+    # engine WITHOUT a structured config: supported via mask(), unsupported here
+    try:
+        eng.mask_json('{"token":"abc"}')
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("engine without structured config must raise")
+
     s = eng.stats()
     print("stats:", s)
     assert s["total"] >= 3
