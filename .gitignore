@@ -37,3 +37,6 @@ dist/*.tar.gz
 dist/build/
 dist/out/
 build/
+
+# local build output
+/out
