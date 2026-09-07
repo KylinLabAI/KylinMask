@@ -1,17 +1,26 @@
+# cleanup.yml — Cleanup internal-test prereleases (KylinMask)
+#
+# Runs after an official release is published AND on a daily schedule, so stale
+# internal-test entries never accumulate. Internal test builds are pre-release
+# (-rc) prereleases (vX.Y.Z-rcN) — the old `test-*` prefix scheme is gone.
+# The NEWEST internal-test prerelease is always kept so QA can still pull the
+# current build; all older ones are deleted together with their tags.
+
 name: Cleanup Prereleases
 
-# After an official release is published, remove stale prerelease/test packages
-# so only the latest production release remains prominent.
-
 on:
+  schedule:
+    - cron: '0 0 * * *'
   release:
     types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   cleanup:
+    name: Prune old prereleases (keep newest 1)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/github-script@v7
@@ -19,9 +28,18 @@ jobs:
           script: |
             const { owner, repo } = context.repo;
             const releases = await github.rest.repos.listReleases({ owner, repo, per_page: 100 });
-            for (const r of releases.data) {
-              if (r.prerelease && r.tag_name.startsWith('test-')) {
-                await github.rest.repos.deleteRelease({ owner, repo, release_id: r.id });
-                try { await github.rest.git.deleteRef({ owner, repo, ref: `tags/${r.tag_name}` }); } catch (e) {}
-              }
+            const tests = releases.data
+              .filter(r => r.prerelease && r.tag_name.includes('-rc'))
+              .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+            if (tests.length === 0) {
+              console.log('No internal-test prereleases to prune.');
+              return;
+            }
+            console.log(`Keeping newest internal-test prerelease: ${tests[0].tag_name}`);
+            for (const r of tests.slice(1)) {
+              console.log(`Deleting old prerelease: ${r.tag_name} (tag included)`);
+              await github.rest.repos.deleteRelease({ owner, repo, release_id: r.id });
+              try {
+                await github.rest.git.deleteRef({ owner, repo, ref: `tags/${r.tag_name}` });
+              } catch (e) {}
             }

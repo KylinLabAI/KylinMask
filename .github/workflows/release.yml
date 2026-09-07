@@ -38,6 +38,8 @@ on:
   push:
     tags:
       - 'v*'
+    tags-ignore:
+      - '*-rc*'
   workflow_dispatch:
 
 permissions:
@@ -224,7 +226,7 @@ jobs:
           files: kylinmask-*.tar.gz
           generate_release_notes: false
           draft: false
-          prerelease: ${{ contains(github.ref, 'beta') || contains(github.ref, 'rc') }}
+          prerelease: ${{ contains(github.ref, 'beta') }}
 
   # ─── Mirror the SDK release to Gitee ──────────────────────────────────────
   # Gitee Actions cannot build, so the finished GitHub release is mirrored.
