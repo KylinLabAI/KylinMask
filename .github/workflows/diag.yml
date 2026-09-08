@@ -12,18 +12,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        continue-on-error: true
       - run: |
           set -euo pipefail
-          echo "ref_name=$GITHUB_REF_NAME"
-          pwd
-          ls -la
-          python3 -c "
-          import re
-          text = open('Cargo.toml', encoding='utf-8').read().split('[workspace.package]', 1)[1]
-          print('CARGO=', re.search(r'^version\s*=\s*\"([^\"]+)\"', text, re.M).group(1))
-          " > /tmp/out.txt 2>&1 || echo "PYTHON_FAILED rc=$?" >> /tmp/out.txt
+          {
+            echo "ref_name=$GITHUB_REF_NAME"
+            pwd
+            ls -la
+            echo "--- Cargo.toml head ---"
+            head -5 Cargo.toml 2>&1 || echo "NO CARGO.TOML"
+            python3 -c "
+            import re
+            text = open('Cargo.toml', encoding='utf-8').read().split('[workspace.package]', 1)[1]
+            print('CARGO=', re.search(r'^version\s*=\s*\"([^\"]+)\"', text, re.M).group(1))
+            " 2>&1 || echo "PYTHON_FAILED rc=$?"
+          } > /tmp/out.txt 2>&1
           cat /tmp/out.txt
+        continue-on-error: true
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: diag
           path: /tmp/out.txt
