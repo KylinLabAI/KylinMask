@@ -10,8 +10,8 @@ without pushing a test-* tag or relying on GitHub runners.
 
 KylinMask is a Rust native-binary SDK (cdylib + staticlib + C header, wrapped for
 Swift/ObjC/Python/Go/Java/C++). The "build" is `cargo build --release`, then the
-native artifacts + the C header are staged into a zip — identical to ci.yml /
-release.yml.
+native artifacts + the C header are staged into a tar.gz
+(kylinmask-<version>-<os>-<arch>.tar.gz) — identical to ci.yml / release.yml.
 
 Arch matrix (a SUPERSET of the CI workflows — CI builds one OS per runner, while
 this script supports every platform a local host may be asked to build):
@@ -51,6 +51,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -296,12 +297,12 @@ def build_cmd(target: dict, version: str, out_dir: Path, gpu: bool = False) -> P
     if copied == 0:
         print("warning: no native artifacts matched — check the build output.")
 
-    out_file = out_dir / f"{APP_NAME}-{target['name']}.zip"
-    with zipfile.ZipFile(out_file, "w", zipfile.ZIP_DEFLATED) as z:
+    out_file = out_dir / f"{APP_NAME}-{version}-{target['name']}.tar.gz"
+    with tarfile.open(out_file, "w:gz") as tf:
         for root, _, files in os.walk(pkg):
             for f in files:
                 fp = Path(root) / f
-                z.write(fp, fp.relative_to(pkg))
+                tf.add(fp, arcname=str(fp.relative_to(pkg)))
     print(f"    staged -> {out_file}")
     return out_file
 

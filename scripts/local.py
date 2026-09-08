@@ -118,8 +118,11 @@ def lib_env(extra=None):
 
 
 def native_platform() -> str:
+    # User-visible arch token is `x64` (matches the canonical artifact name
+    # <product>-<version>-<os>-<arch>.<ext> shared with CI); KylinArtifacts
+    # normalizes `x64`->`amd64` when publishing.
     machine = _plat.machine().lower()
-    arch = "arm64" if machine in ("arm64", "aarch64") else "amd64"
+    arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
     if sys.platform.startswith("win"):
         return f"windows-{arch}"
     if sys.platform == "darwin":

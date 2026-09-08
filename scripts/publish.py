@@ -89,9 +89,9 @@ def read_version():
 
 
 def native_platform():
-    """Map the host to the KylinArtifacts os-arch platform string."""
+    """Host -> source artifact arch token (x64/arm64). KylinArtifacts publish.py\n    normalizes x64 -> amd64 for the stored manifest platform."""
     machine = pyplatform.machine().lower()
-    arch = "arm64" if machine in ("arm64", "aarch64") else "amd64"
+    arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
     if sys.platform.startswith("win"):
         return f"windows-{arch}"
     if sys.platform == "darwin":
