@@ -217,6 +217,8 @@ jobs:
           # Publish with the FULL tag (v0.1.0-rc1): the prune job keeps only the
           # newest pre-release (-rc) release, and this never collides with the
           # official release published by release.yml.
+          # --release-type non-official is REQUIRED for -rc versions — KylinArtifacts
+          # rejects an -rc version under the default official type.
           for f in kylinmask-*.tar.gz; do
             PLATFORM="$(basename "$f" .tar.gz)"
             PLATFORM="${PLATFORM#kylinmask-${CARGO_VER}-}"
@@ -228,6 +230,7 @@ jobs:
               --platform "$PLATFORM" \
               --file "$f" \
               --manifest-repo "$MANIFEST_REPO" \
+              --release-type non-official \
               --notes "KylinMask ${VER} internal test build (${PLATFORM})"
             echo "::endgroup::"
           done
