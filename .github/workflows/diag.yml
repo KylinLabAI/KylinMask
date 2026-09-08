@@ -1,0 +1,29 @@
+name: diag
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          echo "ref_name=$GITHUB_REF_NAME"
+          pwd
+          ls -la
+          python3 -c "
+          import re
+          text = open('Cargo.toml', encoding='utf-8').read().split('[workspace.package]', 1)[1]
+          print('CARGO=', re.search(r'^version\s*=\s*\"([^\"]+)\"', text, re.M).group(1))
+          " > /tmp/out.txt 2>&1 || echo "PYTHON_FAILED rc=$?" >> /tmp/out.txt
+          cat /tmp/out.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diag
+          path: /tmp/out.txt
