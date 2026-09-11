@@ -91,7 +91,7 @@ def read_version():
 
 
 def native_platform():
-    """Host -> source artifact arch token (x64/arm64). KylinArtifacts publish.py\n    normalizes x64 -> amd64 for the stored manifest platform."""
+    """Host -> canonical platform label (os-x64 / os-arm64). KylinArtifacts publish.py normalize_platform stores the arch token CANONICALLY as x64: amd64/x86_64 are accepted as input aliases but never stored, so the manifest platform is always the canonical x64 spelling."""
     machine = pyplatform.machine().lower()
     arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
     if sys.platform.startswith("win"):
