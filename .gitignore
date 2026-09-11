@@ -10,6 +10,7 @@ wrappers/node/build
 
 # Kotlin / Gradle
 wrappers/kotlin/.gradle/
+wrappers/kotlin/.kotlin/
 
 # Swift
 wrappers/swift/.build/

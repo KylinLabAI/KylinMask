@@ -85,9 +85,14 @@ jobs:
           fi
           echo "✓ Version check passed"
 
-  # ─── Build native libs per platform ───────────────────────────────────────
+  # ─── Build native libs + language bindings per host ───────────────────────
+  # Per-host policy (app-release-ci-workflow.md): a macOS host builds the whole
+  # Apple set (darwin x64/arm64 + ios arm64) via rustup cross targets. Language
+  # bindings are packaged by scripts/package_bindings.py as
+  # kylinmask-<tag>-<language>-<platform> assets (composite <language>-<platform>
+  # labels; <language>-any for platform-independent packages).
   build-libs:
-    name: Build native lib (${{ matrix.platform }})
+    name: Build (${{ matrix.host }})
     if: github.ref_type == 'tag'
     needs: verify-version
     runs-on: ${{ matrix.os }}
@@ -96,11 +101,19 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            platform: linux-x64
+            host: linux
+            platforms: linux-x64
+            bindings: 'python dart node js-lite java go'
           - os: macos-latest
-            platform: darwin-arm64
+            host: apple
+            platforms: 'darwin-arm64 darwin-x64 ios-arm64'
+            bindings: 'go swift'
           - os: windows-latest
-            platform: windows-x64
+            host: windows
+            platforms: windows-x64
+            bindings: ''
+    env:
+      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -110,14 +123,33 @@ jobs:
       # byte-identical kylinmask-<version>-<platform>.tar.gz layouts.
       # --version injects the EXACT v-prefixed tag into the artifact name
       # (kylinmask-v1.2.0-<platform>.tar.gz) — the KylinArtifacts naming contract.
-      - name: Build + package kylinmask-<tag>-<platform>.tar.gz
+      - name: Add Apple cross targets (macOS host builds the whole Apple set)
+        if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin aarch64-apple-ios
+      - name: Install JDK for the java jar packaging (ubuntu only)
+        if: matrix.host == 'linux'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build + package native assets (kylinmask-<tag>-<platform>.tar.gz)
         shell: bash
-        run: python3 scripts/local.py package --platform ${{ matrix.platform }} --version ${{ github.ref_name }}
-
+        run: |
+          for p in ${{ matrix.platforms }}; do
+            python3 scripts/local.py package --platform "$p" --version "$TAG" --allow-cross
+          done
+      - name: Package language bindings (kylinmask-<tag>-<language>-<platform>)
+        if: matrix.bindings != ''
+        shell: bash
+        run: |
+          ARGS=""
+          for l in ${{ matrix.bindings }}; do ARGS="$ARGS --lang $l"; done
+          for p in ${{ matrix.platforms }}; do ARGS="$ARGS --platform $p"; done
+          python3 scripts/package_bindings.py --version "$TAG" $ARGS
       - uses: actions/upload-artifact@v4
         with:
-          name: kylinmask-${{ matrix.platform }}
-          path: kylinmask-*.tar.gz
+          name: kylinmask-${{ matrix.host }}
+          path: kylinmask-*
           retention-days: 1
           if-no-files-found: error
 
@@ -166,11 +198,16 @@ jobs:
           # release (first platform of a version). Subsequent platforms just
           # append via `gh release upload --clobber` and skip the check, so no
           # per-platform wait is needed — the publish loop runs straight through.
-          # Tarballs are named kylinmask-<tag>-<platform>.tar.gz (full v-prefixed
-          # tag), so strip the full tag prefix to recover the platform.
-          for f in kylinmask-*.tar.gz; do
-            PLATFORM="$(basename "$f" .tar.gz)"
-            PLATFORM="${PLATFORM#kylinmask-${VERSION}-}"
+          # Assets are named kylinmask-<tag>-<platform> with the FULL v-prefixed
+          # tag (native + go: .tar.gz; swift XCFramework: .zip) — strip the tag
+          # prefix to recover the composite <language>-<platform> label.
+          for f in kylinmask-*; do
+            case "$f" in
+              *.tar.gz) BASE="${f%.tar.gz}" ;;
+              *.zip)    BASE="${f%.zip}" ;;
+              *) continue ;;   # .sha256 sidecars and anything else
+            esac
+            PLATFORM="${BASE#kylinmask-${VERSION}-}"
 
             echo "::group::kylinmask ${VERSION} (${PLATFORM})"
             python3 "$KA_DIR/scripts/kyart.py" publish \
@@ -180,7 +217,7 @@ jobs:
               --platform "$PLATFORM" \
               --file "$f" \
               --manifest-repo "$MANIFEST_REPO" \
-              --notes "KylinMask ${VERSION} native libraries (${PLATFORM})"
+              --notes "KylinMask ${VERSION} (${PLATFORM})"
             echo "::endgroup::"
           done
 
@@ -230,7 +267,9 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
           body_path: /tmp/release-notes.md
-          files: kylinmask-*.tar.gz
+          files: |
+            kylinmask-*.tar.gz
+            kylinmask-*.zip
           generate_release_notes: false
           draft: false
           prerelease: ${{ contains(github.ref, 'beta') }}

@@ -4,7 +4,7 @@ description: >-
   C-FFI core (libkylinmask) with a pure-Dart fallback engine (structured
   key-denylist masking + PII content subset) for platforms without the
   native library.
-version: 1.2.0
+version: 0.1.0
 homepage: https://gitee.com/KylinLab/KylinMask
 repository: https://gitee.com/KylinLab/KylinMask
 

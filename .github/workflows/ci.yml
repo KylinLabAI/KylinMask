@@ -124,11 +124,16 @@ jobs:
 
   # ------------------------------------------------------------------
   # Test packages — only when a pre-release (vX.Y.Z-rcN) tag is pushed. Builds release-shaped
-  # native libs per platform (same command as release.yml) and uploads them.
-  # Platform strings follow the KylinArtifacts convention (explicit os-arch).
+  # native libs per platform AND the language-binding assets (same commands as
+  # release.yml / scripts/package_bindings.py) and uploads them.
+  # Platform strings follow the KylinArtifacts convention (explicit os-arch);
+  # language bindings use the composite <language>-<platform> label (or
+  # <language>-any) — SDK languages are an ASSET dimension of one release.
+  # Per-host policy (app-release-ci-workflow.md): a macOS host builds the whole
+  # Apple set (darwin x64/arm64 + ios arm64) via rustup cross targets.
   # ------------------------------------------------------------------
   build-test-package:
-    name: Build test package (${{ matrix.platform }})
+    name: Build test package (${{ matrix.host }})
     needs: verify-version
     runs-on: ${{ matrix.os }}
     if: contains(github.ref_name, '-rc')
@@ -137,11 +142,19 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            platform: linux-x64
+            host: linux
+            platforms: linux-x64
+            bindings: 'python dart node js-lite java go'
           - os: macos-latest
-            platform: darwin-arm64
+            host: apple
+            platforms: 'darwin-arm64 darwin-x64 ios-arm64'
+            bindings: 'go swift'
           - os: windows-latest
-            platform: windows-x64
+            host: windows
+            platforms: windows-x64
+            bindings: ''
+    env:
+      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -149,16 +162,37 @@ jobs:
       # (kylinmask-v0.1.0-rc1-<platform>.tar.gz) — the KylinArtifacts naming
       # contract: <product>-<version>-<platform> with <version> the full tag,
       # identical for CI and local builds.
-      - name: Build + package kylinmask-<tag>-<platform>.tar.gz (release-shaped)
+      - name: Add Apple cross targets (macOS host builds the whole Apple set)
+        if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin aarch64-apple-ios
+      - name: Install JDK for the java jar packaging (ubuntu only; node/dart/
+            go packaging is tar-only and needs no language toolchain)
+        if: matrix.host == 'linux'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build + package native assets (kylinmask-<tag>-<platform>.tar.gz)
         shell: bash
-        run: python3 scripts/local.py package --platform ${{ matrix.platform }} --version ${{ github.ref_name }}
+        run: |
+          for p in ${{ matrix.platforms }}; do
+            python3 scripts/local.py package --platform "$p" --version "$TAG" --allow-cross
+          done
+      - name: Package language bindings (kylinmask-<tag>-<language>-<platform>)
+        if: matrix.bindings != ''
+        shell: bash
+        run: |
+          ARGS=""
+          for l in ${{ matrix.bindings }}; do ARGS="$ARGS --lang $l"; done
+          for p in ${{ matrix.platforms }}; do ARGS="$ARGS --platform $p"; done
+          python3 scripts/package_bindings.py --version "$TAG" $ARGS
       - name: Debug list artifacts
         shell: bash
-        run: ls -l kylinmask-*.tar.gz
+        run: ls -l kylinmask-*
       - uses: actions/upload-artifact@v4
         with:
-          name: kylinmask-${{ matrix.platform }}
-          path: kylinmask-*.tar.gz
+          name: kylinmask-${{ matrix.host }}
+          path: kylinmask-*
           retention-days: 1
           if-no-files-found: error
 
@@ -189,8 +223,10 @@ jobs:
         shell: bash
         run: |
           cd packages
-          for f in kylinmask-*.tar.gz; do
-            sha256sum "$f" > "$f.sha256"
+          for f in kylinmask-*; do
+            case "$f" in
+              *.tar.gz|*.zip) sha256sum "$f" > "$f.sha256" ;;
+            esac
           done
           ls -l
       - name: Provision KylinArtifacts tooling
@@ -223,9 +259,16 @@ jobs:
           # official release published by release.yml.
           # --release-type non-official is REQUIRED for -rc versions — KylinArtifacts
           # rejects an -rc version under the default official type.
-          for f in kylinmask-*.tar.gz; do
-            PLATFORM="$(basename "$f" .tar.gz)"
-            PLATFORM="${PLATFORM#kylinmask-${VERSION}-}"
+          # Native + go assets are .tar.gz; the swift XCFramework is .zip. Both
+          # carry the platform label as the <language>-<platform> filename
+          # suffix (composite labels flow through unchanged).
+          for f in kylinmask-*; do
+            case "$f" in
+              *.tar.gz) BASE="${f%.tar.gz}" ;;
+              *.zip)    BASE="${f%.zip}" ;;
+              *) continue ;;   # .sha256 sidecars and anything else
+            esac
+            PLATFORM="${BASE#kylinmask-${VERSION}-}"
             echo "::group::kylinmask ${VER} (${PLATFORM})"
             python3 "$KA_DIR/scripts/kyart.py" publish \
               --kylinartifacts-dir "$KA_DIR" \

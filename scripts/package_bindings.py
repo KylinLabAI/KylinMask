@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""package_bindings.py — package every language wrapper as a release asset.
+
+The KylinArtifacts release contract treats SDK languages as an ASSET dimension
+of ONE release (never separate products): each language package is published as
+
+    kylinmask-<version>-<language>-<platform>.<ext>
+
+with `<version>` the EXACT v-prefixed tag and `<platform>` a composite
+`<language>-<platform>` label (or `<language>-any` for platform-independent
+packages). The CI publish loops (ci.yml / release.yml) glob `kylinmask-*.tar.gz`
+and strip the `kylinmask-<version>-` prefix, so composite labels flow through
+unchanged — the platform string IS the filename suffix.
+
+Asset matrix (mirrors AGENTS.md "Distribution Policy": wrappers ship binaries —
+tarball / jar / XCFramework — with Rust and Go pinned to git tags as the
+registry-forced source exceptions):
+
+    language  asset                                form
+    --------- ------------------------------------ -----------------------------
+    cpp       (the native kylinmask-<v>-<plat>.tgz carries .h + .hpp + libs)
+    rust      (no asset — consumers pin the git tag)
+    python    kylinmask-<v>-python-any.tar.gz      ctypes package + test
+    dart      kylinmask-<v>-dart-any.tar.gz        pub package (pure-Dart fallback)
+    node      kylinmask-<v>-node-any.tar.gz        npm pack (dist JS + gyp addon src)
+    js-lite   kylinmask-<v>-js-any.tar.gz          npm pack (pure JS)
+    java      kylinmask-<v>-java-any.tar.gz        JVM jars (kotlin+java, JNA)
+    go        kylinmask-<v>-go-<plat>.tar.gz       cgo source + include/ + lib/ per platform
+    swift     kylinmask-<v>-swift-apple-universal.zip  XCFramework (darwin x64/arm64 + ios arm64)
+
+The `any` packages resolve libkylinmask at RUNTIME (ctypes / JNA / FFI / npm
+loader), so the consumer pairs them with the native asset for their platform.
+The `go` and `swift` packages link the native lib at BUILD time, so they embed
+the per-platform `lib/` + `include/` extracted from the already-built native
+tarballs (kylinmask-<version>-<platform>.tar.gz at the repo root or out/).
+
+Usage:
+    python3 scripts/package_bindings.py                          # all languages
+    python3 scripts/package_bindings.py --version v0.1.0-rc1     # exact tag
+    python3 scripts/package_bindings.py --lang python --lang go  # subset
+    python3 scripts/package_bindings.py --platform darwin-arm64  # native platforms built
+
+Every step is best-effort: a missing toolchain (npm/gradle/xcodebuild/...) or a
+missing native tarball SKIPS that asset with a warning; pass --strict to fail
+instead (CI runners that must cover a language).
+
+Requirements: python3.8+ stdlib; npm/gradle/swift only for their languages.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+WRAPPERS = REPO_ROOT / "wrappers"
+OUT = REPO_ROOT / "out"
+PRODUCT = "kylinmask"
+
+LANGS = ["python", "dart", "node", "js-lite", "java", "go", "swift"]
+
+# Apple platforms an XCFramework covers (label: swift-apple-universal).
+SWIFT_UNIVERSAL_PLATFORMS = ["darwin-arm64", "darwin-x64", "ios-arm64"]
+
+
+def run(cmd, cwd=None, env=None, check=True):
+    cmd = [str(c) for c in cmd]
+    print(f"==> {' '.join(cmd)}")
+    r = subprocess.run(cmd, cwd=str(cwd) if cwd else None, env=env)
+    if check and r.returncode != 0:
+        sys.exit(f"error: command failed (rc={r.returncode}): {' '.join(cmd)}")
+    return r.returncode
+
+
+def have(tool):
+    return shutil.which(tool) is not None
+
+
+def read_version():
+    text = (REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    section = text.split("[workspace.package]", 1)[1]
+    return re.search(r'^version\s*=\s*"([^"]+)"', section, re.MULTILINE).group(1)
+
+
+def find_native_tarball(version, plat):
+    """The built native tarball for a platform (repo root first, then out/)."""
+    name = f"{PRODUCT}-{version}-{plat}.tar.gz"
+    for p in (REPO_ROOT / name, OUT / name):
+        if p.is_file():
+            return p
+    return None
+
+
+def extract_native(tarball, dest):
+    """Extract a native tarball into dest/ (yields dest/lib + dest/include)."""
+    dest.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(tarball, "r:gz") as tf:
+        tf.extractall(dest)
+
+
+def tar_tree(src: Path, dest: Path, arc_root: str = "."):
+    """Tar a directory's visible entries at the archive root (native-asset style)."""
+    with tarfile.open(dest, "w:gz") as tf:
+        for entry in sorted(src.iterdir()):
+            if entry.name.startswith("."):
+                continue
+            tf.add(entry, arcname=arc_root.rstrip("/") + entry.name
+                   if arc_root != "." else entry.name)
+
+
+class Packer:
+    def __init__(self, version, strict=False):
+        self.version = version
+        self.strict = strict
+        self.produced = []
+        self.skipped = []
+
+    def asset_path(self, label):
+        return REPO_ROOT / f"{PRODUCT}-{self.version}-{label}.tar.gz"
+
+    def skip(self, lang, reason):
+        print(f"-- skip [{lang}] — {reason}")
+        self.skipped.append((lang, reason))
+
+    def done(self, lang, path):
+        print(f"==> packaged {path.name}")
+        self.produced.append(path)
+
+    # ── platform-independent (runtime-FFI) packages ──────────────────────────
+    def pack_python(self):
+        src = WRAPPERS / "python"
+        if not src.is_dir():
+            return self.skip("python", f"{src} missing")
+        dest = self.asset_path("python-any")
+        tar_tree(src, dest)
+        self.done("python", dest)
+
+    def pack_dart(self):
+        src = WRAPPERS / "dart"
+        if not (src / "pubspec.yaml").is_file():
+            return self.skip("dart", f"{src}/pubspec.yaml missing")
+        dest = self.asset_path("dart-any")
+        tar_tree(src, dest)
+        self.done("dart", dest)
+
+    def pack_node(self):
+        src = WRAPPERS / "node"
+        if not (src / "package.json").is_file():
+            return self.skip("node", f"{src}/package.json missing")
+        if not have("npm"):
+            return self.skip("node", "npm not on PATH")
+        run(["npm", "install"], cwd=src, check=self.strict)
+        run(["npm", "run", "build"], cwd=src, check=self.strict)
+        run(["npm", "pack", "--pack-destination", str(REPO_ROOT)], cwd=src,
+            check=self.strict)
+        packed = REPO_ROOT / f"kylinlab-kylinmask-{read_version()}.tgz"
+        if not packed.is_file():
+            # npm flattens the scope: @kylinlab/kylinmask -> kylinlab-kylinmask;
+            # fall back to a glob in case the naming differs.
+            cands = sorted(REPO_ROOT.glob("kylinlab-*kylinmask-*.tgz"))
+            if not cands:
+                return self.skip("node", "npm pack produced no tarball")
+            packed = cands[0]
+        dest = self.asset_path("node-any")
+        shutil.move(str(packed), str(dest))
+        self.done("node", dest)
+
+    def pack_js_lite(self):
+        src = WRAPPERS / "js-lite"
+        if not (src / "package.json").is_file():
+            return self.skip("js-lite", f"{src}/package.json missing")
+        if not have("npm"):
+            return self.skip("js-lite", "npm not on PATH")
+        run(["npm", "install"], cwd=src, check=self.strict)
+        run(["npm", "pack", "--pack-destination", str(REPO_ROOT)], cwd=src,
+            check=self.strict)
+        cands = sorted(REPO_ROOT.glob("kylinlab-*kylinmask-lite-*.tgz"))
+        if not cands:
+            return self.skip("js-lite", "npm pack produced no tarball")
+        dest = self.asset_path("js-any")
+        shutil.move(str(cands[0]), str(dest))
+        self.done("js-lite", dest)
+
+    def pack_java(self):
+        src = WRAPPERS / "kotlin"
+        if not (src / "build.gradle.kts").is_file():
+            return self.skip("java", f"{src}/build.gradle.kts missing")
+        gradlew = src / "gradlew"
+        exe = [str(gradlew)] if gradlew.exists() else (
+            ["gradle"] if have("gradle") else None)
+        if exe is None:
+            return self.skip("java", "gradlew/gradle not on PATH")
+        run(exe + ["assemble", "-PkylinmaskLibDir",
+                   str(REPO_ROOT / "target" / "release"), "--no-daemon"],
+            cwd=src, check=self.strict)
+        jars = sorted((src / "build" / "libs").glob("*.jar"))
+        if not jars:
+            return self.skip("java", "gradle assemble produced no jars")
+        dest = self.asset_path("java-any")
+        with tarfile.open(dest, "w:gz") as tf:
+            for j in jars:
+                tf.add(j, arcname=j.name)
+        self.done("java", dest)
+
+    # ── link-time packages (embed per-platform native bits) ──────────────────
+    def pack_go(self, platforms):
+        if not (WRAPPERS / "go" / "go.mod").is_file():
+            return self.skip("go", "wrappers/go has no go.mod")
+        for plat in platforms:
+            tgz = find_native_tarball(self.version, plat)
+            if tgz is None:
+                self.skip(f"go-{plat}", f"native tarball for {plat} not built")
+                continue
+            with tempfile.TemporaryDirectory() as tmp:
+                native = Path(tmp) / "native"
+                extract_native(tgz, native)
+                dest = self.asset_path(f"go-{plat}")
+                staging = Path(tmp) / "stage"
+                staging.mkdir()
+                shutil.copytree(WRAPPERS / "go", staging / "go",
+                                ignore=shutil.ignore_patterns(".git"))
+                shutil.copytree(native / "include", staging / "include")
+                shutil.copytree(native / "lib", staging / "lib")
+                with tarfile.open(dest, "w:gz") as tf:
+                    for entry in sorted(staging.iterdir()):
+                        tf.add(entry, arcname=entry.name)
+                self.done(f"go-{plat}", dest)
+
+    def pack_swift(self, platforms):
+        src = WRAPPERS / "swift"
+        if not (src / "Package.swift").is_file():
+            return self.skip("swift", f"{src}/Package.swift missing")
+        if not have("xcodebuild"):
+            return self.skip("swift", "xcodebuild not on PATH (XCFramework)")
+        libs = []
+        for plat in SWIFT_UNIVERSAL_PLATFORMS:
+            if plat not in platforms:
+                continue
+            tgz = find_native_tarball(self.version, plat)
+            if tgz is None:
+                self.skip(f"swift/{plat}", f"native tarball for {plat} not built")
+                continue
+            libs.append((plat, tgz))
+        if not libs:
+            return self.skip("swift", "no Apple native tarballs available")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            args = ["xcodebuild", "-create-xcframework"]
+            for plat, tgz in libs:
+                native = tmp / plat
+                extract_native(tgz, native)
+                args += ["-library", str(native / "lib" / "libkylinmask.a"),
+                         "-headers", str(native / "include")]
+            xc = tmp / "KylinMask.xcframework"
+            args += ["-output", str(xc)]
+            run(args, check=self.strict)
+            zpath = REPO_ROOT / (f"{PRODUCT}-{self.version}-"
+                                 "swift-apple-universal.zip")
+            with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as zf:
+                for p in sorted(xc.rglob("*")):
+                    zf.write(p, p.relative_to(tmp))
+            self.done("swift", zpath)
+
+    # ── policy notes (no asset by design) ────────────────────────────────────
+    @staticmethod
+    def note(lang, why):
+        print(f"-- note [{lang}] — {why}")
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        description="Package KylinMask language wrappers as release assets "
+                    "(kylinmask-<version>-<language>-<platform>).")
+    ap.add_argument("--version", default=None,
+                    help="the EXACT v-prefixed tag (e.g. v0.1.0-rc1); "
+                         "default: v<Cargo.toml version>")
+    ap.add_argument("--lang", action="append", default=None,
+                    choices=LANGS,
+                    help="subset to package (repeatable; default: all)")
+    ap.add_argument("--platform", action="append", default=None,
+                    help="native platforms already built (repeatable; drives "
+                         "the link-time go/swift assets; default: common set)")
+    ap.add_argument("--strict", action="store_true",
+                    help="fail instead of skipping an unpkgable language")
+    args = ap.parse_args()
+
+    version = args.version or f"v{read_version()}"
+    if not version.startswith("v"):
+        version = f"v{version}"
+    langs = args.lang or LANGS
+    platforms = args.platform or [
+        "linux-x64", "darwin-arm64", "darwin-x64", "ios-arm64", "android-arm64"]
+
+    Packer.note("cpp", "no separate asset — the native tarball already "
+                       "carries .h + .hpp + libs")
+    Packer.note("rust", "no asset — consumers pin the git tag (AGENTS.md "
+                        "Distribution Policy)")
+
+    pk = Packer(version, strict=args.strict)
+    for lang in langs:
+        print(f"\n=== package [{lang}] ===")
+        if lang == "python":
+            pk.pack_python()
+        elif lang == "dart":
+            pk.pack_dart()
+        elif lang == "node":
+            pk.pack_node()
+        elif lang == "js-lite":
+            pk.pack_js_lite()
+        elif lang == "java":
+            pk.pack_java()
+        elif lang == "go":
+            pk.pack_go(platforms)
+        elif lang == "swift":
+            pk.pack_swift(platforms)
+
+    print("\n==> binding packaging done.")
+    if pk.produced:
+        print("    assets:")
+        for p in pk.produced:
+            print(f"      {p.name}")
+    if pk.skipped:
+        print("    skipped:")
+        for lang, why in pk.skipped:
+            print(f"      {lang}: {why}")
+    if args.strict and pk.skipped:
+        sys.exit("error: --strict set and some languages were skipped")
+
+
+if __name__ == "__main__":
+    main()

@@ -375,7 +375,8 @@ def cmd_package(args):
     release tag (e.g. v0.1.0-rc1). CI passes the tag via --version; local runs
     default to v<Cargo.toml version>."""
     plat = args.platform or native_platform()
-    check_platform(plat)
+    if not args.allow_cross:
+        check_platform(plat)
     build_rust()
     version = args.version or f"v{read_version()}"
     if not (PACKAGES / "include" / "kylinmask.h").is_file():
@@ -416,6 +417,10 @@ def main():
     pp = sub.add_parser("package", help="build + tar the release asset kylinmask-<version>-<platform>.tar.gz")
     pp.add_argument("--platform", default=None,
                     help="platform string for the asset name (default: host)")
+    pp.add_argument("--allow-cross", action="store_true",
+                    help="allow a non-host --platform (Apple cross targets on a "
+                         "macOS runner/host: darwin-x64, ios-arm64); the "
+                         "toolchain/SDK must still be installed")
     pp.add_argument("--version", default=None,
                     help="version for the asset name, the EXACT v-prefixed tag "
                          "in CI (e.g. v0.1.0-rc1); default: v<Cargo.toml version>")
