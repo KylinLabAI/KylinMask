@@ -51,6 +51,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET_RELEASE = REPO_ROOT / "target" / "release"
 DIST = REPO_ROOT / "dist"
 PACKAGES = DIST / "packages"
+OUT_DIR = REPO_ROOT / "out"   # ALL release assets land here (gitignored)
 
 CORE_HEADER = REPO_ROOT / "core" / "include" / "kylinmask.h"
 SWIFT_HEADER = (REPO_ROOT / "wrappers" / "swift" / "Sources" /
@@ -383,11 +384,11 @@ def cmd_package(args):
         sys.exit(f"error: header not staged: {PACKAGES / 'include' / 'kylinmask.h'}")
     if not any((PACKAGES / "lib").iterdir()):
         sys.exit(f"error: no libraries staged under {PACKAGES / 'lib'}")
-    tgz = REPO_ROOT / f"{PRODUCT}-{version}-{plat}.tar.gz"
+    tgz = OUT_DIR / f"{PRODUCT}-{version}-{plat}.tar.gz"
     with tarfile.open(tgz, "w:gz") as tf:
         tf.add(PACKAGES / "lib", arcname="lib")
         tf.add(PACKAGES / "include", arcname="include")
-    print(f"==> packaged {tgz.name}")
+    print(f"==> packaged {tgz.name} (in {OUT_DIR})")
 
 
 def cmd_publish(extra):

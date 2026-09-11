@@ -1,5 +1,6 @@
 # Rust
 /target
+/target-*/
 **/target
 Cargo.lock
 
@@ -33,11 +34,14 @@ docs/production
 # SDK build artifacts (repo-skeleton-creator SDK contract)
 dist/packages/
 dist/*.tar.gz
-# release asset written to the repo root by `scripts/local.py package`
+# ALL release assets are written to out/ (see scripts/local.py package,
+# scripts/package_bindings.py). These two root patterns are a safety net for
+# any script that accidentally writes an asset to the repo root.
 /kylinmask-*.tar.gz
+/kylinmask-*.zip
 dist/build/
 dist/out/
 build/
 
-# local build output
+# local build output (centralized release assets + per-host builds)
 /out

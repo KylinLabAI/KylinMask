@@ -61,7 +61,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WRAPPERS = REPO_ROOT / "wrappers"
-OUT = REPO_ROOT / "out"
+OUT = REPO_ROOT / "out"   # ALL release assets land here (gitignored)
 PRODUCT = "kylinmask"
 
 LANGS = ["python", "dart", "node", "js-lite", "java", "go", "swift"]
@@ -121,9 +121,10 @@ class Packer:
         self.strict = strict
         self.produced = []
         self.skipped = []
+        OUT.mkdir(parents=True, exist_ok=True)
 
-    def asset_path(self, label):
-        return REPO_ROOT / f"{PRODUCT}-{self.version}-{label}.tar.gz"
+    def asset_path(self, label, ext="tar.gz"):
+        return OUT / f"{PRODUCT}-{self.version}-{label}.{ext}"
 
     def skip(self, lang, reason):
         print(f"-- skip [{lang}] — {reason}")
@@ -158,13 +159,13 @@ class Packer:
             return self.skip("node", "npm not on PATH")
         run(["npm", "install"], cwd=src, check=self.strict)
         run(["npm", "run", "build"], cwd=src, check=self.strict)
-        run(["npm", "pack", "--pack-destination", str(REPO_ROOT)], cwd=src,
+        run(["npm", "pack", "--pack-destination", str(OUT)], cwd=src,
             check=self.strict)
-        packed = REPO_ROOT / f"kylinlab-kylinmask-{read_version()}.tgz"
+        packed = OUT / f"kylinlab-kylinmask-{read_version()}.tgz"
         if not packed.is_file():
             # npm flattens the scope: @kylinlab/kylinmask -> kylinlab-kylinmask;
             # fall back to a glob in case the naming differs.
-            cands = sorted(REPO_ROOT.glob("kylinlab-*kylinmask-*.tgz"))
+            cands = sorted(OUT.glob("kylinlab-*kylinmask-*.tgz"))
             if not cands:
                 return self.skip("node", "npm pack produced no tarball")
             packed = cands[0]
@@ -179,9 +180,9 @@ class Packer:
         if not have("npm"):
             return self.skip("js-lite", "npm not on PATH")
         run(["npm", "install"], cwd=src, check=self.strict)
-        run(["npm", "pack", "--pack-destination", str(REPO_ROOT)], cwd=src,
+        run(["npm", "pack", "--pack-destination", str(OUT)], cwd=src,
             check=self.strict)
-        cands = sorted(REPO_ROOT.glob("kylinlab-*kylinmask-lite-*.tgz"))
+        cands = sorted(OUT.glob("kylinlab-*kylinmask-lite-*.tgz"))
         if not cands:
             return self.skip("js-lite", "npm pack produced no tarball")
         dest = self.asset_path("js-any")
@@ -261,8 +262,7 @@ class Packer:
             xc = tmp / "KylinMask.xcframework"
             args += ["-output", str(xc)]
             run(args, check=self.strict)
-            zpath = REPO_ROOT / (f"{PRODUCT}-{self.version}-"
-                                 "swift-apple-universal.zip")
+            zpath = self.asset_path("swift-apple-universal", ext="zip")
             with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as zf:
                 for p in sorted(xc.rglob("*")):
                     zf.write(p, p.relative_to(tmp))

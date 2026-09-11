@@ -188,11 +188,11 @@ jobs:
           python3 scripts/package_bindings.py --version "$TAG" $ARGS
       - name: Debug list artifacts
         shell: bash
-        run: ls -l kylinmask-*
+        run: ls -l out/kylinmask-*
       - uses: actions/upload-artifact@v4
         with:
           name: kylinmask-${{ matrix.host }}
-          path: kylinmask-*
+          path: out/kylinmask-*
           retention-days: 1
           if-no-files-found: error
 
