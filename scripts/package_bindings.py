@@ -106,13 +106,21 @@ def extract_native(tarball, dest):
 
 
 def tar_tree(src: Path, dest: Path, arc_root: str = "."):
-    """Tar a directory's visible entries at the archive root (native-asset style)."""
+    """Tar a directory's visible entries at the archive root (native-asset style).
+    Skips bytecode caches and editor/IDE noise."""
+    skip_names = {"__pycache__", ".pytest_cache", ".mypy_cache",
+                  ".DS_Store", "node_modules", ".dart_tool"}
     with tarfile.open(dest, "w:gz") as tf:
-        for entry in sorted(src.iterdir()):
+        for entry in sorted(src.rglob("*")):
+            rel = entry.relative_to(src)
+            if any(part in skip_names for part in rel.parts):
+                continue
             if entry.name.startswith("."):
                 continue
-            tf.add(entry, arcname=arc_root.rstrip("/") + entry.name
-                   if arc_root != "." else entry.name)
+            # recursive=False: each file/dir is added individually so the
+            # skip_names filter actually applies (tarfile.add recurses by default).
+            tf.add(entry, arcname=arc_root.rstrip("/") + "/" + str(rel)
+                   if arc_root != "." else str(rel), recursive=False)
 
 
 class Packer:
