@@ -62,7 +62,7 @@ KylinMask 是商业闭源 SDK，分发目的地**只有两个**，且**不发布
 2. **`KylinMask-SDK` 仓库 Releases**（GitHub `KylinLabAI/KylinMask-SDK`，Gitee `KylinLab/KylinMask-SDK` 为镜像）
    —— 面向**外部 / 授权方**的二进制资产。
 
-CI（推 `v*` tag → `.github/workflows/release.yml`）按平台构建 `kylinmask-<ver>-<platform>.tar.gz`，
+CI（推 `v*` tag → `.github/workflows/release.yml`）按平台构建 `kylinmask-<version>-<platform>.tar.gz`，
 再由 `publish-kylinartifacts`（内部）与 `publish-sdk-repo` + `mirror-gitee`（外部）两个分支分别发出。
 **源码仓不建 Release**（release 仓库只放资产与文档，不放源码）；本地发版走 `scripts/publish.py`，
 CI 直接调 `kyart.py publish`，因为矩阵已预先产出制品。
