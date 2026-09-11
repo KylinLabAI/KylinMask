@@ -31,6 +31,8 @@ Usage:
   python scripts/publish.py                # build + pack + publish
   python scripts/publish.py --dry-run      # build + pack, print publish cmd
   python scripts/publish.py --skip-build   # pack existing dist/packages only
+  python scripts/publish.py --version v0.1.0-rc1   # pre-release publish
+                                                   # (auto --release-type non-official)
 
 Requirements: cargo (Rust toolchain) for the build; gitee push credentials in
 the system git config for the manifest push (publish step).
@@ -127,11 +129,22 @@ def main():
                         help="pack the existing dist/packages staging only")
     parser.add_argument("--kylinartifacts-dir", default=None,
                         help="explicit path to the KylinArtifacts checkout")
+    parser.add_argument("--version", default=None,
+                        help="override the published version (the EXACT "
+                             "v-prefixed tag, e.g. v0.1.0-rc1 for a local "
+                             "pre-release publish); default: v<Cargo.toml version>")
     args = parser.parse_args()
 
-    version = read_version()
+    # KylinArtifacts naming contract: <version> is the EXACT v-prefixed tag.
+    version = args.version or f"v{read_version()}"
+    if not version.startswith("v"):
+        version = f"v{version}"
+    # Release-type contract (same rule as the CI publish job): pass
+    # --release-type non-official iff the version ends in -rcN. KylinArtifacts
+    # REJECTS an -rc version under the default official type.
+    has_rc = bool(re.search(r"-rc\d+$", version))
     plat = native_platform()
-    print(f"==> publishing KylinMask v{version} (platform: {plat})")
+    print(f"==> publishing KylinMask {version} (platform: {plat})")
 
     kyart = resolve_kyart(args.kylinartifacts_dir)
     if not args.skip_build:
@@ -144,11 +157,13 @@ def main():
     cmd = [sys.executable, str(kyart), "publish",
            "--product", PRODUCT, "--version", version,
            "--platform", plat, "--file", str(tgz)]
+    if has_rc:
+        cmd += ["--release-type", "non-official"]
     if args.dry_run:
         print(f"==> dry-run, would run:\n  {' '.join(cmd)}")
         return
     run(cmd)
-    print(f"==> published {PRODUCT} v{version} ({plat})")
+    print(f"==> published {PRODUCT} {version} ({plat})")
 
 
 if __name__ == "__main__":

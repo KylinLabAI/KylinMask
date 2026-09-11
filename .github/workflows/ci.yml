@@ -145,9 +145,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build + package kylinmask-<version>-<platform>.tar.gz (release-shaped)
+      # --version injects the EXACT v-prefixed tag into the artifact name
+      # (kylinmask-v0.1.0-rc1-<platform>.tar.gz) — the KylinArtifacts naming
+      # contract: <product>-<version>-<platform> with <version> the full tag,
+      # identical for CI and local builds.
+      - name: Build + package kylinmask-<tag>-<platform>.tar.gz (release-shaped)
         shell: bash
-        run: python3 scripts/local.py package --platform ${{ matrix.platform }}
+        run: python3 scripts/local.py package --platform ${{ matrix.platform }} --version ${{ github.ref_name }}
       - name: Debug list artifacts
         shell: bash
         run: ls -l kylinmask-*.tar.gz
@@ -210,9 +214,9 @@ jobs:
           cd packages
           VERSION="${GITHUB_REF_NAME}"         # v0.1.0-rc1 -> v0.1.0-rc1
           VER="${VERSION#v}"                   # v0.1.0-rc1  -> 0.1.0-rc1
-          # The tarball is named <product>-<Cargo version>-<platform>.tar.gz,
-          # i.e. WITHOUT the -rcN suffix, so strip it before stripping the prefix.
-          CARGO_VER="${VER%%-*}"               # 0.1.0-rc1   -> 0.1.0
+          # The tarball is named <product>-<tag>-<platform>.tar.gz — the FULL
+          # v-prefixed tag (KylinArtifacts naming contract) — so strip the full
+          # tag prefix to recover the platform.
           MANIFEST_REPO="https://oauth2:${GITEE_RELEASE_TOKEN}@gitee.com/KylinLab/KylinArtifacts.git"
           # Publish with the FULL tag (v0.1.0-rc1): the prune job keeps only the
           # newest pre-release (-rc) release, and this never collides with the
@@ -221,7 +225,7 @@ jobs:
           # rejects an -rc version under the default official type.
           for f in kylinmask-*.tar.gz; do
             PLATFORM="$(basename "$f" .tar.gz)"
-            PLATFORM="${PLATFORM#kylinmask-${CARGO_VER}-}"
+            PLATFORM="${PLATFORM#kylinmask-${VERSION}-}"
             echo "::group::kylinmask ${VER} (${PLATFORM})"
             python3 "$KA_DIR/scripts/kyart.py" publish \
               --kylinartifacts-dir "$KA_DIR" \

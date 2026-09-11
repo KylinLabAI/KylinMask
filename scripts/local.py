@@ -369,15 +369,19 @@ def cmd_clean(args):
 
 def cmd_package(args):
     """Build core + stage, then tar dist/packages into the release asset name
-    `kylinmask-<ver>-<platform>.tar.gz` at the repo root (matches release.yml)."""
+    `kylinmask-<version>-<platform>.tar.gz` at the repo root (matches release.yml).
+
+    <version> follows the KylinArtifacts naming contract: the EXACT v-prefixed
+    release tag (e.g. v0.1.0-rc1). CI passes the tag via --version; local runs
+    default to v<Cargo.toml version>."""
     plat = args.platform or native_platform()
     check_platform(plat)
     build_rust()
-    version = read_version()
+    version = args.version or f"v{read_version()}"
     if not (PACKAGES / "include" / "kylinmask.h").is_file():
         sys.exit(f"error: header not staged: {PACKAGES / 'include' / 'kylinmask.h'}")
     if not any((PACKAGES / "lib").iterdir()):
-        sys.exit("error: no libraries staged under dist/packages/lib")
+        sys.exit(f"error: no libraries staged under {PACKAGES / 'lib'}")
     tgz = REPO_ROOT / f"{PRODUCT}-{version}-{plat}.tar.gz"
     with tarfile.open(tgz, "w:gz") as tf:
         tf.add(PACKAGES / "lib", arcname="lib")
@@ -409,9 +413,12 @@ def main():
 
     sub.add_parser("clean", help="wipe dist/ staging + wrapper build caches").set_defaults(func=cmd_clean)
 
-    pp = sub.add_parser("package", help="build + tar the release asset kylinmask-<ver>-<platform>.tar.gz")
+    pp = sub.add_parser("package", help="build + tar the release asset kylinmask-<version>-<platform>.tar.gz")
     pp.add_argument("--platform", default=None,
                     help="platform string for the asset name (default: host)")
+    pp.add_argument("--version", default=None,
+                    help="version for the asset name, the EXACT v-prefixed tag "
+                         "in CI (e.g. v0.1.0-rc1); default: v<Cargo.toml version>")
     pp.set_defaults(func=cmd_package)
 
     pu = sub.add_parser("publish", help="forward to scripts/publish.py (KylinArtifacts)")
