@@ -12,6 +12,7 @@ wrappers/node/build
 # Kotlin / Gradle
 wrappers/kotlin/.gradle/
 wrappers/kotlin/.kotlin/
+wrappers/kotlin/bin/
 
 # Swift
 wrappers/swift/.build/
