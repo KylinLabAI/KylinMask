@@ -64,6 +64,18 @@ ALL_LANGS = ["rust", "cpp", "python", "go", "swift", "dart",
 
 PRODUCT = "kylinmask"
 
+# platform -> Rust target triple. A non-host platform is cross-compiled with
+# `cargo build --target <triple>` (scripts/package.py --target), so the staged
+# libs really are for that platform instead of the host's.
+PLATFORM_TARGETS = {
+    "darwin-arm64": "aarch64-apple-darwin",
+    "darwin-x64": "x86_64-apple-darwin",
+    "ios-arm64": "aarch64-apple-ios",
+    "linux-x64": "x86_64-unknown-linux-gnu",
+    "windows-x64": "x86_64-pc-windows-msvc",
+    "android-arm64": "aarch64-linux-android",
+}
+
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 def run(cmd, cwd=None, env=None, check=True):
@@ -143,9 +155,12 @@ def read_version() -> str:
 
 
 # ── per-language build steps ──────────────────────────────────────────────────
-def build_rust():
+def build_rust(target=None):
     # core + libkylinmask, then stage into dist/packages/{lib,include}
-    run([sys.executable, str(REPO_ROOT / "scripts" / "package.py")])
+    cmd = [sys.executable, str(REPO_ROOT / "scripts" / "package.py")]
+    if target:
+        cmd += ["--target", target]
+    run(cmd)
 
 
 def test_rust():
@@ -279,7 +294,8 @@ def build_kotlin():
     if exe is None:
         print("-- skip [kotlin] — gradlew/gradle not on PATH (also compiles wrappers/java)")
         return
-    run(exe + ["assemble", "-PkylinmaskLibDir", str(TARGET_RELEASE), "--no-daemon"],
+    # `-Pk=v` — Gradle reads a bare `-Pk v` value as a task name.
+    run(exe + ["assemble", "-PkylinmaskLibDir=" + str(TARGET_RELEASE), "--no-daemon"],
         cwd=REPO_ROOT / "wrappers" / "kotlin")
 
 
@@ -288,7 +304,7 @@ def test_kotlin():
     if exe is None:
         print("-- skip [kotlin] — gradlew/gradle not on PATH (also compiles wrappers/java)")
         return
-    run(exe + ["test", "-PkylinmaskLibDir", str(TARGET_RELEASE), "--no-daemon"],
+    run(exe + ["test", "-PkylinmaskLibDir=" + str(TARGET_RELEASE), "--no-daemon"],
         cwd=REPO_ROOT / "wrappers" / "kotlin")
 
 
@@ -368,6 +384,27 @@ def cmd_clean(args):
     print("==> removed dist/ staging + wrapper build caches (cargo target/ kept).")
 
 
+def rust_target(plat):
+    """Rust triple for `plat`; None when it is the host (cargo's default dir)."""
+    if plat == native_platform():
+        return None
+    triple = PLATFORM_TARGETS.get(plat)
+    if triple is None:
+        sys.exit(f"error: no Rust target triple known for --platform {plat} "
+                 f"(known: {', '.join(sorted(PLATFORM_TARGETS))})")
+    return triple
+
+
+def ensure_rust_target(triple):
+    """Fail early with the fix command when the cross target is not installed."""
+    r = subprocess.run(["rustup", "target", "list", "--installed"],
+                       capture_output=True, text=True)
+    installed = set(r.stdout.split()) if r.returncode == 0 else set()
+    if triple not in installed:
+        sys.exit(f"error: Rust target {triple} is not installed — run "
+                 f"`rustup target add {triple}`")
+
+
 def cmd_package(args):
     """Build core + stage, then tar dist/packages into the release asset name
     `kylinmask-<version>-<platform>.tar.gz` at the repo root (matches release.yml).
@@ -378,7 +415,10 @@ def cmd_package(args):
     plat = args.platform or native_platform()
     if not args.allow_cross:
         check_platform(plat)
-    build_rust()
+    target = rust_target(plat)
+    if target:
+        ensure_rust_target(target)
+    build_rust(target)
     version = args.version or f"v{read_version()}"
     if not (PACKAGES / "include" / "kylinmask.h").is_file():
         sys.exit(f"error: header not staged: {PACKAGES / 'include' / 'kylinmask.h'}")

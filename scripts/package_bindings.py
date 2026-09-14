@@ -206,8 +206,10 @@ class Packer:
             ["gradle"] if have("gradle") else None)
         if exe is None:
             return self.skip("java", "gradlew/gradle not on PATH")
-        run(exe + ["assemble", "-PkylinmaskLibDir",
-                   str(REPO_ROOT / "target" / "release"), "--no-daemon"],
+        # `-Pk=v` — Gradle reads a bare `-Pk v` value as a task name.
+        run(exe + ["assemble",
+                   "-PkylinmaskLibDir=" + str(REPO_ROOT / "target" / "release"),
+                   "--no-daemon"],
             cwd=src, check=self.strict)
         jars = sorted((src / "build" / "libs").glob("*.jar"))
         if not jars:
@@ -262,11 +264,32 @@ class Packer:
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             args = ["xcodebuild", "-create-xcframework"]
+            # xcodebuild rejects two slices of the same OS ("macos-arm64 and
+            # macos-x86_64 represent two equivalent library definitions"), so
+            # same-OS archs are merged into one fat lib with lipo first — one
+            # -library per OS family.
+            families: dict[str, list] = {}
             for plat, tgz in libs:
-                native = tmp / plat
-                extract_native(tgz, native)
-                args += ["-library", str(native / "lib" / "libkylinmask.a"),
-                         "-headers", str(native / "include")]
+                families.setdefault(plat.split("-")[0], []).append((plat, tgz))
+            for family, members in families.items():
+                inputs = []
+                for plat, tgz in members:
+                    native = tmp / plat
+                    extract_native(tgz, native)
+                    inputs.append(str(native / "lib" / "libkylinmask.a"))
+                if len(inputs) > 1 and not have("lipo"):
+                    return self.skip("swift", f"lipo not on PATH (needed to "
+                                              f"merge {family} slices)")
+                merged = tmp / family / "lib"
+                merged.mkdir(parents=True, exist_ok=True)
+                out = merged / "libkylinmask.a"
+                if len(inputs) == 1:
+                    shutil.copy2(inputs[0], out)
+                else:
+                    run(["lipo", "-create", "-output", str(out), *inputs],
+                        check=self.strict)
+                args += ["-library", str(out),
+                         "-headers", str(tmp / members[0][0] / "include")]
             xc = tmp / "KylinMask.xcframework"
             args += ["-output", str(xc)]
             run(args, check=self.strict)

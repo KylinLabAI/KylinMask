@@ -5,6 +5,11 @@ Cross-platform replacement for the old package.sh (Unix) and package.ps1
 (Windows) twins. Run with:
 
     python3 scripts/package.py
+    python3 scripts/package.py --target x86_64-apple-darwin   # Apple cross target
+
+`--target <triple>` cross-compiles for that Rust target (the triple must be
+installed: `rustup target add <triple>`). Artifacts are then staged from
+target/<triple>/release instead of target/release.
 
 Steps:
   1. cargo build --release (libkylinmask cdylib + staticlib).
@@ -17,13 +22,13 @@ All paths are resolved relative to the repo root (the parent of scripts/).
 
 from __future__ import annotations
 
+import argparse
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 REPO_ROOT = (Path(__file__).resolve().parent.parent).resolve()
-TARGET_DIR = REPO_ROOT / "target" / "release"
 PACKAGES_DIR = REPO_ROOT / "dist" / "packages"
 LIB_DIR = PACKAGES_DIR / "lib"
 INCLUDE_DIR = PACKAGES_DIR / "include"
@@ -48,23 +53,32 @@ def log(msg: str) -> None:
     print(f"[package] {msg}")
 
 
-def build() -> None:
-    log("Building core (cargo build --release)")
-    subprocess.run(
-        ["cargo", "build", "--release", "--manifest-path", str(REPO_ROOT / "Cargo.toml")],
-        check=True,
-    )
+def target_dir(target: str | None) -> Path:
+    """cargo's output dir: target/<triple>/release when cross-compiling."""
+    d = REPO_ROOT / "target"
+    return d / target / "release" if target else d / "release"
 
 
-def stage() -> None:
-    log(f"Staging artifacts into {PACKAGES_DIR}")
+def build(target: str | None = None) -> None:
+    log(f"Building core (cargo build --release"
+        f"{'' if target is None else ' --target ' + target})")
+    cmd = ["cargo", "build", "--release",
+           "--manifest-path", str(REPO_ROOT / "Cargo.toml")]
+    if target:
+        cmd += ["--target", target]
+    subprocess.run(cmd, check=True)
+
+
+def stage(target: str | None = None) -> None:
+    tdir = target_dir(target)
+    log(f"Staging artifacts into {PACKAGES_DIR} (from {tdir})")
     if PACKAGES_DIR.exists():
         shutil.rmtree(PACKAGES_DIR)
     LIB_DIR.mkdir(parents=True)
     INCLUDE_DIR.mkdir(parents=True)
 
     for name in LIB_NAMES:
-        src = TARGET_DIR / name
+        src = tdir / name
         if src.exists():
             shutil.copy2(src, LIB_DIR / name)
 
@@ -88,10 +102,17 @@ def summarize() -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Build the Rust core and stage artifacts into dist/packages/.")
+    parser.add_argument("--target", default=None,
+                        help="Rust target triple to cross-compile for "
+                             "(e.g. x86_64-apple-darwin); default: host")
+    args = parser.parse_args()
+
     log(f"repo root:    {REPO_ROOT}")
     log(f"packages dir: {PACKAGES_DIR}")
-    build()
-    stage()
+    build(args.target)
+    stage(args.target)
     summarize()
     return 0
 
