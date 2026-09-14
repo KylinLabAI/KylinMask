@@ -1,6 +1,7 @@
 package ai.kylinlab.kylinmask
 
-import com.google.gson.Gson
+import com.google.gson.GsonBuilder
+import com.google.gson.ToNumberPolicy
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -29,8 +30,15 @@ class MaskEngineTest {
         error("repo root not found (run from wrappers/kotlin)")
     }
 
+    // Default Gson reads every JSON number as Double, so an integer config
+    // field round-trips as `4.0` and the core rejects it (usize). Keep integral
+    // values integral so the fixture config survives the round trip.
+    private val gson = GsonBuilder()
+        .setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE)
+        .create()
+
     private fun fixtures(): List<Map<String, Any>> {
-        val json = Gson().fromJson(
+        val json = gson.fromJson(
             File(repoRoot(), "test/fixtures/cases.json").readText(),
             Map::class.java
         ) as Map<*, *>
@@ -51,7 +59,7 @@ class MaskEngineTest {
             val name = c["name"].toString()
             val input = c["input"].toString()
             val expected = c["expected"].toString()
-            val configJson = (c["config"] as Map<*, *>?)?.let { Gson().toJson(it) }
+            val configJson = (c["config"] as Map<*, *>?)?.let { gson.toJson(it) }
             MaskEngine(configJson).use { eng ->
                 assertEquals(expected, eng.mask(input), "case $name diverged")
             }

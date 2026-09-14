@@ -168,15 +168,13 @@ public class KylinMask {
 
         public List<String> maskBatch(List<String> texts) {
             int n = texts.size();
-            Pointer[] ptrs = new Pointer[n];
-            for (int i = 0; i < n; i++) {
-                ptrs[i] = new StringArray(texts.get(i)).getPointer();
-            }
-            Memory mem = new Memory((long) Native.POINTER_SIZE * Math.max(n, 1));
-            for (int i = 0; i < n; i++) {
-                mem.setPointer((long) i * Native.POINTER_SIZE, ptrs[i]);
-            }
-            StringArray.ByValue arr = Lib.INSTANCE.kylinmask_mask_batch(handle, mem, n);
+            // `StringArray` in this scope is the LOCAL result struct declared
+            // above — the input `const char**` comes from JNA's StringArray,
+            // which is a Memory holding one pointer per element (hence the
+            // fully-qualified name).
+            com.sun.jna.StringArray inputs =
+                    new com.sun.jna.StringArray(texts.toArray(new String[0]));
+            StringArray.ByValue arr = Lib.INSTANCE.kylinmask_mask_batch(handle, inputs, n);
             List<String> out = new ArrayList<>();
             for (int i = 0; i < n; i++) {
                 Pointer p = arr.data.getPointer((long) i * Native.POINTER_SIZE);
