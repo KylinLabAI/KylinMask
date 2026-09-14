@@ -21,12 +21,19 @@ pub struct HitStats {
 impl HitStats {
     fn new(names: Vec<String>) -> Arc<Self> {
         let counts = (0..names.len()).map(|_| AtomicU64::new(0)).collect();
-        Arc::new(Self { names, counts, total: AtomicU64::new(0) })
+        Arc::new(Self {
+            names,
+            counts,
+            total: AtomicU64::new(0),
+        })
     }
 
     /// Snapshot current counts.
     pub fn snapshot(&self) -> Vec<u64> {
-        self.counts.iter().map(|c| c.load(Ordering::Relaxed)).collect()
+        self.counts
+            .iter()
+            .map(|c| c.load(Ordering::Relaxed))
+            .collect()
     }
 
     pub fn total(&self) -> u64 {
@@ -43,16 +50,15 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Default engine with the built-in rule set.
-    pub fn default() -> Self {
-        Self::from_config(&EngineConfig::with_builtin()).expect("built-in rules must compile")
-    }
-
     /// Build an engine from an [`EngineConfig`].
     pub fn from_config(cfg: &EngineConfig) -> Result<Self, MaskError> {
         let rules = Arc::new(CompiledRules::from_config(cfg)?);
         let stats = HitStats::new(rules.names.clone());
-        Ok(Self { rules, stats, structured: cfg.structured.clone() })
+        Ok(Self {
+            rules,
+            stats,
+            structured: cfg.structured.clone(),
+        })
     }
 
     /// Build an engine from a JSON config string.
@@ -155,11 +161,18 @@ impl Engine {
 
     /// Combined regex pattern (for introspection / debugging).
     pub fn pattern(&self) -> &str {
-        &self.rules.regex.as_str()
+        self.rules.regex.as_str()
     }
 
     /// Names of all active rules (in match priority order).
     pub fn rule_names(&self) -> &[String] {
         &self.rules.names
+    }
+}
+
+impl Default for Engine {
+    /// Default engine with the built-in rule set.
+    fn default() -> Self {
+        Self::from_config(&EngineConfig::with_builtin()).expect("built-in rules must compile")
     }
 }

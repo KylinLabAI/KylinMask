@@ -41,7 +41,7 @@ fn bankcard_keeps_last4() {
 fn ip_masks_digits_only() {
     let eng = Engine::default();
     let out = eng.mask_text("来自 192.168.1.100 的请求");
-    assert_eq!(out, "来自 ***.***.*.*** 的请求".replace('*', "*"));
+    assert_eq!(out, "来自 ***.***.*.*** 的请求");
     assert!(out.contains('.'));
     assert!(!out.contains("192"));
 }
@@ -61,6 +61,19 @@ fn batch_and_stream_consistent() {
         acc
     };
     assert_eq!(batched.join(""), streamed);
+}
+
+#[test]
+fn stream_carries_split_match_across_short_chunks() {
+    // Chunks shorter than the overlap window still hand their tail forward,
+    // so a phone number split across a boundary is masked end to end.
+    let eng = Engine::default();
+    let mut sm = eng.stream();
+    let mut acc = String::new();
+    acc.push_str(&sm.push(b"call 13812"));
+    acc.push_str(&sm.push(b"345678 end"));
+    acc.push_str(&sm.finish());
+    assert_eq!(acc, "call 138****5678 end");
 }
 
 #[test]
@@ -115,8 +128,10 @@ fn ffi_roundtrip() {
 fn ffi_batch_and_stats() {
     unsafe {
         let e = kylinmask_create(std::ptr::null());
-        let inputs: [*const std::os::raw::c_char; 2] =
-            [cstr("13812345678") as *const _, cstr("13900001111") as *const _];
+        let inputs: [*const std::os::raw::c_char; 2] = [
+            cstr("13812345678") as *const _,
+            cstr("13900001111") as *const _,
+        ];
         let arr = kylinmask_mask_batch(e, inputs.as_ptr(), inputs.len());
         assert_eq!(arr.len, 2);
         let first = CStr::from_ptr(*arr.data).to_str().unwrap().to_string();
@@ -139,8 +154,8 @@ fn ffi_stream_across_boundary() {
         // overlap window so the engine carries the split "138"/"12345678" across.
         let p1 = cstr(&format!("{}{}", "A".repeat(200), "138"));
         let p2 = cstr("12345678后缀");
-        let l1 = unsafe { std::ffi::CStr::from_ptr(p1).to_bytes().len() };
-        let l2 = unsafe { std::ffi::CStr::from_ptr(p2).to_bytes().len() };
+        let l1 = std::ffi::CStr::from_ptr(p1).to_bytes().len();
+        let l2 = std::ffi::CStr::from_ptr(p2).to_bytes().len();
         let o1 = kylinmask_stream_push(s, p1, l1);
         let o2 = kylinmask_stream_push(s, p2, l2);
         let o3 = kylinmask_stream_finish(s);

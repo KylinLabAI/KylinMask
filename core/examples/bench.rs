@@ -38,5 +38,8 @@ fn main() {
     let mb_per_s = total_bytes / (1024.0 * 1024.0) / elapsed.as_secs_f64();
     println!("masked {} iterations in {:?}", iters, elapsed);
     println!("throughput ≈ {:.2} MB/s", mb_per_s);
-    println!("sample masked:\n{}", eng.mask_text(&sample().lines().take(2).collect::<Vec<_>>().join("\n")));
+    println!(
+        "sample masked:\n{}",
+        eng.mask_text(&sample().lines().take(2).collect::<Vec<_>>().join("\n"))
+    );
 }

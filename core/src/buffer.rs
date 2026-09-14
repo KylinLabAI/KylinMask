@@ -15,7 +15,7 @@ pub fn with_scratch<R>(f: impl FnOnce(&mut Vec<u8>) -> R) -> R {
     SCRATCH.with(|cell| {
         let mut buf = cell.borrow_mut();
         buf.clear();
-        let r = f(&mut *buf);
+        let r = f(&mut buf);
         buf.clear();
         r
     })

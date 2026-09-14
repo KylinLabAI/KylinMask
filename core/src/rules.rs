@@ -38,7 +38,11 @@ impl CompiledRules {
         }
 
         let regex = Regex::new(&pattern)?;
-        Ok(Self { regex, slot_strategies, names })
+        Ok(Self {
+            regex,
+            slot_strategies,
+            names,
+        })
     }
 
     /// Build from an [`EngineConfig`].

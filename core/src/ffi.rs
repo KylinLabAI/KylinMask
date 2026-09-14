@@ -17,9 +17,8 @@ use std::os::raw::{c_char, c_void};
 struct EngineHandle(Engine);
 struct StreamHandle(RefCell<StreamMasker>);
 
-static VERSION_CSTR: Lazy<CString> = Lazy::new(|| {
-    CString::new(format!("kylinmask/{}", env!("CARGO_PKG_VERSION"))).unwrap()
-});
+static VERSION_CSTR: Lazy<CString> =
+    Lazy::new(|| CString::new(format!("kylinmask/{}", env!("CARGO_PKG_VERSION"))).unwrap());
 
 /// Library version string, e.g. `kylinmask/1.0.0`.
 ///
@@ -38,7 +37,9 @@ pub unsafe extern "C" fn kylinmask_version() -> *const c_char {
 #[no_mangle]
 pub unsafe extern "C" fn kylinmask_default_config() -> *mut c_char {
     let json = EngineConfig::default_config_json();
-    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Create an engine. `json` may be null/empty for the built-in default.
@@ -88,7 +89,9 @@ pub unsafe extern "C" fn kylinmask_mask_text(e: *mut c_void, text: *const c_char
     let eng = &*(e as *const EngineHandle);
     let s = CStr::from_ptr(text).to_str().unwrap_or("");
     let out = eng.0.mask_text(s);
-    CString::new(out).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(out)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Structured (key-based) masking of a NUL-terminated JSON string. Returns a
@@ -108,7 +111,9 @@ pub unsafe extern "C" fn kylinmask_mask_json(e: *mut c_void, json: *const c_char
     if eng.0.has_structured() {
         let s = CStr::from_ptr(json).to_str().unwrap_or("");
         match eng.0.mask_json_str(s) {
-            Ok(out) => CString::new(out).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut()),
+            Ok(out) => CString::new(out)
+                .map(|c| c.into_raw())
+                .unwrap_or(std::ptr::null_mut()),
             Err(_) => std::ptr::null_mut(),
         }
     } else {
@@ -148,7 +153,10 @@ pub unsafe extern "C" fn kylinmask_mask_batch(
     count: usize,
 ) -> KylinMaskStringArray {
     if e.is_null() || (count > 0 && texts.is_null()) {
-        return KylinMaskStringArray { data: std::ptr::null_mut(), len: 0 };
+        return KylinMaskStringArray {
+            data: std::ptr::null_mut(),
+            len: 0,
+        };
     }
     let eng = &*(e as *const EngineHandle);
     let slice = if count == 0 {
@@ -164,7 +172,11 @@ pub unsafe extern "C" fn kylinmask_mask_batch(
             CStr::from_ptr(tp).to_str().unwrap_or("")
         };
         let masked = eng.0.mask_text(s);
-        out.push(CString::new(masked).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut()));
+        out.push(
+            CString::new(masked)
+                .map(|c| c.into_raw())
+                .unwrap_or(std::ptr::null_mut()),
+        );
     }
     let data = out.as_mut_ptr();
     let len = out.len();
@@ -229,7 +241,9 @@ pub unsafe extern "C" fn kylinmask_stream_push(
         std::slice::from_raw_parts(chunk as *const u8, len)
     };
     let out = h.0.borrow_mut().push(bytes);
-    CString::new(out).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(out)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Finish streaming; returns any remaining masked text (free with
@@ -244,7 +258,9 @@ pub unsafe extern "C" fn kylinmask_stream_finish(s: *mut c_void) -> *mut c_char 
     }
     let h = &*(s as *const StreamHandle);
     let out = h.0.borrow_mut().finish();
-    CString::new(out).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(out)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Destroy a streaming masker.

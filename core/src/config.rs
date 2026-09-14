@@ -8,10 +8,18 @@ use crate::error::MaskError;
 use crate::masker::MaskStrategy;
 use serde::{Deserialize, Serialize};
 
-fn default_true() -> bool { true }
-fn default_keep_first() -> usize { 0 }
-fn default_keep_last() -> usize { 0 }
-fn default_mask_char() -> char { '*' }
+fn default_true() -> bool {
+    true
+}
+fn default_keep_first() -> usize {
+    0
+}
+fn default_keep_last() -> usize {
+    0
+}
+fn default_mask_char() -> char {
+    '*'
+}
 
 /// Per-rule masking strategy (mirrors [`MaskStrategy`]).
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -162,72 +170,208 @@ pub fn builtin_rules() -> Vec<RuleConfig> {
         strategy: s,
     };
     vec![
-        r("phone", true, r"1[3-9][0-9]{9}", MaskStrategyConfig {
-            keep_first: 3, keep_last: 4, mask_char: '*', mask_len: 4, ..Default::default()
-        }),
-        r("idcard", true, r"(?:[0-9]{17}[0-9Xx]|[0-9]{15})", MaskStrategyConfig {
-            keep_first: 6, keep_last: 4, mask_char: '*', mask_len: 8, ..Default::default()
-        }),
-        r("email", true, r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", MaskStrategyConfig {
-            keep_first: 1, keep_last: 0, mask_char: '*', mask_len: 4,
-            preserve_from: Some('@'), ..Default::default()
-        }),
-        r("bankcard", true, r"\b[0-9]{16,19}\b", MaskStrategyConfig {
-            keep_first: 0, keep_last: 4, mask_char: '*', mask_len: 12, ..Default::default()
-        }),
-        r("ip", true, r"\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b", MaskStrategyConfig {
-            keep_first: 0, keep_last: 0, mask_char: '*', mask_len: 0,
-            mask_digits_only: true, ..Default::default()
-        }),
-        r("name", false, r"\p{Han}{2,4}", MaskStrategyConfig {
-            keep_first: 1, keep_last: 0, mask_char: '*', mask_len: 1, ..Default::default()
-        }),
-        r("address", false, r"\p{Han}{1,7}(?:省|市|区|县|路|街|巷|号|栋|幢|单元|室|大厦|广场)", MaskStrategyConfig {
-            keep_first: 0, keep_last: 0, mask_char: '*', mask_len: 6, ..Default::default()
-        }),
+        r(
+            "phone",
+            true,
+            r"1[3-9][0-9]{9}",
+            MaskStrategyConfig {
+                keep_first: 3,
+                keep_last: 4,
+                mask_char: '*',
+                mask_len: 4,
+                ..Default::default()
+            },
+        ),
+        r(
+            "idcard",
+            true,
+            r"(?:[0-9]{17}[0-9Xx]|[0-9]{15})",
+            MaskStrategyConfig {
+                keep_first: 6,
+                keep_last: 4,
+                mask_char: '*',
+                mask_len: 8,
+                ..Default::default()
+            },
+        ),
+        r(
+            "email",
+            true,
+            r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
+            MaskStrategyConfig {
+                keep_first: 1,
+                keep_last: 0,
+                mask_char: '*',
+                mask_len: 4,
+                preserve_from: Some('@'),
+                ..Default::default()
+            },
+        ),
+        r(
+            "bankcard",
+            true,
+            r"\b[0-9]{16,19}\b",
+            MaskStrategyConfig {
+                keep_first: 0,
+                keep_last: 4,
+                mask_char: '*',
+                mask_len: 12,
+                ..Default::default()
+            },
+        ),
+        r(
+            "ip",
+            true,
+            r"\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b",
+            MaskStrategyConfig {
+                keep_first: 0,
+                keep_last: 0,
+                mask_char: '*',
+                mask_len: 0,
+                mask_digits_only: true,
+                ..Default::default()
+            },
+        ),
+        r(
+            "name",
+            false,
+            r"\p{Han}{2,4}",
+            MaskStrategyConfig {
+                keep_first: 1,
+                keep_last: 0,
+                mask_char: '*',
+                mask_len: 1,
+                ..Default::default()
+            },
+        ),
+        r(
+            "address",
+            false,
+            r"\p{Han}{1,7}(?:省|市|区|县|路|街|巷|号|栋|幢|单元|室|大厦|广场)",
+            MaskStrategyConfig {
+                keep_first: 0,
+                keep_last: 0,
+                mask_char: '*',
+                mask_len: 6,
+                ..Default::default()
+            },
+        ),
         // Secret/token rules (opt-in; regexes adopted from the JinJinXia
         // desensitize crate so patterns stay single-sourced across the
         // workspace). Disabled by default to keep the default engine
         // byte-compatible for existing consumers.
-        r("github_token", false, r"\b(?:gh[pousr]|github_pat)_[A-Za-z0-9]{20,}\b", MaskStrategyConfig {
-            keep_first: 4, keep_last: 4, mask_char: '*', mask_len: 0, ..Default::default()
-        }),
-        r("gitlab_token", false, r"\bglpat-[A-Za-z0-9_-]{20,}\b", MaskStrategyConfig {
-            keep_first: 4, keep_last: 4, mask_char: '*', mask_len: 0, ..Default::default()
-        }),
-        r("openai_key", false, r"\bsk-[A-Za-z0-9]{20,}\b", MaskStrategyConfig {
-            keep_first: 4, keep_last: 4, mask_char: '*', mask_len: 0, ..Default::default()
-        }),
-        r("anthropic_key", false, r"\bsk-ant-[A-Za-z0-9_-]{20,}\b", MaskStrategyConfig {
-            keep_first: 4, keep_last: 4, mask_char: '*', mask_len: 0, ..Default::default()
-        }),
-        r("aws_access_key", false, r"\bAKIA[0-9A-Z]{16}\b", MaskStrategyConfig {
-            keep_first: 4, keep_last: 4, mask_char: '*', mask_len: 0, ..Default::default()
-        }),
-        r("sha_hex", false, r"\b[0-9a-f]{40,64}\b", MaskStrategyConfig {
-            keep_first: 6, keep_last: 0, mask_char: '*', mask_len: 0, ..Default::default()
-        }),
+        r(
+            "github_token",
+            false,
+            r"\b(?:gh[pousr]|github_pat)_[A-Za-z0-9]{20,}\b",
+            MaskStrategyConfig {
+                keep_first: 4,
+                keep_last: 4,
+                mask_char: '*',
+                mask_len: 0,
+                ..Default::default()
+            },
+        ),
+        r(
+            "gitlab_token",
+            false,
+            r"\bglpat-[A-Za-z0-9_-]{20,}\b",
+            MaskStrategyConfig {
+                keep_first: 4,
+                keep_last: 4,
+                mask_char: '*',
+                mask_len: 0,
+                ..Default::default()
+            },
+        ),
+        r(
+            "openai_key",
+            false,
+            r"\bsk-[A-Za-z0-9]{20,}\b",
+            MaskStrategyConfig {
+                keep_first: 4,
+                keep_last: 4,
+                mask_char: '*',
+                mask_len: 0,
+                ..Default::default()
+            },
+        ),
+        r(
+            "anthropic_key",
+            false,
+            r"\bsk-ant-[A-Za-z0-9_-]{20,}\b",
+            MaskStrategyConfig {
+                keep_first: 4,
+                keep_last: 4,
+                mask_char: '*',
+                mask_len: 0,
+                ..Default::default()
+            },
+        ),
+        r(
+            "aws_access_key",
+            false,
+            r"\bAKIA[0-9A-Z]{16}\b",
+            MaskStrategyConfig {
+                keep_first: 4,
+                keep_last: 4,
+                mask_char: '*',
+                mask_len: 0,
+                ..Default::default()
+            },
+        ),
+        r(
+            "sha_hex",
+            false,
+            r"\b[0-9a-f]{40,64}\b",
+            MaskStrategyConfig {
+                keep_first: 6,
+                keep_last: 0,
+                mask_char: '*',
+                mask_len: 0,
+                ..Default::default()
+            },
+        ),
         // `scheme://user:pass@` — the combined regex keeps `://` (3 chars) and
         // the trailing `@` (1 char); everything between is masked, so both the
         // userinfo and password are hidden: `https://****@host`.
-        r("url_credentials", false, r"://[^:/@\s]+:[^@/\s]+@", MaskStrategyConfig {
-            keep_first: 3, keep_last: 1, mask_char: '*', mask_len: 0, ..Default::default()
-        }),
+        r(
+            "url_credentials",
+            false,
+            r"://[^:/@\s]+:[^@/\s]+@",
+            MaskStrategyConfig {
+                keep_first: 3,
+                keep_last: 1,
+                mask_char: '*',
+                mask_len: 0,
+                ..Default::default()
+            },
+        ),
         // `api_key: <value>` / `bearer <value>` assignments — the whole
         // assignment (keyword + separator + value) is masked because the
         // whole-match strategy model cannot keep a variable-length keyword.
-        r("api_key_assign", false, r#"(?i)\b(?:api[_-]?key|bearer)\b["']?\s*[:=]\s*["']?[A-Za-z0-9._\-]{8,}"#, MaskStrategyConfig {
-            keep_first: 0, keep_last: 0, mask_char: '*', mask_len: 0, ..Default::default()
-        }),
+        r(
+            "api_key_assign",
+            false,
+            r#"(?i)\b(?:api[_-]?key|bearer)\b["']?\s*[:=]\s*["']?[A-Za-z0-9._\-]{8,}"#,
+            MaskStrategyConfig {
+                keep_first: 0,
+                keep_last: 0,
+                mask_char: '*',
+                mask_len: 0,
+                ..Default::default()
+            },
+        ),
     ]
 }
 
 impl EngineConfig {
     /// Default configuration: built-in rules only.
     pub fn with_builtin() -> Self {
-        let mut c = EngineConfig::default();
-        c.include_builtin = true;
-        c
+        EngineConfig {
+            include_builtin: true,
+            ..EngineConfig::default()
+        }
     }
 
     /// `logger-v1` profile: sink-level key-denylist redaction only (unified

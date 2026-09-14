@@ -21,7 +21,10 @@ pub struct MaskError {
 
 impl MaskError {
     pub fn new(kind: MaskErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into() }
+        Self {
+            kind,
+            message: message.into(),
+        }
     }
 }
 
@@ -35,7 +38,10 @@ impl std::error::Error for MaskError {}
 
 impl From<serde_json::Error> for MaskError {
     fn from(e: serde_json::Error) -> Self {
-        MaskError::new(MaskErrorKind::Config, format!("config json parse failed: {e}"))
+        MaskError::new(
+            MaskErrorKind::Config,
+            format!("config json parse failed: {e}"),
+        )
     }
 }
 

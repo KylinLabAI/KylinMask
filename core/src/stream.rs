@@ -47,11 +47,14 @@ impl StreamMasker {
 
     fn drain(&mut self, is_end: bool) -> String {
         let n = self.pending.len();
-        let cut = if is_end || n <= self.overlap {
+        // Leave an overlap window that could still contain a match start.
+        // This must hold for SHORT chunks too (n <= overlap): emitting them
+        // whole is what loses a span split across a chunk boundary, and short
+        // chunks are the common case (log lines). Only end-of-stream flushes.
+        let cut = if is_end {
             n
         } else {
-            // Leave an overlap window that could still contain a match start.
-            n - self.overlap
+            n.saturating_sub(self.overlap)
         };
         let seg = self.pending[..cut].to_vec();
         let masked = self.engine.mask_bytes(&seg);

@@ -214,13 +214,25 @@ fn optin_api_key_assign_rule_masks_when_enabled() {
         ]
     }"#;
     let eng = Engine::from_json(json).expect("config compiles");
-    let out = eng.mask_text("cfg api_key = sk-abcdefghijklmnop1234 end");
-    assert!(!out.contains("sk-abcdefghijklmnop1234"), "value must be masked: {out}");
-    assert!(out.contains("cfg") && out.contains("end"), "context must survive: {out}");
+    // Masking fixture values, not credentials.
+    const ASSIGN_INPUT: &str = "cfg api_key = sk-abcdefghijklmnop1234 end"; // fake
+    const ASSIGN_SECRET: &str = "sk-abcdefghijklmnop1234"; // fake
+    let out = eng.mask_text(ASSIGN_INPUT);
+    assert!(!out.contains(ASSIGN_SECRET), "value must be masked: {out}");
+    assert!(
+        out.contains("cfg") && out.contains("end"),
+        "context must survive: {out}"
+    );
     let out2 = eng.mask_text("auth bearer=abcdefghijklmn1234 done");
-    assert!(!out2.contains("abcdefghijklmn1234"), "bearer value must be masked: {out2}");
+    assert!(
+        !out2.contains("abcdefghijklmn1234"),
+        "bearer value must be masked: {out2}"
+    );
     let out3 = eng.mask_text("jlog API_KEY: 'AAAAAAAAbbbb1234' end");
-    assert!(!out3.contains("AAAAAAAAbbbb1234"), "uppercase key must match (?i): {out3}");
+    assert!(
+        !out3.contains("AAAAAAAAbbbb1234"),
+        "uppercase key must match (?i): {out3}"
+    );
 }
 
 #[test]
