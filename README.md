@@ -115,7 +115,7 @@ Rules:
 - **CI**: pushing a `v*` tag triggers `.github/workflows/release.yml`; each of the 3 platforms builds `kylinmask-<version>-<platform>.tar.gz` and then ships via two routes — `publish-kylinartifacts` (via `kyart.py publish`) and `publish-sdk-repo` + `mirror-gitee` (dual-platform Release for the `KylinMask-SDK` repo). The source repo itself **does not create a Release**.
 
 > KylinArtifacts is dual-hosted: code / `manifest.json` live in the Gitee primary repo; binary assets are on GitHub Releases only, with sha256 verification; `kylinmask` is a target artifact directory registered in its `design.md`.
-> See `KylinLab.OPC/KylinAgents/knowledges/qa-release-manager/ReleaseManagement/publishing-client-service-sdk.md` for the full release process.
+> See `KylinLab.OPC/KylinAgents/knowledges/full-stack-software-engineer/ReleaseAndDistribution/unified-build-publish-engine.md` for the full release process.
 
 ---
 
