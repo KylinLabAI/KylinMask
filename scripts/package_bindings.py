@@ -50,6 +50,7 @@ Requirements: python3.8+ stdlib; npm/gradle/swift only for their languages.
 from __future__ import annotations
 
 import argparse
+import platform
 import re
 import shutil
 import subprocess
@@ -61,8 +62,22 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WRAPPERS = REPO_ROOT / "wrappers"
-OUT = REPO_ROOT / "out"   # ALL release assets land here (gitignored)
+OUT = REPO_ROOT / "build" / "dist"   # delivery staging root (OutputFolder §6.1)
 PRODUCT = "kylinmask"
+
+
+def host_platform():
+    machine = platform.machine().lower()
+    arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
+    if sys.platform.startswith("win"):
+        return f"windows-{arch}"
+    if sys.platform == "darwin":
+        return f"darwin-{arch}"
+    return f"linux-{arch}"
+
+
+# cargo's redirected output root (OutputFolder §5.2)
+LIB_DIR = REPO_ROOT / "build" / host_platform() / "release"
 
 LANGS = ["python", "dart", "node", "js-lite", "java", "go", "swift"]
 
@@ -208,7 +223,7 @@ class Packer:
             return self.skip("java", "gradlew/gradle not on PATH")
         # `-Pk=v` — Gradle reads a bare `-Pk v` value as a task name.
         run(exe + ["assemble",
-                   "-PkylinmaskLibDir=" + str(REPO_ROOT / "target" / "release"),
+                   "-PkylinmaskLibDir=" + str(LIB_DIR),
                    "--no-daemon"],
             cwd=src, check=self.strict)
         jars = sorted((src / "build" / "libs").glob("*.jar"))

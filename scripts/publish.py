@@ -21,8 +21,8 @@ in Cargo.toml (the same version the release tag v<ver> pins — Rust consumers
 pin these tags).
 
 Packaging runs scripts/package.py (cross-platform) to
-stage dist/packages/{lib,include}, then tars them as
-`kylinmask-<version>-<platform>.tar.gz` in dist/.
+stage build/<platform>/release/stage/{lib,include}, then tars them as
+`kylinmask-<version>-<platform>.tar.gz` in build/dist/.
 
 The KylinArtifacts tooling directory is resolved per plan §3.4:
   --kylinartifacts-dir flag -> $KYLIN_OPC_DIR/KylinArtifacts
@@ -30,7 +30,7 @@ The KylinArtifacts tooling directory is resolved per plan §3.4:
 Usage:
   python scripts/publish.py                # build + pack + publish
   python scripts/publish.py --dry-run      # build + pack, print publish cmd
-  python scripts/publish.py --skip-build   # pack existing dist/packages only
+  python scripts/publish.py --skip-build   # pack existing stage/ only
   python scripts/publish.py --version v0.1.0-rc1   # pre-release publish
                                                    # (auto --release-type non-official)
 
@@ -49,7 +49,8 @@ import tarfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DIST_DIR = REPO_ROOT / "dist"
+BUILD_ROOT = REPO_ROOT / "build"
+DIST_DIR = BUILD_ROOT / "dist"      # delivery staging root (OutputFolder §6.1)
 PRODUCT = "kylinmask"
 
 
@@ -102,16 +103,22 @@ def native_platform():
 
 
 def build_and_pack(version, plat):
-    """Run the platform-agnostic package script, then tar dist/packages -> dist/."""
-    run([sys.executable, str(REPO_ROOT / "scripts" / "package.py")])
+    """Run the package script, then tar the install prefix -> build/dist/.
 
-    staged = DIST_DIR / "packages"
+    package.py stages into build/<platform>/<config>/stage/{lib,include}
+    (OutputFolder §2); the tarball is the delivery asset in build/dist/ (§6.1).
+    """
+    run([sys.executable, str(REPO_ROOT / "scripts" / "package.py"),
+         "--platform", plat])
+
+    staged = BUILD_ROOT / plat / "release" / "stage"
     if not (staged / "include" / "kylinmask.h").is_file():
         sys.exit(f"error: header not staged: {staged / 'include' / 'kylinmask.h'}")
     libs = sorted(p.name for p in (staged / "lib").iterdir())
     if not libs:
-        sys.exit("error: no libraries staged under dist/packages/lib")
+        sys.exit(f"error: no libraries staged under {staged / 'lib'}")
 
+    DIST_DIR.mkdir(parents=True, exist_ok=True)
     tgz = DIST_DIR / f"{PRODUCT}-{version}-{plat}.tar.gz"
     with tarfile.open(tgz, "w:gz") as tf:
         tf.add(staged / "lib", arcname="lib")
@@ -126,7 +133,8 @@ def main():
     parser.add_argument("--dry-run", action="store_true",
                         help="build + pack only; print the publish command")
     parser.add_argument("--skip-build", action="store_true",
-                        help="pack the existing dist/packages staging only")
+                        help="pack the existing build/<platform>/release/stage "
+                             "staging only")
     parser.add_argument("--kylinartifacts-dir", default=None,
                         help="explicit path to the KylinArtifacts checkout")
     parser.add_argument("--version", default=None,

@@ -111,7 +111,7 @@ go test ./wrappers/go/kylinmask
 node wrappers/node/test/kylinmask.test.js   # after npm run build
 # Cross-language conformance (byte-identical golden fixtures)
 python3 test/runners/conformance.py --lang python --lang node
-# Stage distributable libs + headers into dist/packages/{lib,include}
+# Stage distributable libs + headers into build/<platform>/<config>/stage/{lib,include}
 python3 scripts/package.py     # cross-platform (replaces package.sh/package.ps1)
 # Publish native artifacts to KylinArtifacts (see "Distribution Policy")
 python3 scripts/publish.py --dry-run

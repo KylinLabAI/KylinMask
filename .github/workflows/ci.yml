@@ -1,20 +1,22 @@
 # ci.yml — INTERNAL TEST ENV (Stage J, J-0) — KylinMask SDK (binary, B.4b)
 #
-# Tag separation (critical — per app-ci-workflow-creator skill):
-#   - pre-release (vX.Y.Z-rcN) tags  -> quality gate + build test packages -> KylinArtifacts (internal QA channel, this file)
-#   - v*    tags   -> official release via release.yml (Stage K) — NEVER here
+# Thin orchestration: every build/test/package/publish step is ONE call to the
+# in-repo build script `scripts/build.py` (owned by
+# app-release-build-script-creator). The YAML never inlines `cargo build` /
+# `npm install` / `gradle` (Engine §4.1 / ScriptContract §6.1).
 #
-# This file is INTERNAL QA ONLY. It reacts ONLY to `v*-rc*` tags (tag-only, to
-# save GitHub Free build minutes — no branch-push, no PR). A manual
-# `workflow_dispatch` off a branch is a no-op because EVERY job guards with
-# `if: contains(github.ref_name, '-rc')`. It publishes the release-shaped
-# native libs to **KylinArtifacts** (the org's central internal artifacts repo,
-# internal QA channel) — NEVER a GitHub release on the source repo, NEVER a Gitee
-# release mirror. QA pulls them via `kyart pull` and tests against them.
+# Tag separation (critical):
+#   - pre-release (vX.Y.Z-rcN) tags -> quality gate + test packages -> KylinArtifacts
+#                    (internal QA channel, this file) — NEVER a GitHub release on
+#                    the source repo, NEVER a Gitee mirror
+#   - v* tags                       -> official release via release.yml (Stage K)
 #
-# Build command parity: `build-test-package` runs the EXACT same command as
-# release.yml's `build-libs` (scripts/local.py package --platform <p>) and the
-# local tools/build.py — a local build is byte-identical to what CI ships.
+# This file reacts ONLY to `v*-rc*` tags (tag-only, to save GitHub Free build
+# minutes — no branch-push, no PR). A manual workflow_dispatch off a branch is a
+# no-op because EVERY job guards with `if: contains(github.ref_name, '-rc')`.
+#
+# Distribution policy (AGENTS.md): KylinMask is commercial closed-source. It is
+# NEVER published to a language registry. Pre-releases go to KylinArtifacts ONLY.
 
 name: CI — Internal Test Environment
 
@@ -30,6 +32,10 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  PRODUCT: kylinmask
+  SCRIPT: scripts/build.py
 
 jobs:
   # ------------------------------------------------------------------
@@ -56,55 +62,55 @@ jobs:
             echo "::error::Version mismatch: tag is v$TAG_VERSION but Cargo.toml is $CARGO_VERSION."
             exit 1
           fi
-          echo "✓ Version check passed"
+          echo "OK Version check passed"
 
   # ------------------------------------------------------------------
-  # Quality gate — lint + unit tests (3-platform matrix). Tag-only.
+  # Quality gate — `test` is script-owned (fmt + clippy + cargo test +
+  # per-language smoke + cross-language conformance). The contract has NO
+  # `lint` subcommand.
   # ------------------------------------------------------------------
-  lint:
-    name: Lint (fmt + clippy)
+  test:
+    name: Test (${{ matrix.platform }})
     needs: verify-version
-    runs-on: ubuntu-latest
     if: contains(github.ref_name, '-rc')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      # Each row pins the platform SLUG explicitly (SC §6.2): the arch must never
+      # be inferred from the runner, which is now arm64-only on macOS.
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+          - os: macos-latest
+            platform: darwin-arm64
+          - os: windows-latest
+            platform: windows-x64
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --all-targets -- -D warnings
-
-  test:
-    name: Unit tests (${{ matrix.os }})
-    needs: lint
-    runs-on: ${{ matrix.os }}
-    if: contains(github.ref_name, '-rc')
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build shared lib + run tests
-        run: cargo test --release
+      - name: Static checks + unit + integration (script-owned)
+        run: |
+          python3 "$SCRIPT" test --lang rust \
+            --platform "${{ matrix.platform }}" \
+            --version "${{ github.ref_name }}" \
+            --strict
 
   # ------------------------------------------------------------------
-  # Multi-language wrapper build + conformance gate (shared engine local.py).
-  # Swift needs macOS; local.py skips a wrapper gracefully when its toolchain
-  # is absent — so this job runs anywhere CI provisions the toolchains.
+  # Multi-language wrapper build + conformance gate.
+  # Wrappers are thin glue; a missing toolchain is skipped locally and fatal
+  # under --strict, so this job provisions the toolchains it covers.
   # ------------------------------------------------------------------
   bindings:
     name: Language bindings (build + smoke)
-    needs: lint
-    runs-on: ubuntu-latest
+    needs: test
     if: contains(github.ref_name, '-rc')
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install language toolchains
-        run: |
-          sudo apt-get update && sudo apt-get install -y g++
       - uses: actions/setup-go@v5
         with:
           go-version: stable
@@ -115,28 +121,34 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Build shared lib
-        run: cargo build --release
-      - name: Build all language wrappers (shared engine)
-        run: python3 scripts/local.py build --lang all
-      - name: Language smoke + conformance (shared engine)
-        run: python3 scripts/local.py test --lang all
+      - name: Install g++ (cpp wrapper compile)
+        run: sudo apt-get update && sudo apt-get install -y g++
+      # --strict is mandatory in CI (SC §3.4) and makes a MISSING toolchain
+      # fatal, so --lang must list exactly what this runner provisions:
+      # g++ (cpp), go, dart, node (node/js-lite); python is always present.
+      # `swift` is macOS-only and therefore not listed here.
+      - name: Build all language wrappers (script-owned)
+        run: |
+          python3 "$SCRIPT" build --platform linux-x64 \
+            --lang cpp,python,go,dart,node,js-lite \
+            --version "${{ github.ref_name }}" --strict
+      - name: Language smoke + conformance (script-owned)
+        run: |
+          python3 "$SCRIPT" test --platform linux-x64 \
+            --lang cpp,python,go,dart,node,js-lite \
+            --version "${{ github.ref_name }}" --strict
 
   # ------------------------------------------------------------------
-  # Test packages — only when a pre-release (vX.Y.Z-rcN) tag is pushed. Builds release-shaped
-  # native libs per platform AND the language-binding assets (same commands as
-  # release.yml / scripts/package_bindings.py) and uploads them.
-  # Platform strings follow the KylinArtifacts convention (explicit os-arch);
-  # language bindings use the composite <language>-<platform> label (or
-  # <language>-any) — SDK languages are an ASSET dimension of one release.
-  # Per-host policy (app-release-ci-workflow.md): a macOS host builds the whole
-  # Apple set (darwin x64/arm64 + ios arm64) via rustup cross targets.
+  # Test packages — release-shaped native libs per platform + language-binding
+  # assets, using the EXACT same command as release.yml's build-libs.
+  # Per-host policy: a macOS host builds the whole Apple set via rustup cross
+  # targets; CI passes `--allow-cross` for non-host-native slugs.
   # ------------------------------------------------------------------
   build-test-package:
     name: Build test package (${{ matrix.host }})
     needs: verify-version
-    runs-on: ${{ matrix.os }}
     if: contains(github.ref_name, '-rc')
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -144,7 +156,7 @@ jobs:
           - os: ubuntu-latest
             host: linux
             platforms: linux-x64
-            bindings: 'python dart node js-lite java go'
+            bindings: 'python dart node js-lite'
           - os: macos-latest
             host: apple
             platforms: 'darwin-arm64 darwin-x64 ios-arm64'
@@ -158,25 +170,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      # --version injects the EXACT v-prefixed tag into the artifact name
-      # (kylinmask-v0.1.0-rc1-<platform>.tar.gz) — the KylinArtifacts naming
-      # contract: <product>-<version>-<platform> with <version> the full tag,
-      # identical for CI and local builds.
       - name: Add Apple cross targets (macOS host builds the whole Apple set)
         if: runner.os == 'macOS'
         run: rustup target add x86_64-apple-darwin aarch64-apple-darwin aarch64-apple-ios
-      - name: Install JDK for the java jar packaging (ubuntu only; node/dart/
-            go packaging is tar-only and needs no language toolchain)
+      - name: Install JDK for the java/kotlin jar packaging
         if: matrix.host == 'linux'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Build + package native assets (kylinmask-<tag>-<platform>.tar.gz)
+      - name: Package native assets (kylinmask-<tag>-<platform>.tar.gz)
         shell: bash
         run: |
           for p in ${{ matrix.platforms }}; do
-            python3 scripts/local.py package --platform "$p" --version "$TAG" --allow-cross
+            python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross
           done
       - name: Package language bindings (kylinmask-<tag>-<language>-<platform>)
         if: matrix.bindings != ''
@@ -185,99 +192,60 @@ jobs:
           ARGS=""
           for l in ${{ matrix.bindings }}; do ARGS="$ARGS --lang $l"; done
           for p in ${{ matrix.platforms }}; do ARGS="$ARGS --platform $p"; done
-          python3 scripts/package_bindings.py --version "$TAG" $ARGS
+          python3 "$SCRIPT" package --version "$TAG" --allow-cross $ARGS
       - name: Debug list artifacts
         shell: bash
-        run: ls -l out/kylinmask-*
+        run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: kylinmask-${{ matrix.host }}
-          path: out/kylinmask-*
+          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-${{ matrix.host }}
+          path: build/dist/${{ env.PRODUCT }}-*
           retention-days: 1
           if-no-files-found: error
 
   # ------------------------------------------------------------------
   # Publish test packages to KylinArtifacts (internal QA channel).
   # NEVER a GitHub release on the source repo, NEVER a Gitee release mirror.
-  # QA pulls via `kyart pull`. Idempotent: re-pushing the same pre-release (vX.Y.Z-rcN) tag
-  # re-publishes (the publisher appends, not errors). Secrets mirror release.yml.
+  # `publish` attaches --release-type itself (non-official for -rcN), so the
+  # caller never passes it (Engine §4.4).
   # ------------------------------------------------------------------
   publish-test-package:
     name: Publish internal test packages (KylinArtifacts)
     needs: build-test-package
-    runs-on: ubuntu-latest
     if: contains(github.ref_name, '-rc')
+    runs-on: ubuntu-latest
     env:
-      # Internal QA test packages go to KylinArtifacts (the org's central
-      # internal artifacts repo) — same secrets as release.yml.
       GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
       GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
       GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
         with:
-          pattern: kylinmask-*
           merge-multiple: true
-          path: packages/
+          path: build/dist/
       - name: Generate SHA256 checksums
         shell: bash
         run: |
-          cd packages
+          cd build/dist
           for f in kylinmask-*; do
-            case "$f" in
-              *.tar.gz|*.zip) sha256sum "$f" > "$f.sha256" ;;
-            esac
+            [ -f "$f" ] && [ "${f##*.}" != "sha256" ] && sha256sum "$f" > "$f.sha256"
           done
           ls -l
+      # `kyart` is NOT a package-manager install: it ships inside the
+      # central-store checkout, which `publish` resolves via KYLINARTIFACTS_DIR
+      # (Engine term mapping table).
       - name: Provision KylinArtifacts tooling
         run: |
           set -euo pipefail
           KA_DIR="$RUNNER_TEMP/kylinartifacts"
-          # Export for the publish step: steps do NOT share shell variables, so
-          # without this `set -u` aborts on an unbound $KA_DIR.
-          echo "KA_DIR=$KA_DIR" >> "$GITHUB_ENV"
+          echo "KYLINARTIFACTS_DIR=$KA_DIR" >> "$GITHUB_ENV"
           REF="${{ vars.KYLINARTIFACTS_VERSION || 'master' }}"
-          # `if` instead of `A && B`: an AND-list that evaluates false returns
-          # non-zero and would abort the whole step under `set -e`.
           if [ "$REF" = "master" ]; then
             echo "::warning::KYLINARTIFACTS_VERSION unset — cloning default branch."
           fi
           git clone --depth 1 --branch "$REF" \
             https://gitee.com/KylinLab/KylinArtifacts.git "$KA_DIR"
       - name: Publish to KylinArtifacts (internal QA channel)
-        run: |
-          set -euo pipefail
-          cd packages
-          VERSION="${GITHUB_REF_NAME}"         # v0.1.0-rc1 -> v0.1.0-rc1
-          VER="${VERSION#v}"                   # v0.1.0-rc1  -> 0.1.0-rc1
-          # The tarball is named <product>-<tag>-<platform>.tar.gz — the FULL
-          # v-prefixed tag (KylinArtifacts naming contract) — so strip the full
-          # tag prefix to recover the platform.
-          MANIFEST_REPO="https://oauth2:${GITEE_RELEASE_TOKEN}@gitee.com/KylinLab/KylinArtifacts.git"
-          # Publish with the FULL tag (v0.1.0-rc1): the prune job keeps only the
-          # newest pre-release (-rc) release, and this never collides with the
-          # official release published by release.yml.
-          # --release-type non-official is REQUIRED for -rc versions — KylinArtifacts
-          # rejects an -rc version under the default official type.
-          # Native + go assets are .tar.gz; the swift XCFramework is .zip. Both
-          # carry the platform label as the <language>-<platform> filename
-          # suffix (composite labels flow through unchanged).
-          for f in kylinmask-*; do
-            case "$f" in
-              *.tar.gz) BASE="${f%.tar.gz}" ;;
-              *.zip)    BASE="${f%.zip}" ;;
-              *) continue ;;   # .sha256 sidecars and anything else
-            esac
-            PLATFORM="${BASE#kylinmask-${VERSION}-}"
-            echo "::group::kylinmask ${VER} (${PLATFORM})"
-            python3 "$KA_DIR/scripts/kyart.py" publish \
-              --kylinartifacts-dir "$KA_DIR" \
-              --product kylinmask \
-              --version "${{ github.ref_name }}" \
-              --platform "$PLATFORM" \
-              --file "$f" \
-              --manifest-repo "$MANIFEST_REPO" \
-              --release-type non-official \
-              --notes "KylinMask ${VER} internal test build (${PLATFORM})"
-            echo "::endgroup::"
-          done
+        run: python3 "$SCRIPT" publish --version "${{ github.ref_name }}" --strict

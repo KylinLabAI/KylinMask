@@ -48,9 +48,9 @@ KylinMask is a **high-performance, low-resource, high-throughput** general-purpo
 | `core/` | Rust masking kernel crate `kylinmask`: rule compilation, engine, streaming, FFI, config |
 | `wrappers/` | Thin multi-language wrappers: `cpp/` `python/` `node/` `go/` `java/` `swift/` `kotlin/` `dart/` `js-lite/` (pure glue, zero compute) |
 | `test/` | Centralized cross-language consistency tests: `fixtures/cases.json` golden standard + `runners/` per-language runners |
-| `examples/` | Minimal runnable examples: `core_only_rust/` (Rust path dependency), `cpp_with_core/` (links prebuilt libs from `dist/packages/`) |
+| `examples/` | Minimal runnable examples: `core_only_rust/` (Rust path dependency), `cpp_with_core/` (links prebuilt libs from `build/<platform>/<config>/stage/`) |
 | `configs/` | Default rule config `default.json` and samples |
-| `dist/` | Distribution root: `scripts/package.py` stages libs and headers to `dist/packages/{lib,include}` (not committed) |
+| `build/` | The only artifact root: `scripts/package.py` stages libs and headers to `build/<platform>/<config>/stage/{lib,include}`, and `package` writes delivery tarballs to `build/dist/` (not committed) |
 | `scripts/` | Engineering / packaging / release scripts (`package.py` / `publish.py`) |
 | `docs/` | `references.md` pointer + `engineering` / `production` symlinks (to central repo `kylin_app`) |
 | `.github/workflows/` | `ci.yml` / `release.yml` / `cleanup.yml` (GitHub Actions CI/CD) |
@@ -111,7 +111,7 @@ Rules:
   ```
 - **Binaries do not enter git**; they exist only as Release Assets; the release repo itself holds no source.
 - The single source of truth for the version is the `[workspace.package] version` in `Cargo.toml`; the release tag is `v<ver>`, and each language wrapper version aligns with it.
-- Release entry point: **local** `python3 scripts/publish.py` (build → package → push KylinArtifacts); `--dry-run` only builds and packages and prints the publish commands; `--skip-build` reuses the staged `dist/packages/`.
+- Release entry point: **local** `python3 scripts/publish.py` (build → package → push KylinArtifacts); `--dry-run` only builds and packages and prints the publish commands; `--skip-build` reuses the staged `build/<platform>/release/stage/`.
 - **CI**: pushing a `v*` tag triggers `.github/workflows/release.yml`; each of the 3 platforms builds `kylinmask-<version>-<platform>.tar.gz` and then ships via two routes — `publish-kylinartifacts` (via `kyart.py publish`) and `publish-sdk-repo` + `mirror-gitee` (dual-platform Release for the `KylinMask-SDK` repo). The source repo itself **does not create a Release**.
 
 > KylinArtifacts is dual-hosted: code / `manifest.json` live in the Gitee primary repo; binary assets are on GitHub Releases only, with sha256 verification; `kylinmask` is a target artifact directory registered in its `design.md`.

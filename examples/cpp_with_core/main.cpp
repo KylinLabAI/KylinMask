@@ -1,14 +1,14 @@
 // main.cpp — cpp_with_core example: link the prebuilt libkylinmask staged in
-// dist/packages by scripts/package.py.
+// build/<platform>/<config>/stage by scripts/package.py.
 //
 // Demonstrates the prebuilt-library path: include <kylinmask.h>, call
 // kylinmask_create / kylinmask_mask_text / kylinmask_mask_batch, and free
 // every returned allocation with the matching kylinmask_free_* function.
 //
-// Build against dist/packages (see README.md):
+// Build against build/<platform>/<config>/stage (see README.md):
 //   g++ main.cpp -o cpp_with_core \
-//     -I../../dist/packages/include \
-//     -L../../dist/packages/lib -lkylinmask
+//     -I../../build/<platform>/<config>/stage/include \
+//     -L../../build/<platform>/<config>/stage/lib -lkylinmask
 //
 // Usage:
 //   ./cpp_with_core

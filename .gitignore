@@ -1,48 +1,21 @@
-# Rust
-/target
-/target-*/
-**/target
+# ---- the only artifact root (OutputFolder §0 / §7) ----
+/build/
+
+# ---- dependencies (not products) ----
 Cargo.lock
-
-# Node
 wrappers/node/node_modules
-wrappers/node/dist
-wrappers/node/build
+node_modules/
 
-# Kotlin / Gradle
+# ---- toolchain metadata kept out of build/ by the tool itself ----
 wrappers/kotlin/.gradle/
 wrappers/kotlin/.kotlin/
 wrappers/kotlin/bin/
-
-# Swift
 wrappers/swift/.build/
 
-# Python
+# ---- Python (the in-repo build scripts) ----
 __pycache__/
 *.pyc
 
-# Build artifacts
-*.o
-*.a
-*.so
-*.dylib
-*.dll
-
-# canonical docs are symlinked from kylin_app (do not commit resolved copies)
+# ---- canonical docs are symlinked from kylin_app (do not commit resolved copies) ----
 docs/engineering
 docs/production
-
-# SDK build artifacts (repo-skeleton-creator SDK contract)
-dist/packages/
-dist/*.tar.gz
-# ALL release assets are written to out/ (see scripts/local.py package,
-# scripts/package_bindings.py). These two root patterns are a safety net for
-# any script that accidentally writes an asset to the repo root.
-/kylinmask-*.tar.gz
-/kylinmask-*.zip
-dist/build/
-dist/out/
-build/
-
-# local build output (centralized release assets + per-host builds)
-/out

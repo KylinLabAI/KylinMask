@@ -1,7 +1,7 @@
 # examples/cpp_with_core
 
 Demo for the **prebuilt-library path**: compile and link against the
-`libkylinmask` artifacts staged in `dist/packages/` by `scripts/package.py`,
+`libkylinmask` artifacts staged in `build/<platform>/<config>/stage/` by `scripts/package.py`,
 calling the stable C ABI directly — the same path every language wrapper
 (C++, Go, Java/JNA, Python/ctypes, Node/NAPI) builds on.
 
@@ -13,8 +13,8 @@ calling the stable C ABI directly — the same path every language wrapper
   python3 ../../scripts/package.py
   ```
 
-  This creates `dist/packages/lib/` (shared/static libs) and
-  `dist/packages/include/kylinmask.h`.
+  This creates `build/<platform>/<config>/stage/lib/` (shared/static libs) and
+  `build/<platform>/<config>/stage/include/kylinmask.h`.
 - A C++ compiler (`g++` or MSVC `cl`).
 
 ## Build & run (Linux / macOS)
@@ -22,12 +22,12 @@ calling the stable C ABI directly — the same path every language wrapper
 ```bash
 cd examples/cpp_with_core
 g++ main.cpp -o cpp_with_core \
-  -I../../dist/packages/include \
-  -L../../dist/packages/lib -lkylinmask
-LD_LIBRARY_PATH=../../dist/packages/lib ./cpp_with_core   # Linux
+  -I../../build/<platform>/<config>/stage/include \
+  -L../../build/<platform>/<config>/stage/lib -lkylinmask
+LD_LIBRARY_PATH=../../build/<platform>/<config>/stage/lib ./cpp_with_core   # Linux
 ```
 
-Add `-Wl,-rpath,$PWD/../../dist/packages/lib` at link time if the shared lib
+Add `-Wl,-rpath,$PWD/../../build/<platform>/<config>/stage/lib` at link time if the shared lib
 is not in the dynamic linker search path at runtime (macOS uses
 `DYLD_LIBRARY_PATH` or `install_name_tool` instead).
 
@@ -42,7 +42,7 @@ cl /nologo /W4 /I..\..\dist\packages\include main.cpp ^
 
 (`kylinmask.lib` staged by `scripts/package.py` is the static library, so the
 `.exe` runs without the DLL on `PATH`. With MinGW g++, link `-lkylinmask`
-against `dist/packages/lib` and put the directory containing `kylinmask.dll`
+against `build/<platform>/<config>/stage/lib` and put the directory containing `kylinmask.dll`
 on `PATH`.)
 
 ## Expected output

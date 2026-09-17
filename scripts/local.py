@@ -6,7 +6,7 @@ ONE wrapper for ALL platforms × ALL languages. Used by BOTH:
   * engineers, locally:
         python scripts/local.py build            # host platform, core + 9 wrappers
         python scripts/local.py test             # per-language smoke + conformance
-        python scripts/local.py clean            # wipe dist/ staging (keep cargo cache)
+        python scripts/local.py clean            # wipe build/<p>/<c>/stage + build/dist (keep cargo cache)
         python scripts/local.py publish          # forward to scripts/publish.py
 
   * CI (ci.yml `bindings`, release.yml `build-libs`) — the workflow YAML is a thin
@@ -32,8 +32,9 @@ Every build/test step is best-effort: if a toolchain is missing on the host it
 is SKIPPED with a warning (non-fatal) so the script runs anywhere. Pass --strict
 to make a missing toolchain fatal (useful once a CI runner is meant to cover it).
 
-Build outputs stage into dist/packages/{lib,include} (native) and dist/<lang>/
-(wrapper artifacts). Binaries never go to git (AGENTS.md "Runtime & Temp Files").
+Build outputs stage into build/<platform>/<config>/stage/{lib,include} (native)
+and build/dist/ (delivery assets). Binaries never go to git, and nothing is
+written outside build/ (OutputFolder §0 / §9).
 """
 
 from __future__ import annotations
@@ -48,10 +49,42 @@ import tarfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-TARGET_RELEASE = REPO_ROOT / "target" / "release"
-DIST = REPO_ROOT / "dist"
-PACKAGES = DIST / "packages"
-OUT_DIR = REPO_ROOT / "out"   # ALL release assets land here (gitignored)
+
+# Unified artifact root (OutputFolder §0 / §9): `build/` is the ONLY one — no
+# second root (`out/` / `dist/` / `target/`) may exist. Everything below is
+# derived from it.
+BUILD_ROOT = REPO_ROOT / "build"
+CONFIG = "release"
+
+
+def _host_platform() -> str:
+    machine = _plat.machine().lower()
+    arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
+    if sys.platform.startswith("win"):
+        return f"windows-{arch}"
+    if sys.platform == "darwin":
+        return f"darwin-{arch}"
+    return f"linux-{arch}"
+
+
+HOST_PLATFORM = _host_platform()
+
+# Every cargo invocation in this process — and any child that does not override
+# it — must land inside build/. Without this, `cargo test --release` silently
+# recreates a repo-root `target/`, i.e. a second artifact root (§9).
+os.environ.setdefault("CARGO_TARGET_DIR", str(BUILD_ROOT / HOST_PLATFORM))
+
+# cargo: CARGO_TARGET_DIR=build/<platform>, cargo appends <config>/ (§5.2)
+TARGET_RELEASE = BUILD_ROOT / HOST_PLATFORM / CONFIG
+# install prefix staged by scripts/package.py (§2: <platform>/<config>/stage)
+PACKAGES = TARGET_RELEASE / "stage"
+# delivery staging root: output of `package`, input of `publish` (§6.1)
+OUT_DIR = BUILD_ROOT / "dist"
+
+
+def stage_dir_for(platform_slug: str) -> Path:
+    """Install prefix of `platform_slug` — differs from PACKAGES when cross-building."""
+    return BUILD_ROOT / platform_slug / CONFIG / "stage"
 
 CORE_HEADER = REPO_ROOT / "core" / "include" / "kylinmask.h"
 SWIFT_HEADER = (REPO_ROOT / "wrappers" / "swift" / "Sources" /
@@ -132,15 +165,9 @@ def lib_env(extra=None):
 
 def native_platform() -> str:
     # User-visible arch token is `x64` (matches the canonical artifact name
-    # <product>-<version>-<os>-<arch>.<ext> shared with CI); KylinArtifacts
-    # normalizes `x64`->`amd64` when publishing.
-    machine = _plat.machine().lower()
-    arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
-    if sys.platform.startswith("win"):
-        return f"windows-{arch}"
-    if sys.platform == "darwin":
-        return f"darwin-{arch}"
-    return f"linux-{arch}"
+    # <product>-<version>-<os>-<arch>.<ext> shared with CI); the contract forbids
+    # `amd64` / `x86_64` on disk.
+    return HOST_PLATFORM
 
 
 def read_version() -> str:
@@ -155,11 +182,15 @@ def read_version() -> str:
 
 
 # ── per-language build steps ──────────────────────────────────────────────────
-def build_rust(target=None):
-    # core + libkylinmask, then stage into dist/packages/{lib,include}
-    cmd = [sys.executable, str(REPO_ROOT / "scripts" / "package.py")]
-    if target:
-        cmd += ["--target", target]
+def build_rust(platform_slug=None):
+    """core + libkylinmask, staged into build/<platform>/release/stage/{lib,include}.
+
+    package.py owns the platform→triple mapping and the CARGO_TARGET_DIR
+    redirect, so no cargo output escapes build/.
+    """
+    platform_slug = platform_slug or HOST_PLATFORM
+    cmd = [sys.executable, str(REPO_ROOT / "scripts" / "package.py"),
+           "--platform", platform_slug]
     run(cmd)
 
 
@@ -371,8 +402,7 @@ def cmd_test(args):
 
 
 def cmd_clean(args):
-    for p in (PACKAGES, *DIST.glob("*.tar.gz"),
-              *REPO_ROOT.glob("kylinmask-*.tar.gz"),
+    for p in (PACKAGES, *OUT_DIR.glob(f"{PRODUCT}-*"),
               REPO_ROOT / "wrappers" / "node" / "build",
               REPO_ROOT / "wrappers" / "node" / "dist",
               REPO_ROOT / "wrappers" / "kotlin" / "build",
@@ -381,7 +411,8 @@ def cmd_clean(args):
             shutil.rmtree(p)
         elif p.exists():
             p.unlink()
-    print("==> removed dist/ staging + wrapper build caches (cargo target/ kept).")
+    print(f"==> removed {PACKAGES} + {OUT_DIR}/{PRODUCT}-* "
+          "+ wrapper build caches (cargo tree under build/ kept).")
 
 
 def rust_target(plat):
@@ -406,8 +437,8 @@ def ensure_rust_target(triple):
 
 
 def cmd_package(args):
-    """Build core + stage, then tar dist/packages into the release asset name
-    `kylinmask-<version>-<platform>.tar.gz` at the repo root (matches release.yml).
+    """Build core + stage, then tar the install prefix into the release asset
+    `kylinmask-<version>-<platform>.tar.gz` in build/dist/ (matches release.yml).
 
     <version> follows the KylinArtifacts naming contract: the EXACT v-prefixed
     release tag (e.g. v0.1.0-rc1). CI passes the tag via --version; local runs
@@ -415,19 +446,21 @@ def cmd_package(args):
     plat = args.platform or native_platform()
     if not args.allow_cross:
         check_platform(plat)
-    target = rust_target(plat)
-    if target:
-        ensure_rust_target(target)
-    build_rust(target)
+    if plat != HOST_PLATFORM:
+        ensure_rust_target(rust_target(plat))
+    build_rust(plat)
     version = args.version or f"v{read_version()}"
-    if not (PACKAGES / "include" / "kylinmask.h").is_file():
-        sys.exit(f"error: header not staged: {PACKAGES / 'include' / 'kylinmask.h'}")
-    if not any((PACKAGES / "lib").iterdir()):
-        sys.exit(f"error: no libraries staged under {PACKAGES / 'lib'}")
+    staged = stage_dir_for(plat)
+    if not (staged / "include" / "kylinmask.h").is_file():
+        sys.exit(f"error: header not staged: {staged / 'include' / 'kylinmask.h'}")
+    if not any((staged / "lib").iterdir()):
+        sys.exit(f"error: no libraries staged under {staged / 'lib'}")
+    # build/ is gitignored, so it is absent on a fresh checkout / after a clean.
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
     tgz = OUT_DIR / f"{PRODUCT}-{version}-{plat}.tar.gz"
     with tarfile.open(tgz, "w:gz") as tf:
-        tf.add(PACKAGES / "lib", arcname="lib")
-        tf.add(PACKAGES / "include", arcname="include")
+        tf.add(staged / "lib", arcname="lib")
+        tf.add(staged / "include", arcname="include")
     print(f"==> packaged {tgz.name} (in {OUT_DIR})")
 
 
