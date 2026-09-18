@@ -3,6 +3,18 @@
 The KylinMask contract: **same input → byte-identical masked output in every
 language wrapper** (the C-FFI in `core/` is the only compute layer).
 
+> **Documented exception — `js-lite` (pure-JS fallback).** The browser /
+> Electron / mini-program `js-lite` wrapper is a *deliberately sanctioned*
+> pure-JS reimplementation of the masking rules (see
+> `wrappers/js-lite/README.md`). This is the one accepted relaxation of the
+> "compute only in core" rule, permitted because those renderer-only surfaces
+> cannot load a native library. It is **not off-contract**: its output MUST stay
+> byte-identical to the golden fixtures, and `conformance.py --lang js-lite` is a
+> hard CI gate alongside the native wrappers. The strict path (js-lite = WASM
+> compiled from `core/`) is tracked as a future task; until then the JS port is
+> the sanctioned fallback and any parity drift fails the build.
+> (References: `KylinLab.OPC.Engineering/KylinMask/kylinmask-desensitization-migration-plan.md` §2, and the architecture refactor plan `kylinmask-sdk-architecture-refactor-plan.md` Phase B.)
+
 ## Layout
 
 - `fixtures/cases.json` — the canonical fixture set. Golden outputs were seeded

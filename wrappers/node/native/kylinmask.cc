@@ -8,6 +8,12 @@
 
 #include "kylinmask.h"
 
+// Read the thread-local last-error message from the core for richer exceptions.
+static std::string kylinmask_last_err() {
+  const char *m = kylinmask_last_error();
+  return m ? std::string(m) : std::string();
+}
+
 class StreamWrap : public Napi::ObjectWrap<StreamWrap> {
  public:
   static Napi::FunctionReference constructor;
@@ -27,9 +33,9 @@ class StreamWrap : public Napi::ObjectWrap<StreamWrap> {
   StreamWrap(const Napi::CallbackInfo &info) : Napi::ObjectWrap<StreamWrap>(info) {
     Napi::Env env = info.Env();
     auto ext = info[0].As<Napi::External<KylinMaskEngine>>();
-    stream_ = kylinmask_stream_create(ext.Data());
+    stream_ = kylinmask_stream_create(ext.Data(), nullptr);
     if (!stream_) {
-      Napi::Error::New(env, "KylinMask: failed to create stream")
+      Napi::Error::New(env, "KylinMask: failed to create stream: " + kylinmask_last_err())
           .ThrowAsJavaScriptException();
     }
   }
@@ -84,9 +90,9 @@ class EngineWrap : public Napi::ObjectWrap<EngineWrap> {
     std::string json = info.Length() > 0 && info[0].IsString()
                            ? info[0].As<Napi::String>().Utf8Value()
                            : "";
-    engine_ = kylinmask_create(json.empty() ? nullptr : json.c_str());
+    engine_ = kylinmask_create(json.c_str(), json.size(), nullptr);
     if (!engine_) {
-      Napi::Error::New(env, "KylinMask: invalid config")
+      Napi::Error::New(env, "KylinMask: invalid config: " + kylinmask_last_err())
           .ThrowAsJavaScriptException();
     }
   }
@@ -102,23 +108,26 @@ class EngineWrap : public Napi::ObjectWrap<EngineWrap> {
 
   Napi::Value Mask(const Napi::CallbackInfo &info) {
     std::string t = info[0].As<Napi::String>().Utf8Value();
-    char *out = kylinmask_mask_text(engine_, t.c_str());
-    if (!out) return info.Env().Undefined();
+    char *out = kylinmask_mask_text(engine_, t.c_str(), t.size(), nullptr);
+    if (!out) {
+      Napi::Error::New(info.Env(), "KylinMask: mask failed: " + kylinmask_last_err())
+          .ThrowAsJavaScriptException();
+      return info.Env().Undefined();
+    }
     Napi::String r = Napi::String::New(info.Env(), out);
     kylinmask_free_string(out);
     return r;
   }
 
-  // Structured (key-based) masking. The FFI returns NULL both when the engine
-  // has no structured config (unsupported) and when the input is not valid
-  // JSON — so the input is never echoed back unmasked.
+  // Structured (key-based) masking. NULL from the FFI means either no
+  // structured config (unsupported) or invalid JSON — surfaced as an error.
   Napi::Value MaskJson(const Napi::CallbackInfo &info) {
     std::string j = info[0].As<Napi::String>().Utf8Value();
-    char *out = kylinmask_mask_json(engine_, j.c_str());
+    char *out = kylinmask_mask_json(engine_, j.c_str(), j.size(), nullptr);
     if (!out) {
       Napi::Error::New(info.Env(),
                        "KylinMask: mask_json failed (no structured config or "
-                       "invalid JSON)")
+                       "invalid JSON): " + kylinmask_last_err())
           .ThrowAsJavaScriptException();
       return info.Env().Undefined();
     }
@@ -137,7 +146,7 @@ class EngineWrap : public Napi::ObjectWrap<EngineWrap> {
       ptrs[i] = owned[i].c_str();
     }
     KylinMaskStringArray res =
-        kylinmask_mask_batch(engine_, ptrs.data(), n);
+        kylinmask_mask_batch(engine_, ptrs.data(), nullptr, ptrs.size(), nullptr);
     Napi::Array out = Napi::Array::New(info.Env(), res.len);
     for (size_t i = 0; i < res.len; ++i) {
       out.Set(i, res.data[i] ? Napi::String::New(info.Env(), res.data[i])
@@ -175,8 +184,9 @@ Napi::Object InitAll(Napi::Env env, Napi::Object exports) {
   exports.Set("version", Napi::Function::New(env, [](const Napi::CallbackInfo &info) {
                 return Napi::String::New(info.Env(), kylinmask_version());
               }));
-  // Wire Stream ctor into Engine ctor.
-  exports.Set("__streamCtor", StreamWrap::constructor.Value());
+  exports.Set("lastError", Napi::Function::New(env, [](const Napi::CallbackInfo &info) {
+                return Napi::String::New(info.Env(), kylinmask_last_error());
+              }));
   return exports;
 }
 

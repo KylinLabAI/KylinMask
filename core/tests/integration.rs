@@ -110,10 +110,11 @@ unsafe fn cstr(s: &str) -> *mut std::os::raw::c_char {
 #[test]
 fn ffi_roundtrip() {
     unsafe {
-        let e = kylinmask_create(std::ptr::null());
+        let e = kylinmask_create(std::ptr::null(), 0, std::ptr::null_mut());
         assert!(!e.is_null());
         let in_text = cstr("电话13812345678 邮箱a@b.com");
-        let out = kylinmask_mask_text(e, in_text);
+        let in_len = CStr::from_ptr(in_text).to_bytes().len();
+        let out = kylinmask_mask_text(e, in_text, in_len, std::ptr::null_mut());
         assert!(!out.is_null());
         let s = CStr::from_ptr(out).to_str().unwrap().to_string();
         kylinmask_free_string(in_text);
@@ -125,14 +126,39 @@ fn ffi_roundtrip() {
 }
 
 #[test]
+fn ffi_last_error_is_populated_on_bad_config() {
+    unsafe {
+        let mut err: std::os::raw::c_int = 0;
+        let bad = cstr("this is not json");
+        let bad_len = CStr::from_ptr(bad).to_bytes().len();
+        let e = kylinmask_create(bad, bad_len, &mut err);
+        assert!(e.is_null());
+        assert_ne!(err, 0);
+        let msg = std::ffi::CStr::from_ptr(kylinmask_last_error())
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(!msg.is_empty());
+        kylinmask_free_string(bad);
+        let _ = e;
+    }
+}
+
+#[test]
 fn ffi_batch_and_stats() {
     unsafe {
-        let e = kylinmask_create(std::ptr::null());
+        let e = kylinmask_create(std::ptr::null(), 0, std::ptr::null_mut());
         let inputs: [*const std::os::raw::c_char; 2] = [
             cstr("13812345678") as *const _,
             cstr("13900001111") as *const _,
         ];
-        let arr = kylinmask_mask_batch(e, inputs.as_ptr(), inputs.len());
+        let arr = kylinmask_mask_batch(
+            e,
+            inputs.as_ptr(),
+            std::ptr::null(),
+            inputs.len(),
+            std::ptr::null_mut(),
+        );
         assert_eq!(arr.len, 2);
         let first = CStr::from_ptr(*arr.data).to_str().unwrap().to_string();
         assert_eq!(first, "138****5678");
@@ -148,8 +174,8 @@ fn ffi_batch_and_stats() {
 #[test]
 fn ffi_stream_across_boundary() {
     unsafe {
-        let e = kylinmask_create(std::ptr::null());
-        let s = kylinmask_stream_create(e);
+        let e = kylinmask_create(std::ptr::null(), 0, std::ptr::null_mut());
+        let s = kylinmask_stream_create(e, std::ptr::null_mut());
         // Split a phone number across two chunks. Pad chunk1 beyond the 128-byte
         // overlap window so the engine carries the split "138"/"12345678" across.
         let p1 = cstr(&format!("{}{}", "A".repeat(200), "138"));

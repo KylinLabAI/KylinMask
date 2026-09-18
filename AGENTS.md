@@ -57,14 +57,14 @@ wrappers. Module ownership (see `core_module_design.md` for contracts):
 KylinMask 是商业闭源 SDK，分发目的地**只有两个**，且**不发布到任何语言注册中心**：
 
 1. **KylinArtifacts**（产品名 `kylinmask`，原生 `libkylinmask` + `kylinmask.h`，按 `os-arch` 分平台）
-   —— Kylin **内部**应用从这里拉。发布入口：`python3 scripts/publish.py`
-   （构建 → 打包 → `kyart.py publish`；`--dry-run` / `--skip-build`）。
+   —— Kylin **内部**应用从这里拉。**发布入口（唯一）：`python3 scripts/build.py publish`**
+   （`build.py` 是公开契约；它内部委托 `scripts/package.py` 与 `scripts/publish.py` 完成构建/打包/推送，详见 `scripts/README.md`；`--dry-run` / `--skip-build`）。
 2. **`KylinMask-SDK` 仓库 Releases**（GitHub `KylinLabAI/KylinMask-SDK`，Gitee `KylinLab/KylinMask-SDK` 为镜像）
    —— 面向**外部 / 授权方**的二进制资产。
 
 CI（推 `v*` tag → `.github/workflows/release.yml`）按平台构建 `kylinmask-<version>-<platform>.tar.gz`，
 再由 `publish-kylinartifacts`（内部）与 `publish-sdk-repo` + `mirror-gitee`（外部）两个分支分别发出。
-**源码仓不建 Release**（release 仓库只放资产与文档，不放源码）；本地发版走 `scripts/publish.py`，
+**源码仓不建 Release**（release 仓库只放资产与文档，不放源码）；本地发版走 `scripts/build.py publish`，
 CI 直接调 `kyart.py publish`，因为矩阵已预先产出制品。
 
 红线（违反即视为破坏发布契约）：
@@ -112,7 +112,7 @@ node wrappers/node/test/kylinmask.test.js   # after npm run build
 # Cross-language conformance (byte-identical golden fixtures)
 python3 test/runners/conformance.py --lang python --lang node
 # Stage distributable libs + headers into build/<platform>/<config>/stage/{lib,include}
-python3 scripts/package.py     # cross-platform (replaces package.sh/package.ps1)
+python3 scripts/build.py package --platform <os-arch>   # thin contract over scripts/package.py
 # Publish native artifacts to KylinArtifacts (see "Distribution Policy")
-python3 scripts/publish.py --dry-run
+python3 scripts/build.py publish --dry-run              # thin contract over scripts/publish.py
 ```

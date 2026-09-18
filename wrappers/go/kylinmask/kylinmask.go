@@ -1,174 +1,181 @@
-// Package kylinmask provides a Go SDK for the KylinMask text-masking engine.
+// Package kylinmask provides a Go wrapper over the KylinMask C-ABI core.
 //
-// It is a thin cgo wrapper over libkylinmask (C-FFI). No masking logic lives
-// here. Build the core first (`cargo build --release`) so target/release holds
-// libkylinmask.{so,dylib,dll}, then `go build` / `go test`.
+// All computation lives in core; this package is pure glue. Build tags select
+// the platform library under cgo.
 package kylinmask
 
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../core/include
-#cgo LDFLAGS: -L${SRCDIR}/../../target/release -lkylinmask
+#cgo LDFLAGS: -L${SRCDIR}/../../core/target/release -lkylinmask -lpthread -ldl -lm
 #include <stdlib.h>
 #include "kylinmask.h"
 */
 import "C"
-
 import (
 	"errors"
 	"unsafe"
 )
 
-// Version returns the engine library version.
-func Version() string {
-	return C.GoString(C.kylinmask_version())
+// KylinMaskError wraps a core-side failure and its (optional) detail message.
+type KylinMaskError struct {
+	Msg string
 }
 
-// Engine is a handle to a masking engine.
+func (e *KylinMaskError) Error() string { return e.Msg }
+
+// lastError fetches the thread-local detail from the core for richer messages.
+func lastError() string {
+	return C.GoString(C.kylinmask_last_error())
+}
+
+// Engine is a handle to a configured masking engine.
 type Engine struct {
 	ptr *C.KylinMaskEngine
 }
 
-// New creates an engine. Pass an empty string for the built-in default rules.
+// New creates an engine. An empty config selects the built-in default.
 func New(jsonConfig string) (*Engine, error) {
 	var cj *C.char
+	var cjLen C.size_t
 	if jsonConfig != "" {
 		cj = C.CString(jsonConfig)
 		defer C.free(unsafe.Pointer(cj))
+		cjLen = C.size_t(len(jsonConfig))
 	}
-	e := C.kylinmask_create(cj)
+	e := C.kylinmask_create(cj, cjLen, nil)
 	if e == nil {
-		return nil, errors.New("kylinmask: invalid config")
+		return nil, &KylinMaskError{"invalid KylinMask config: " + lastError()}
 	}
 	return &Engine{ptr: e}, nil
 }
 
-// Destroy releases the engine. Call when done.
-func (e *Engine) Destroy() {
+// Close releases the engine. Call when done.
+func (e *Engine) Close() {
 	if e.ptr != nil {
 		C.kylinmask_destroy(e.ptr)
 		e.ptr = nil
 	}
 }
 
-// Mask masks a single string.
+// Mask masks a single text string.
 func (e *Engine) Mask(text string) (string, error) {
 	ct := C.CString(text)
 	defer C.free(unsafe.Pointer(ct))
-	out := C.kylinmask_mask_text(e.ptr, ct)
+	out := C.kylinmask_mask_text(e.ptr, ct, C.size_t(len(text)), nil)
 	if out == nil {
-		return "", errors.New("kylinmask: mask failed")
+		return "", &KylinMaskError{"mask failed: " + lastError()}
 	}
-	s := C.GoString(out)
-	C.kylinmask_free_string(out)
-	return s, nil
+	defer C.kylinmask_free_string(out)
+	return C.GoString(out), nil
 }
 
-// MaskJson performs structured (key-based) masking of a JSON string.
-// Requires an engine created with a structured config (e.g. the `logger-v1`
-// deny-list profile); returns an error when the engine has no structured
-// config or the input is not valid JSON. The result is a new heap string
-// freed through the library (never C.free).
-func (e *Engine) MaskJson(json string) (string, error) {
+// MaskJSON performs structured (key-based) masking. A nil/empty result with an
+// error means no structured config (unsupported) or invalid JSON.
+func (e *Engine) MaskJSON(json string) (string, error) {
 	cj := C.CString(json)
 	defer C.free(unsafe.Pointer(cj))
-	out := C.kylinmask_mask_json(e.ptr, cj)
+	out := C.kylinmask_mask_json(e.ptr, cj, C.size_t(len(json)), nil)
 	if out == nil {
-		return "", errors.New("kylinmask: mask_json failed (no structured config or invalid JSON)")
+		return "", &KylinMaskError{"mask_json failed (no structured config or invalid JSON): " + lastError()}
 	}
-	s := C.GoString(out)
-	C.kylinmask_free_string(out)
-	return s, nil
+	defer C.kylinmask_free_string(out)
+	return C.GoString(out), nil
 }
 
-// MaskBatch masks a batch of strings.
+// MaskBatch masks many strings in one call.
 func (e *Engine) MaskBatch(texts []string) ([]string, error) {
 	n := len(texts)
-	cptr := make([]*C.char, n)
+	cstrs := make([]*C.char, n)
+	for i, t := range texts {
+		cstrs[i] = C.CString(t)
+	}
 	defer func() {
-		for _, p := range cptr {
-			C.free(unsafe.Pointer(p))
+		for _, c := range cstrs {
+			C.free(unsafe.Pointer(c))
 		}
 	}()
-	for i, t := range texts {
-		cptr[i] = C.CString(t)
+	res := C.kylinmask_mask_batch(e.ptr, (**C.char)(unsafe.Pointer(&cstrs[0])), nil, C.size_t(n), nil)
+	if res.Data == nil {
+		return nil, errors.New("mask_batch failed: " + lastError())
 	}
-	var carr *C.char
-	if n > 0 {
-		carr = &cptr[0]
-	}
-	arr := C.kylinmask_mask_batch(e.ptr, (**C.char)(unsafe.Pointer(carr)), C.size_t(n))
-	out := make([]string, 0, n)
-	for i := 0; i < int(arr.len); i++ {
-		p := *(**C.char)(unsafe.Pointer(uintptr(unsafe.Pointer(arr.data)) + uintptr(i)*unsafe.Sizeof(arr.data)))
+	defer C.kylinmask_free_string_array(&res)
+	out := make([]string, res.Len)
+	for i := 0; i < int(res.Len); i++ {
+		p := (*(*[1 << 28]*C.char)(unsafe.Pointer(res.Data)))[i]
 		if p != nil {
-			out = append(out, C.GoString(p))
-		} else {
-			out = append(out, "")
+			out[i] = C.GoString(p)
 		}
 	}
-	C.kylinmask_free_string_array(&arr)
 	return out, nil
 }
 
-// Stream is a chunked streaming masker.
+// Stream is a streaming masker bound to an engine.
 type Stream struct {
 	ptr *C.KylinMaskStream
 }
 
-// Stream starts a streaming session.
+// Stream creates a streaming masker.
 func (e *Engine) Stream() (*Stream, error) {
-	s := C.kylinmask_stream_create(e.ptr)
+	s := C.kylinmask_stream_create(e.ptr, nil)
 	if s == nil {
-		return nil, errors.New("kylinmask: failed to create stream")
+		return nil, &KylinMaskError{"failed to create stream: " + lastError()}
 	}
 	return &Stream{ptr: s}, nil
 }
 
-// Push feeds a chunk; returns the masked prefix safe to emit now.
+// Push feeds a chunk and returns the masked prefix safe to emit now.
 func (s *Stream) Push(chunk string) (string, error) {
-	b := []byte(chunk)
-	var out *C.char
-	if len(b) > 0 {
-		out = C.kylinmask_stream_push(s.ptr, (*C.char)(unsafe.Pointer(&b[0])), C.size_t(len(b)))
-	} else {
-		out = C.kylinmask_stream_push(s.ptr, nil, 0)
-	}
+	cc := C.CString(chunk)
+	defer C.free(unsafe.Pointer(cc))
+	out := C.kylinmask_stream_push(s.ptr, cc, C.size_t(len(chunk)))
 	if out == nil {
-		return "", errors.New("kylinmask: stream push failed")
+		return "", &KylinMaskError{"stream push failed: " + lastError()}
 	}
-	r := C.GoString(out)
-	C.kylinmask_free_string(out)
-	return r, nil
+	defer C.kylinmask_free_string(out)
+	return C.GoString(out), nil
 }
 
-// Finish flushes remaining buffered text.
+// Finish returns any remaining buffered masked text.
 func (s *Stream) Finish() (string, error) {
 	out := C.kylinmask_stream_finish(s.ptr)
 	if out == nil {
-		return "", errors.New("kylinmask: stream finish failed")
+		return "", &KylinMaskError{"stream finish failed: " + lastError()}
 	}
-	r := C.GoString(out)
-	C.kylinmask_free_string(out)
-	return r, nil
+	defer C.kylinmask_free_string(out)
+	return C.GoString(out), nil
 }
 
-// Destroy releases the stream.
-func (s *Stream) Destroy() {
+// Close releases the stream.
+func (s *Stream) Close() {
 	if s.ptr != nil {
 		C.kylinmask_stream_destroy(s.ptr)
 		s.ptr = nil
 	}
 }
 
-// Stats returns hit counts per rule.
-func (e *Engine) Stats() (map[string]uint64, uint64, error) {
+// Stats holds hit counts per rule.
+type Stats struct {
+	Total uint64
+	Rules map[string]uint64
+}
+
+// Stats reads the current hit statistics snapshot.
+func (e *Engine) Stats() (*Stats, error) {
 	st := C.kylinmask_stats(e.ptr)
 	defer C.kylinmask_free_stats(&st)
-	rules := make(map[string]uint64)
-	for i := 0; i < int(st.rule_count); i++ {
-		name := C.GoString((*[1 << 30]*C.char)(unsafe.Pointer(st.names))[i])
-		count := (**[1 << 30]C.uint64_t)(unsafe.Pointer(st.counts))[i]
+	if st.Rule_count == 0 {
+		return &Stats{Rules: map[string]uint64{}}, nil
+	}
+	rules := make(map[string]uint64, st.Rule_count)
+	for i := 0; i < int(st.Rule_count); i++ {
+		name := C.GoString((*(*[1 << 20]*C.char)(unsafe.Pointer(st.Names)))[i])
+		count := (*(*[1 << 20]C.uint64_t)(unsafe.Pointer(st.Counts)))[i]
 		rules[name] = uint64(count)
 	}
-	return rules, uint64(st.total), nil
+	return &Stats{Total: uint64(st.Total), Rules: rules}, nil
+}
+
+// Version returns the core library version string.
+func Version() string {
+	return C.GoString(C.kylinmask_version())
 }

@@ -111,7 +111,7 @@ Rules:
   ```
 - **Binaries do not enter git**; they exist only as Release Assets; the release repo itself holds no source.
 - The single source of truth for the version is the `[workspace.package] version` in `Cargo.toml`; the release tag is `v<ver>`, and each language wrapper version aligns with it.
-- Release entry point: **local** `python3 scripts/publish.py` (build → package → push KylinArtifacts); `--dry-run` only builds and packages and prints the publish commands; `--skip-build` reuses the staged `build/<platform>/release/stage/`.
+- Release entry point (canonical): `python3 scripts/build.py publish` (the single build-script contract; it delegates internally to `scripts/package.py` and `scripts/publish.py`, and to `kyart.py` for KylinArtifacts). `build.py` is the ONLY accepted entry point for local dev and CI. `package.py` / `publish.py` are internal implementation helpers invoked by `build.py` — they are not a second, independent release path.
 - **CI**: pushing a `v*` tag triggers `.github/workflows/release.yml`; each of the 3 platforms builds `kylinmask-<version>-<platform>.tar.gz` and then ships via two routes — `publish-kylinartifacts` (via `kyart.py publish`) and `publish-sdk-repo` + `mirror-gitee` (dual-platform Release for the `KylinMask-SDK` repo). The source repo itself **does not create a Release**.
 
 > KylinArtifacts is dual-hosted: code / `manifest.json` live in the Gitee primary repo; binary assets are on GitHub Releases only, with sha256 verification; `kylinmask` is a target artifact directory registered in its `design.md`.

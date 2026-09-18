@@ -5,7 +5,23 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
 
 ## [Unreleased]
 
+### Changed (BREAKING — C-ABI v2)
+- **Inputs are now UTF-8 + explicit byte length.** `kylinmask_create`,
+  `kylinmask_mask_text`, `kylinmask_mask_json` and `kylinmask_mask_batch` take a
+  `(data, len)` pair instead of NUL-terminated strings. NUL bytes inside the
+  input are no longer treated as terminators (arch spec §2.2). `mask_batch`
+  additionally accepts a nullable `lens` array (NULL → treat each element as a
+  NUL-terminated C string, preserving the old behavior).
+- **Structured `mask_json` no longer silently echoes input.** A NULL return now
+  unambiguously means "unsupported (no structured config) or invalid JSON" — it
+  is never the input passed through (arch spec §2.2, last-error contract).
+
 ### Added
+- **Error codes + `kylinmask_last_error()`.** Every fallible function gained a
+  nullable `int32_t* err` out-parameter carrying a `KylinMaskErrorCode`, and a
+  thread-local last-error message is now retrievable via `kylinmask_last_error()`
+  — wrappers surface detailed failure reasons instead of a bare NULL (arch spec
+  §2.2). All 9 language wrappers were updated to the new signatures.
 - `wrappers/python/README.md`: the Python wrapper had no README (unlike the
   other wrappers); it now documents install, `KYLINMASK_LIB` lookup and
   `mask_json`.
