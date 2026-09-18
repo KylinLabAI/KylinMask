@@ -11,6 +11,7 @@ wrappers/kotlin/.gradle/
 wrappers/kotlin/.kotlin/
 wrappers/kotlin/bin/
 wrappers/swift/.build/
+wrappers/*/build/
 
 # ---- Python (the in-repo build scripts) ----
 __pycache__/
