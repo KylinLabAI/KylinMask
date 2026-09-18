@@ -50,6 +50,7 @@ Requirements: python3.8+ stdlib; npm/gradle/swift only for their languages.
 from __future__ import annotations
 
 import argparse
+import os
 import platform
 import re
 import shutil
@@ -85,10 +86,35 @@ LANGS = ["python", "dart", "node", "js-lite", "java", "go", "swift"]
 SWIFT_UNIVERSAL_PLATFORMS = ["darwin-arm64", "darwin-x64", "ios-arm64"]
 
 
+def _win_cmd(cmd):
+    """On Windows, CreateProcess can only launch native PE images (.exe/.com)
+    directly. Build wrappers like npm (npm.cmd), gradlew (.bat / extension-less
+    shell script) and gradle must go through `cmd /c` — otherwise they raise
+    FileNotFoundError / OSError 193. Route any non-.exe/.com tool through
+    `cmd /c` so it runs like it does in an interactive shell. A genuinely
+    missing toolchain (which() -> None) is left to raise so the caller can skip
+    it best-effort."""
+    if not cmd:
+        return cmd
+    if os.name == "nt":
+        exe = shutil.which(cmd[0])
+        if exe:
+            if exe.lower().endswith((".exe", ".com")):
+                return cmd
+            return ["cmd", "/c", *cmd]
+    return cmd
+
+
 def run(cmd, cwd=None, env=None, check=True):
-    cmd = [str(c) for c in cmd]
+    cmd = _win_cmd([str(c) for c in cmd])
     print(f"==> {' '.join(cmd)}")
-    r = subprocess.run(cmd, cwd=str(cwd) if cwd else None, env=env)
+    try:
+        r = subprocess.run(cmd, cwd=str(cwd) if cwd else None, env=env)
+    except (FileNotFoundError, OSError) as e:
+        if check:
+            sys.exit(f"error: command not found: {' '.join(cmd)} — {e}")
+        print(f"-- skip (tool not launchable): {' '.join(cmd)} — {e}")
+        return 1
     if check and r.returncode != 0:
         sys.exit(f"error: command failed (rc={r.returncode}): {' '.join(cmd)}")
     return r.returncode
