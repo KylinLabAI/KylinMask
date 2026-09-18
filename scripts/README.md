@@ -3,7 +3,7 @@
 The **single build entry point** shared by local + CI. The command an engineer runs locally is exactly what the CI runner runs
 (ScriptContract §0 / §2; Engine §4.1).
 
-Recommended path: `scripts/build.py` (alias `scripts/build.sh`).
+Recommended path: `scripts/build.py` (the ONLY accepted filename — Engine §2 forbids the legacy aliases `local.py` / `build.sh` / `ci.sh`).
 
 ## Subcommands (ScriptContract §2; missing any one is non-compliant)
 
@@ -87,16 +87,20 @@ KylinMask is a **binary SDK** (B.4b): commercial closed-source, NEVER published 
 language registry. Destinations are KylinArtifacts (internal) and `KylinMask-SDK`
 (external). The source repo gets no release.
 
-This script is the contract layer over the repo's verified shared engine
-`scripts/local.py` — `build` / `test` delegate the per-language toolchain calls to it
-(thin wrapper, zero business logic); nothing is re-implemented here.
+`scripts/build.py` is the **single, supported build entry point** for both local
+development and CI (Engine §2: `scripts/build.py` is the only accepted filename;
+`local.py` / `build.sh` / `ci.sh` are forbidden aliases and must never be used as
+entry points). `build.py` drives the repo's internal shared engine
+`scripts/local.py` — a private implementation module (not a public entry) — to perform
+the per-language toolchain calls; `build.py` is a thin contract wrapper with zero
+business logic of its own.
 
-| Subcommand | Delegates to | Result |
+| Subcommand | Implemented by | Result |
 |---|---|---|
-| `build [--lang l,…]` | `local.py build --lang <l>` | core + wrappers for the host |
-| `test [--lang l,…]` | `local.py test --lang <l>` | per-language smoke + conformance |
-| `package --platform <p> --version <v> [--allow-cross] [--lang l,…]` | `local.py package` (+ `package_bindings.py` when `--lang` is explicit) | `build/dist/kylinmask-<version>-[<language>-]<platform>.<ext>` |
-| `publish` | KylinArtifacts CLI (`kyart.py`) | `--release-type` derived from `-rcN` |
+| `build [--lang l,…]` | `build.py` → drives `local.py build --lang <l>` | core + wrappers for the host |
+| `test [--lang l,…]` | `build.py` → drives `local.py test --lang <l>` | per-language smoke + conformance |
+| `package --platform <p> --version <v> [--allow-cross] [--lang l,…]` | `build.py` → drives `local.py package` (+ `package_bindings.py` when `--lang` is explicit) | `build/dist/kylinmask-<version>-[<language>-]<platform>.<ext>` |
+| `publish` | `build.py` (KylinArtifacts CLI `kyart.py`) | `--release-type` derived from `-rcN` |
 
 Notes:
 
