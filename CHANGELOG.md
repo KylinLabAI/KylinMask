@@ -43,6 +43,14 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
   Both handles are now pointers — also required for `Mask` / `MaskBatch` /
   `Stream` / `Stats` to build.
 
+### Removed
+- **Dart pure-Dart fallback engine.** Dart is now `dart:ffi`-only; when
+  `libkylinmask` cannot be loaded it is a hard `StateError` (no silent pure-Dart
+  engine). Output remains byte-identical to the fixtures.
+- **JS-lite pure-JS fallback engine.** JS-lite is now a WebAssembly binding over
+  the Rust core (no JS reimplementation); the browser / Electron / mini-program
+  path runs the same `Engine` as every other SDK.
+
 ## [1.2.0] — 2026-09-02
 
 ### Added

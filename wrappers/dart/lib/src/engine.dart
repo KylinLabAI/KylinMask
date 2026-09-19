@@ -1,18 +1,13 @@
-import 'fallback_engine.dart';
 import 'ffi_engine.dart';
 
-/// The masking engine contract shared by the native (FFI) and pure-Dart
-/// fallback engines.
+/// The masking engine contract implemented by the native (FFI) engine.
 abstract class MaskEngine {
-  /// Create an engine from an optional JSON config (e.g. a profile such as
-  /// `configs/profiles/logger-v1.json`). Tries the native FFI engine first;
-  /// if `libkylinmask` cannot be loaded, uses the pure-Dart fallback engine.
+  /// Create a native FFI engine over `libkylinmask` (the Rust core).
+  ///
+  /// Throws [StateError] if the native library cannot be loaded — a missing core
+  /// is a hard failure, not a silent pure-Dart fallback.
   static MaskEngine create({String? configJson}) {
-    try {
-      return FfiEngine(configJson: configJson);
-    } catch (_) {
-      return FallbackEngine(configJson: configJson);
-    }
+    return FfiEngine(configJson: configJson);
   }
 
   /// Whether this engine wraps the native `libkylinmask` core.

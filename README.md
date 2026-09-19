@@ -85,8 +85,8 @@ assert!(out.contains("a****@a.com"));
 | Java | `wrappers/java/` | 📦 Source ready | Load `libkylinmask` via JNA |
 | Swift | `wrappers/swift/` | ✅ Verified | SPM package, C-FFI (`CKylinMask`) |
 | Kotlin | `wrappers/kotlin/` | ✅ Verified | Kotlin facade + JNA (reuses Java SDK) |
-| Dart | `wrappers/dart/` | ✅ Verified | Load `libkylinmask` via `dart:ffi`; pure-Dart fallback when native lib absent |
-| JS‑lite | `wrappers/js-lite/` | ✅ Verified | Pure JS ESM fallback engine (browser / Electron / mini-program, zero dependency) |
+| Dart | `wrappers/dart/` | ✅ Verified | `dart:ffi` over `libkylinmask`; native lib required (hard error if absent) |
+| JS‑lite | `wrappers/js-lite/` | ✅ Verified | WebAssembly binding over the Rust core (browser / Electron / mini-program) — no JS fallback |
 
 > ✅ Verified = passes this repo's CI and local smoke tests; 📦 Source ready = complete source with build instructions (corresponding toolchain required to run).
 

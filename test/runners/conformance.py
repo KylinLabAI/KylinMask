@@ -14,8 +14,8 @@ Languages:
             cd wrappers/node && npm install && npm run build).
     dart    runs wrappers/dart/tool/conformance_runner.dart via `dart run`
             from wrappers/dart (run `cd wrappers/dart && dart pub get` first).
-    js-lite runs test/runners/jslite_runner.mjs via `node` (zero-dependency
-            pure-JS engine, no build step).
+    js-lite runs test/runners/jslite_runner.mjs via `node` (WASM binding over
+            the Rust core; build first: `npm run build:wasm` in wrappers/js-lite).
 
 Exit code 0 = all cases byte-identical for every requested language.
 """

@@ -37,6 +37,19 @@ def _resolve_lib() -> ctypes.CDLL:
 
 _LIB = _resolve_lib()
 
+
+class KylinMaskStringArray(ctypes.Structure):
+    _fields_ = [("data", ctypes.POINTER(ctypes.c_char_p)),
+               ("len", ctypes.c_size_t)]
+
+
+class KylinMaskStats(ctypes.Structure):
+    _fields_ = [("total", ctypes.c_uint64),
+               ("rule_count", ctypes.c_size_t),
+               ("names", ctypes.POINTER(ctypes.c_char_p)),
+               ("counts", ctypes.POINTER(ctypes.c_uint64))]
+
+
 _L = _LIB
 _L.kylinmask_version.restype = ctypes.c_char_p
 _L.kylinmask_version.argtypes = []
@@ -65,7 +78,7 @@ _L.kylinmask_mask_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p,
 _L.kylinmask_free_string.restype = None
 _L.kylinmask_free_string.argtypes = [ctypes.c_void_p]
 
-_L.kylinmask_mask_batch.restype = ctypes.c_void_p  # redefined after struct
+_L.kylinmask_mask_batch.restype = KylinMaskStringArray
 _L.kylinmask_mask_batch.argtypes = [
     ctypes.c_void_p,
     ctypes.POINTER(ctypes.c_char_p),
@@ -97,26 +110,7 @@ _L.kylinmask_free_stats.argtypes = [ctypes.c_void_p]
 
 
 class KylinMaskError(RuntimeError):
-    """Raised on any core-side failure (bad config, invalid JSON, etc.)."""
-
-
-class KylinMaskStringArray(ctypes.Structure):
-    _fields_ = [("data", ctypes.POINTER(ctypes.c_char_p)),
-               ("len", ctypes.c_size_t)]
-
-
-class KylinMaskStats(ctypes.Structure):
-    _fields_ = [("total", ctypes.c_uint64),
-               ("rule_count", ctypes.c_size_t),
-               ("names", ctypes.POINTER(ctypes.c_char_p)),
-               ("counts", ctypes.POINTER(ctypes.c_uint64))]
-
-
-# Fix the forward reference used in the restype above.
-# Returned by value (a 16-byte struct: char** + size_t); on System V ABIs a
-# struct of two integer eightbytes is returned in registers, NOT as a pointer,
-# so declaring it as POINTER would misread RAX and corrupt data/len.
-_L.kylinmask_mask_batch.restype = KylinMaskStringArray
+    """Raised on any core-side failure (bad config, invalid JSON, etc)."""
 
 
 def version() -> str:
@@ -182,7 +176,7 @@ class Engine:
         if res.data:
             for i in range(res.len):
                 p = res.data[i]
-                out.append(p.value.decode("utf-8") if p and p.value else "")
+                out.append(p.decode("utf-8") if p else "")
             _L.kylinmask_free_string_array(ctypes.byref(res))
         return out
 
@@ -197,7 +191,7 @@ class Engine:
         rules = {}
         for i in range(s.rule_count):
             nm = s.names[i]
-            nm_s = nm.value.decode("utf-8") if nm and nm.value else ""
+            nm_s = nm.decode("utf-8") if nm else ""
             rules[nm_s] = int(s.counts[i])
         _L.kylinmask_free_stats(ctypes.byref(s))
         return {"total": int(s.total), "rules": rules}

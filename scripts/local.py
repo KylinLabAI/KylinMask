@@ -158,6 +158,11 @@ def lib_env(extra=None):
         e["PATH"] = lib + os.pathsep + e["PATH"]
     else:
         e["LD_LIBRARY_PATH"] = lib + os.pathsep + e.get("LD_LIBRARY_PATH", "")
+    # Canonical staged lib dir (build/<platform>/<config>/stage/lib) for linkers
+    # that ignore LIBRARY_PATH/LD_LIBRARY_PATH (e.g. MSVC via node-gyp). Wrappers
+    # that need an explicit -L read this; others fall back to a relative
+    # target/release path when a developer builds cargo directly.
+    e["KYLINMASK_LIB_DIR"] = str(PACKAGES / "lib")
     if extra:
         e.update(extra)
     return e
@@ -228,7 +233,8 @@ def build_python():
 def test_python():
     if skip("python", sys.executable):
         return
-    run([sys.executable, "wrappers/python/test_kylinmask.py"], env=lib_env())
+    env = lib_env({"PYTHON_KYLINMASK_LIB": str(lib_path())})
+    run([sys.executable, "wrappers/python/test_kylinmask.py"], env=env)
 
 
 def build_go():
@@ -396,8 +402,9 @@ def cmd_test(args):
         runner = REPO_ROOT / "test" / "runners" / "conformance.py"
         if runner.is_file():
             print("\n=== cross-language conformance ===")
+            env = lib_env({"PYTHON_KYLINMASK_LIB": str(lib_path())})
             run([sys.executable, str(runner)] +
-                [a for l in conformance for a in ("--lang", l)])
+                [a for l in conformance for a in ("--lang", l)], env=env)
     print("\n==> test done.")
 
 

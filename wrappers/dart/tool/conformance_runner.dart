@@ -3,8 +3,9 @@
 // Usage:
 //   cd wrappers/dart && dart run tool/conformance_runner.dart <cases.json>
 // Prints a JSON array of masked outputs (one per case, same order) on stdout.
-// Prefers the native FFI engine when libkylinmask is loadable, otherwise the
-// pure-Dart fallback engine — both must be byte-identical to the fixtures.
+// Uses the FFI engine (FfiEngine) over libkylinmask. A missing native library
+// is a hard failure (there is no pure-Dart fallback) — output must be
+// byte-identical to the fixtures.
 import 'dart:convert';
 import 'dart:io';
 

@@ -1,7 +1,7 @@
 {
   "name": "@kylinlab/kylinmask-lite",
   "version": "0.1.0",
-  "description": "KylinMask pure-JS fallback engine \u2014 structured + builtin PII masking for browsers, Electron and WeChat miniprograms (no native library or WASM required)",
+  "description": "KylinMask WASM binding over the Rust core \u2014 structured + builtin PII masking for browsers, Electron and WeChat miniprograms (no JS fallback; runs the native Rust engine via WebAssembly)",
   "main": "lib/engine.js",
   "type": "module",
   "exports": {
@@ -11,14 +11,16 @@
     "lib"
   ],
   "scripts": {
-    "test": "node --test"
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "test": "node scripts/build-wasm.mjs && node --test"
   },
   "keywords": [
     "masking",
     "pii",
     "desensitization",
     "privacy",
-    "fallback",
+    "wasm",
+    "webassembly",
     "miniprogram",
     "browser"
   ],

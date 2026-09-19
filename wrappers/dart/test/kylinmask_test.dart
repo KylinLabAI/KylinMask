@@ -76,67 +76,11 @@ void main() {
     });
   });
 
-  group('FallbackEngine (pure Dart)', () {
-    test('conformance fixtures are byte-identical', () {
-      for (final c in fixtures()) {
-        final configJson = c['config'] == null
-            ? null
-            : jsonEncode(c['config'] as Map<String, dynamic>);
-        final eng = FallbackEngine(configJson: configJson);
-        expect(eng.mask(c['input'] as String), c['expected'],
-            reason: 'case ${c['name']} diverged');
-      }
-    });
-
-    test('structured masking with logger-v1 profile', () {
-      final cfg =
-          File('$repoRoot/configs/profiles/logger-v1.json').readAsStringSync();
-      final eng = FallbackEngine(configJson: cfg);
-      expect(eng.maskJson('{"token":"abc"}'), '{"token":"***"}');
-      expect(
-          eng.maskJson(
-              '{"user":"alice","session":{"token":"t2"},"note":"call 13812345678"}'),
-          '{"note":"call 13812345678","session":{"token":"***"},"user":"alice"}');
-    });
-
-    test('structured replaces entire value of denied containers', () {
-      final cfg =
-          File('$repoRoot/configs/profiles/logger-v1.json').readAsStringSync();
-      final eng = FallbackEngine(configJson: cfg);
-      expect(eng.maskJson('{"secret":{"inner":"data"},"n":3}'),
-          '{"n":3,"secret":"***"}');
-    });
-
-    test('maskJson without structured config throws', () {
-      final eng = FallbackEngine();
-      expect(() => eng.maskJson('{"token":"abc"}'), throwsUnsupportedError);
-    });
-
-    test('case-insensitive deny-list and nesting', () {
-      final cfg =
-          File('$repoRoot/configs/profiles/logger-v1.json').readAsStringSync();
-      final eng = FallbackEngine(configJson: cfg);
-      expect(
-          eng.maskJson(
-              '{"user":{"name":"a","API_KEY":"k"},"list":[{"phone":"1"}],"plain":"x"}'),
-          '{"list":[{"phone":"***"}],"plain":"x","user":{"API_KEY":"***","name":"a"}}');
-    });
-
-    test('maskBatch matches single calls', () {
-      final eng = FallbackEngine();
-      final inputs = ['a@b.com', '13812345678', 'no secrets here'];
-      final batch = eng.maskBatch(inputs);
-      expect(batch.length, inputs.length);
-      for (var i = 0; i < inputs.length; i++) {
-        expect(batch[i], eng.mask(inputs[i]));
-      }
-    });
-
-    test('create() falls back when native lib is absent', () {
+  group('MaskEngine.create (native)', () {
+    test('create() returns the native engine', () {
       final eng = MaskEngine.create();
+      expect(eng.isNative, isTrue);
       expect(eng.mask('13812345678'), '138****5678');
-      // Whichever engine we got, output must be byte-identical.
-      expect(eng.isNative, FfiEngine.isSupported);
     });
   });
 }

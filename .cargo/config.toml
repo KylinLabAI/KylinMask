@@ -1,0 +1,15 @@
+# Build configuration for the WebAssembly target.
+#
+# The browser / Electron / miniprogram path compiles the core to
+# wasm32-unknown-unknown with `--features wasm`; wasm-bindgen then emits the JS
+# glue (`wrappers/js-lite/lib/wasm/`) over the Rust `Engine`.
+#
+# We pre-reserve a large initial heap (128 MiB — far more than the engine ever
+# needs) so allocation is fast and deterministic. Growth is left enabled as a
+# safety net; if a pathological input ever exceeds it, the runtime grows rather
+# than trapping. (The hand-rolled C-ABI allocator tried earlier trapped on
+# dlmalloc churn; wasm-bindgen's generated glue manages memory correctly.)
+[target.wasm32-unknown-unknown]
+rustflags = [
+  "-C", "link-arg=--initial-memory=134217728",
+]

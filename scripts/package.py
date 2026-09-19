@@ -56,7 +56,8 @@ LIB_NAMES = (
     "libkylinmask.dylib",  # macOS shared
     "libkylinmask.a",    # static (all platforms)
     "kylinmask.dll",     # Windows shared
-    "kylinmask.lib",     # Windows import lib
+    "kylinmask.dll.lib", # Windows cdylib import lib (dynamic linking)
+    "kylinmask.lib",     # Windows static lib
 )
 
 # Public headers that must ship alongside the binaries.

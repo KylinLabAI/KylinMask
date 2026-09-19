@@ -10,8 +10,7 @@ import 'engine.dart';
 /// C-FFI core. Pure glue — no masking logic lives here.
 ///
 /// `kylinmask_stats` / streaming are not part of the Dart [MaskEngine]
-/// contract (the pure-Dart fallback and the abstract do not expose them), so
-/// this engine implements only `mask` / `maskJson` / `maskBatch`.
+/// contract, so this engine implements only `mask` / `maskJson` / `maskBatch`.
 final class FfiEngine implements MaskEngine {
   @override
   bool get isNative => true;
@@ -194,7 +193,7 @@ final class FfiEngine implements MaskEngine {
 }
 
 /// C-ABI `KylinMaskStringArray`: { data: char**, len: size_t }.
-class KylinMaskStringArray extends Struct {
+final class KylinMaskStringArray extends Struct {
   external Pointer<Pointer<Utf8>> data;
   @Uint64()
   external int len;

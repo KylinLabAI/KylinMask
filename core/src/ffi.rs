@@ -118,7 +118,7 @@ pub unsafe extern "C" fn kylinmask_create(
     json_len: usize,
     err: *mut c_int,
 ) -> *mut c_void {
-    let engine = if json.is_null() {
+    let engine = if json.is_null() || json_len == 0 {
         Engine::default()
     } else {
         let bytes = std::slice::from_raw_parts(json as *const u8, json_len);
@@ -484,3 +484,4 @@ pub unsafe extern "C" fn kylinmask_free_stats(s: *mut KylinMaskStats) {
         drop(Vec::from_raw_parts(st.counts, st.rule_count, st.rule_count));
     }
 }
+

@@ -326,7 +326,7 @@ def cmd_build(args):
     for lang in langs:
         run_step(lang, "build", root, platform_slug, args.config)
     # after build, must print the local direct-connect environment variable hint (ScriptContract §2.1 / Consumption §3)
-    log("%s=%s" % (ENVVAR, root / "lib"))
+    log("%s=%s" % (ENVVAR, root / "stage" / "lib"))
     return 0
 
 

@@ -17,8 +17,17 @@ memchr = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 once_cell = "1"
+# Optional: only pulled in for the wasm32 (js-lite) build via `--features wasm`.
+# wasm-bindgen generates the JS/TS glue that `wrappers/js-lite` imports; its
+# runtime manages wasm linear-memory allocation correctly (no hand-rolled
+# allocator, which previously corrupted the heap under allocation churn).
+wasm-bindgen = { version = "=0.2.99", optional = true }
 
 [dev-dependencies]
 
 [features]
 default = []
+# Build the wasm-bindgen surface (`core/src/wasm.rs`) for the browser / Electron
+# / miniprogram target. Native targets (node NAPI, dart FFI, cpp) never enable
+# this — they use the C-ABI in `ffi` directly.
+wasm = ["dep:wasm-bindgen"]

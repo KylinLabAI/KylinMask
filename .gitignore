@@ -20,3 +20,9 @@ __pycache__/
 # ---- canonical docs are symlinked from kylin_app (do not commit resolved copies) ----
 docs/engineering
 docs/production
+
+# ---- Rust build output (workspace root) ----
+/target/
+
+# ---- node NAPI build output ----
+wrappers/node/dist/

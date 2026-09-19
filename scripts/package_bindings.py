@@ -21,9 +21,9 @@ registry-forced source exceptions):
     cpp       (the native kylinmask-<v>-<plat>.tgz carries .h + .hpp + libs)
     rust      (no asset — consumers pin the git tag)
     python    kylinmask-<v>-python-any.tar.gz      ctypes package + test
-    dart      kylinmask-<v>-dart-any.tar.gz        pub package (pure-Dart fallback)
+    dart      kylinmask-<v>-dart-any.tar.gz        pub package (dart:ffi over Rust core)
     node      kylinmask-<v>-node-any.tar.gz        npm pack (dist JS + gyp addon src)
-    js-lite   kylinmask-<v>-js-any.tar.gz          npm pack (pure JS)
+    js-lite   kylinmask-<v>-js-any.tar.gz          npm pack (WASM binding over Rust core)
     java      kylinmask-<v>-java-any.tar.gz        JVM jars (kotlin+java, JNA)
     go        kylinmask-<v>-go-<plat>.tar.gz       cgo source + include/ + lib/ per platform
     swift     kylinmask-<v>-swift-apple-universal.zip  XCFramework (darwin x64/arm64 + ios arm64)
@@ -226,6 +226,13 @@ class Packer:
         src = WRAPPERS / "js-lite"
         if not (src / "package.json").is_file():
             return self.skip("js-lite", f"{src}/package.json missing")
+        if not have("node"):
+            return self.skip("js-lite", "node not on PATH")
+        # The published package embeds the Rust core compiled to WebAssembly, so
+        # the wasm artifact must be built (cargo + wasm-bindgen) before packing.
+        rc = run(["node", "scripts/build-wasm.mjs"], cwd=src, check=self.strict)
+        if rc != 0:
+            return self.skip("js-lite", "wasm build failed (cargo/wasm-bindgen missing)")
         if not have("npm"):
             return self.skip("js-lite", "npm not on PATH")
         run(["npm", "install"], cwd=src, check=self.strict)

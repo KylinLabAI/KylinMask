@@ -1,8 +1,8 @@
-// jslite_runner.mjs — conformance runner for the pure-JS LiteEngine (K7).
+// jslite_runner.mjs — conformance runner for the KylinMask WASM LiteEngine.
 //
 // Usage: node test/runners/jslite_runner.mjs <path-to-cases.json>
 // Prints a JSON array of masked outputs (one per case, same order) on stdout.
-// No build step required — the engine is zero-dependency plain ESM.
+// Requires the wasm artifact: run `npm run build:wasm` in wrappers/js-lite first.
 import fs from "node:fs";
 import { LiteEngine } from "../../wrappers/js-lite/lib/engine.js";
 

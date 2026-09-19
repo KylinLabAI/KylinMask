@@ -126,6 +126,14 @@ jobs:
           for p in ${{ matrix.platforms }}; do
             python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross
           done
+
+      - name: Install wasm toolchain (js-lite -> WASM over Rust core)
+        if: matrix.host == 'linux'
+        shell: bash
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --version 0.2.99 --locked
+
       - name: Package language bindings (kylinmask-<tag>-<language>-<platform>)
         if: matrix.bindings != ''
         shell: bash
