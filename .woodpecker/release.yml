@@ -11,43 +11,38 @@
 #      (GitHub KylinLabAI/KylinMask-SDK, mirrored to Gitee KylinLab/KylinMask-SDK).
 # The SOURCE repo deliberately gets NO release (release repos hold assets + docs).
 #
-# ── Woodpecker-specific notes ────────────────────────────────────────────────
-# * Woodpecker has no built-in cross-pipeline artifact store (GitHub Actions has
-#   upload/download-artifact). Native tarballs built on the linux/windows/darwin
-#   runners are therefore shared through an S3-compatible bucket:
-#     - Linux pipeline uploads via the woodpeckerci/plugin-s3 plugin (Linux img).
-#     - macOS / Windows pipelines upload & download via the `aws` CLI invoked
-#       natively on the agent (their runners cannot run Linux containers).
-#   Configure these repo secrets: s3_endpoint, s3_bucket, s3_access_key,
-#   s3_secret_key, s3_region. (Minio / AWS S3 both work; set s3_endpoint to the
-#   custom endpoint and the workflow uses path-style addressing.)
-# * Other required repo secrets: gh_ci_public_token, gitee_release_token.
-# * Agent requirements:
-#     - linux/amd64  : a Docker-capable Linux agent (runs rust + plugin images).
-#     - windows/amd64: a native Windows agent with Rust + MSVC + git-bash + aws.
-#     - darwin/arm64 : a native macOS agent with Xcode + Rust + aws.
-# * rc vs non-rc: GitHub excludes rc from release.yml; Woodpecker `when.tag`
-#   cannot express a negation glob, so every step guards on the tag and exits 0
-#   early for the wrong tag type. (If your Woodpecker version supports `when.tag`
-#   glob, you can tighten the pipeline `when:` and drop the inline guards.)
+# ── Woodpecker backend (per skill app-ci-workflow-creator) ──────────────────────
+# * Self-hosted agents, LOCAL backend (no Docker, no artifact store). Cross-agent
+#   hand-off uses a ZERO-CREDENTIAL LAN Samba guest share (woodpecker-bridge.md).
+#     - macOS builds native core + swift binding (Xcode) and pushes dist/+stage/.
+#     - Windows builds native core and pushes dist/+stage/.
+#     - Linux hub pulls every OS's dir, assembles the non-swift -any bundles,
+#       then runs publish (KylinArtifacts) + GitHub KylinMask-SDK release + Gitee
+#       mirror. The hub agent holds the tokens + network egress.
+# * No s3_*/AWS_* secrets: the bridge is anonymous guest by design.
+# * Trigger: when.event: tag + when.evaluate regex (one regex per pipeline).
+# * OS routing: `labels:` must match the labels your agents ACTUALLY registered
+#   with on the Woodpecker server (discover via `woodpecker agent ls` / the server
+#   UI). Do NOT assume a fixed key — this repo's agents use
+#   `platform: linux/amd64` / `windows/amd64` / `darwin/amd64`.
+#   (verified via GET /api/agents: kylin-mac reports platform=darwin/amd64,
+#    NOT darwin/arm64 — the agent runs the amd64 binary.)
+# * Secrets declared in the Woodpecker server: GH_CI_PUBLIC_TOKEN,
+#   GITEE_RELEASE_TOKEN (only the hub consumes them).
 #
-# ⚠ If you keep the GitHub release.yml active on the same repo, a `v*` tag will
-#   trigger BOTH and double-publish. Disable one CI system for releases.
+# ⚠ Keep the GitHub release.yml disabled for releases, or a `v*` tag triggers BOTH
+#   and double-publishes.
 
 # ─── Version gate ───────────────────────────────────────────────────────────
 verify-version:
-  labels:
-    platform: linux/amd64
-  image: rust:latest
+  labels: { platform: linux/amd64 }
   when:
     event: tag
+    evaluate: 'tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+")'
   environment:
     TAG: ${CI_COMMIT_TAG}
   commands:
     - |
-      case "$TAG" in
-        *-rc*) echo ":: not an official release tag ($TAG) — skip"; exit 0;;
-      esac
       set -euo pipefail
       TAG_VERSION="${TAG#v}"
       CARGO_VERSION=$(python3 -c "
@@ -65,448 +60,168 @@ verify-version:
 
 # ─── Phase 1: build native libs per host (native assets only) ───────────────
 build-native-linux:
-  labels:
-    platform: linux/amd64
-  image: rust:latest
-  depends_on: [verify-version]
+  labels: { platform: linux/amd64 }
+  depends_on: [ verify-version ]
   when:
     event: tag
+    evaluate: 'tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+")'
   environment:
     PRODUCT: kylinmask
     SCRIPT: scripts/build.py
     TAG: ${CI_COMMIT_TAG}
-  steps:
-    - name: build
-      commands:
-        - |
-          case "$TAG" in
-            *-rc*) echo ":: not an official release tag — skip"; exit 0;;
-          esac
-          rustup target add aarch64-linux-android
-          for p in linux-x64 android-arm64 ohos-arm64; do
-            python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross --strict
-          done
-        - ls -l build/dist/
-    - name: upload-native
-      image: woodpeckerci/plugin-s3
-      settings:
-        endpoint: { from_secret: s3_endpoint }
-        bucket: { from_secret: s3_bucket }
-        access_key: { from_secret: s3_access_key }
-        secret_key: { from_secret: s3_secret_key }
-        region: { from_secret: s3_region }
-        path_style: true
-        source: build/dist/kylinmask-*-*.tar.gz
-        target: kylinmask/${CI_COMMIT_TAG}
-        strip_prefix: build/dist/
+  commands:
+    - python3 "$SCRIPT" build --platform linux-x64 --version "$TAG" --allow-cross --strict
+    - python3 "$SCRIPT" package --platform linux-x64 --version "$TAG" --allow-cross --strict
+    - python3 "$SCRIPT" build --platform android-arm64 --version "$TAG" --allow-cross --strict
+    - python3 "$SCRIPT" package --platform android-arm64 --version "$TAG" --allow-cross --strict
+    - python3 "$SCRIPT" build --platform ohos-arm64 --version "$TAG" --allow-cross --strict
+    - python3 "$SCRIPT" package --platform ohos-arm64 --version "$TAG" --allow-cross --strict
+    - ls -l build/dist/
+    - mkdir -p /srv/artifacts/"$CI_PIPELINE_NUMBER"/linux
+    - cp -r build/dist /srv/artifacts/"$CI_PIPELINE_NUMBER"/linux/ 2>/dev/null || true
+    - cp -r build/*/release/stage /srv/artifacts/"$CI_PIPELINE_NUMBER"/linux/stage 2>/dev/null || true
 
 build-native-windows:
-  # Native Windows agent (no container). Needs Rust + MSVC + git-bash + aws.
-  labels:
-    platform: windows/amd64
-  depends_on: [verify-version]
+  labels: { platform: windows/amd64 }
+  depends_on: [ verify-version ]
   when:
     event: tag
+    evaluate: 'tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+")'
   environment:
     PRODUCT: kylinmask
     SCRIPT: scripts/build.py
     TAG: ${CI_COMMIT_TAG}
-    S3_BUCKET: { from_secret: s3_bucket }
-    AWS_ACCESS_KEY_ID: { from_secret: s3_access_key }
-    AWS_SECRET_ACCESS_KEY: { from_secret: s3_secret_key }
-    AWS_DEFAULT_REGION: { from_secret: s3_region }
-    AWS_ENDPOINT_URL: { from_secret: s3_endpoint }
-    AWS_S3_ADDRESSING_STYLE: path
-    AWS_EC2_METADATA_DISABLED: "true"
-  steps:
-    - name: build
-      commands:
-        - bash -c 'case "$TAG" in *-rc*) echo "skip (pre-release)"; exit 0;; esac; python3 "$SCRIPT" package --platform windows-x64 --version "$TAG" --allow-cross --strict'
-        - bash -c 'ls -l build/dist/'
-    - name: upload-native
-      commands:
-        - bash -c 'command -v aws >/dev/null 2>&1 || pip install --quiet awscli; aws s3 sync build/dist/ s3://"$S3_BUCKET"/kylinmask/"$TAG"/ --endpoint-url "$AWS_ENDPOINT_URL" --no-progress'
+  commands:
+    - python scripts/build.py build --platform windows-x64 --version "%CI_COMMIT_TAG%" --allow-cross --strict
+    - python scripts/build.py package --platform windows-x64 --version "%CI_COMMIT_TAG%" --allow-cross --strict
+    - dir build\dist
+    - robocopy build\dist \\192.168.3.158\artifacts\%CI_PIPELINE_NUMBER%\windows\dist /e /nfl /ndl
+    - robocopy build\windows-x64\release\stage \\192.168.3.158\artifacts\%CI_PIPELINE_NUMBER%\windows\stage /e /nfl /ndl
 
 build-native-apple:
-  # Native macOS agent (no container). Needs Xcode + Rust + aws.
-  labels:
-    platform: darwin/arm64
-  depends_on: [verify-version]
+  labels: { platform: darwin/amd64 }
+  depends_on: [ verify-version ]
   when:
     event: tag
+    evaluate: 'tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+")'
   environment:
     PRODUCT: kylinmask
     SCRIPT: scripts/build.py
     TAG: ${CI_COMMIT_TAG}
-    S3_BUCKET: { from_secret: s3_bucket }
-    AWS_ACCESS_KEY_ID: { from_secret: s3_access_key }
-    AWS_SECRET_ACCESS_KEY: { from_secret: s3_secret_key }
-    AWS_DEFAULT_REGION: { from_secret: s3_region }
-    AWS_ENDPOINT_URL: { from_secret: s3_endpoint }
-    AWS_S3_ADDRESSING_STYLE: path
-    AWS_EC2_METADATA_DISABLED: "true"
-  steps:
-    - name: build
-      commands:
-        - |
-          case "$TAG" in
-            *-rc*) echo ":: not an official release tag — skip"; exit 0;;
-          esac
-          rustup target add x86_64-apple-darwin aarch64-apple-darwin aarch64-apple-ios
-          for p in darwin-arm64 darwin-x64 ios-arm64; do
-            python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross --strict
-          done
-        - ls -l build/dist/
-    - name: upload-native
-      commands:
-        - command -v aws >/dev/null 2>&1 || pip install --quiet awscli
-        - aws s3 sync build/dist/ s3://"$S3_BUCKET"/kylinmask/"$TAG"/ --endpoint-url "$AWS_ENDPOINT_URL" --no-progress
+  commands:
+    - python3 "$SCRIPT" build --platform darwin-arm64 --version "$TAG" --allow-cross --strict
+    - python3 "$SCRIPT" package --platform darwin-arm64 --version "$TAG" --allow-cross --strict
+    - python3 "$SCRIPT" build --platform darwin-x64 --version "$TAG" --allow-cross --strict
+    - python3 "$SCRIPT" package --platform darwin-x64 --version "$TAG" --allow-cross --strict
+    - python3 "$SCRIPT" build --platform ios-arm64 --version "$TAG" --allow-cross --strict
+    - python3 "$SCRIPT" package --platform ios-arm64 --version "$TAG" --allow-cross --strict
+    - ls -l build/dist/
+    # swift -any XCFramework can ONLY be built on macOS (Xcode)
+    - python3 scripts/package_bindings.py --version "$TAG" --allow-cross --strict \
+        --lang swift --platform darwin-x64,darwin-arm64,ios-arm64
+    - ls -l build/dist/
+    - mkdir -p /tmp/km-art && mount_smbfs //guest@192.168.3.158/artifacts /tmp/km-art
+    - rsync -a --prune-empty-dirs \
+        --include='*/' --include='build/dist/***' --include='build/*/release/stage/***' \
+        --exclude='*' ./ /tmp/km-art/"$CI_PIPELINE_NUMBER"/macos/
+    - umount /tmp/km-art || true
 
-# ─── Phase 2a: package runtime-FFI + go/python/dart/java/js-lite -any (Linux) ─
-package-bindings:
-  labels:
-    platform: linux/amd64
-  image: rust:latest
-  depends_on: [build-native-linux, build-native-windows, build-native-apple]
+# ─── Phase 2: Linux hub — assemble -any, publish, release, mirror ───────────
+publish-hub:
+  labels: { platform: linux/amd64 }
+  depends_on: [ build-native-linux, build-native-windows, build-native-apple ]
   when:
     event: tag
+    evaluate: 'tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+")'
   environment:
     PRODUCT: kylinmask
     SCRIPT: scripts/build.py
     TAG: ${CI_COMMIT_TAG}
-    S3_BUCKET: { from_secret: s3_bucket }
-    AWS_ACCESS_KEY_ID: { from_secret: s3_access_key }
-    AWS_SECRET_ACCESS_KEY: { from_secret: s3_secret_key }
-    AWS_DEFAULT_REGION: { from_secret: s3_region }
-    AWS_ENDPOINT_URL: { from_secret: s3_endpoint }
-    AWS_S3_ADDRESSING_STYLE: path
-    AWS_EC2_METADATA_DISABLED: "true"
-  steps:
-    - name: download-native
-      image: amazon/aws-cli
-      environment:
-        S3_BUCKET: { from_secret: s3_bucket }
-        AWS_ACCESS_KEY_ID: { from_secret: s3_access_key }
-        AWS_SECRET_ACCESS_KEY: { from_secret: s3_secret_key }
-        AWS_DEFAULT_REGION: { from_secret: s3_region }
-        AWS_ENDPOINT_URL: { from_secret: s3_endpoint }
-        AWS_S3_ADDRESSING_STYLE: path
-        AWS_EC2_METADATA_DISABLED: "true"
-        TAG: ${CI_COMMIT_TAG}
-      commands:
-        - aws s3 sync s3://"$S3_BUCKET"/kylinmask/"$TAG"/ build/dist/ --endpoint-url "$AWS_ENDPOINT_URL" --no-progress
-    - name: setup-toolchains
-      commands:
-        - |
-          case "$TAG" in
-            *-rc*) echo ":: not an official release tag — skip"; exit 0;;
-          esac
-          apt-get update -qq && apt-get install -y -qq default-jdk nodejs npm >/dev/null
-          rustup target add wasm32-unknown-unknown
-          cargo install wasm-bindgen-cli --version 0.2.99 --locked
-        - ls -l build/dist/
-    - name: package-any
-      commands:
-        - |
-          case "$TAG" in
-            *-rc*) echo ":: not an official release tag — skip"; exit 0;;
-          esac
-          python3 scripts/package_bindings.py --version "$TAG" --allow-cross --strict \
-            --lang python --lang dart --lang node --lang js-lite --lang java --lang go \
-            --platform linux-x64,darwin-x64,darwin-arm64,ios-arm64,android-arm64,ohos-arm64,windows-x64
-        - ls -l build/dist/
-    - name: upload-bindings
-      image: woodpeckerci/plugin-s3
-      settings:
-        endpoint: { from_secret: s3_endpoint }
-        bucket: { from_secret: s3_bucket }
-        access_key: { from_secret: s3_access_key }
-        secret_key: { from_secret: s3_secret_key }
-        region: { from_secret: s3_region }
-        path_style: true
-        source: build/dist/kylinmask-*-any.*
-        target: kylinmask/${CI_COMMIT_TAG}
-        strip_prefix: build/dist/
-
-# ─── Phase 2b: package swift-any on macOS (XCFramework needs xcodebuild) ─────
-package-apple:
-  labels:
-    platform: darwin/arm64
-  depends_on: [build-native-linux, build-native-windows, build-native-apple]
-  when:
-    event: tag
-  environment:
-    PRODUCT: kylinmask
-    SCRIPT: scripts/build.py
-    TAG: ${CI_COMMIT_TAG}
-    S3_BUCKET: { from_secret: s3_bucket }
-    AWS_ACCESS_KEY_ID: { from_secret: s3_access_key }
-    AWS_SECRET_ACCESS_KEY: { from_secret: s3_secret_key }
-    AWS_DEFAULT_REGION: { from_secret: s3_region }
-    AWS_ENDPOINT_URL: { from_secret: s3_endpoint }
-    AWS_S3_ADDRESSING_STYLE: path
-    AWS_EC2_METADATA_DISABLED: "true"
-  steps:
-    - name: download-apple-native
-      commands:
-        - command -v aws >/dev/null 2>&1 || pip install --quiet awscli
-        - aws s3 sync s3://"$S3_BUCKET"/kylinmask/"$TAG"/ build/dist/ --endpoint-url "$AWS_ENDPOINT_URL" --no-progress
-    - name: package-swift-any
-      commands:
-        - |
-          case "$TAG" in
-            *-rc*) echo ":: not an official release tag — skip"; exit 0;;
-          esac
-          python3 scripts/package_bindings.py --version "$TAG" --allow-cross --strict \
-            --lang swift --platform darwin-x64,darwin-arm64,ios-arm64
-        - ls -l build/dist/
-    - name: upload-bindings
-      commands:
-        - aws s3 sync build/dist/ s3://"$S3_BUCKET"/kylinmask/"$TAG"/ --endpoint-url "$AWS_ENDPOINT_URL" --no-progress --exclude '*' --include 'kylinmask-swift-any.*'
-
-# ─── Destination 1: KylinArtifacts (Kylin internal) ─────────────────────────
-publish-kylinartifacts:
-  labels:
-    platform: linux/amd64
-  image: rust:latest
-  depends_on: [build-native-linux, build-native-windows, build-native-apple, package-bindings, package-apple]
-  when:
-    event: tag
-  environment:
-    PRODUCT: kylinmask
-    SCRIPT: scripts/build.py
-    TAG: ${CI_COMMIT_TAG}
-    GH_TOKEN: { from_secret: gh_ci_public_token }
-    GITHUB_TOKEN: { from_secret: gh_ci_public_token }
-    GITEE_RELEASE_TOKEN: { from_secret: gitee_release_token }
-    S3_BUCKET: { from_secret: s3_bucket }
-    AWS_ACCESS_KEY_ID: { from_secret: s3_access_key }
-    AWS_SECRET_ACCESS_KEY: { from_secret: s3_secret_key }
-    AWS_DEFAULT_REGION: { from_secret: s3_region }
-    AWS_ENDPOINT_URL: { from_secret: s3_endpoint }
-    AWS_S3_ADDRESSING_STYLE: path
-    AWS_EC2_METADATA_DISABLED: "true"
-  steps:
-    - name: download-all
-      image: amazon/aws-cli
-      environment:
-        S3_BUCKET: { from_secret: s3_bucket }
-        AWS_ACCESS_KEY_ID: { from_secret: s3_access_key }
-        AWS_SECRET_ACCESS_KEY: { from_secret: s3_secret_key }
-        AWS_DEFAULT_REGION: { from_secret: s3_region }
-        AWS_ENDPOINT_URL: { from_secret: s3_endpoint }
-        AWS_S3_ADDRESSING_STYLE: path
-        AWS_EC2_METADATA_DISABLED: "true"
-        TAG: ${CI_COMMIT_TAG}
-      commands:
-        - aws s3 sync s3://"$S3_BUCKET"/kylinmask/"$TAG"/ build/dist/ --endpoint-url "$AWS_ENDPOINT_URL" --no-progress
-    - name: provision-kylinartifacts
-      commands:
-        - |
-          case "$TAG" in
-            *-rc*) echo ":: not an official release tag — skip"; exit 0;;
-          esac
-          set -euo pipefail
-          KA_DIR="$HOME/kylinartifacts"
-          echo "KYLINARTIFACTS_DIR=$KA_DIR" >> "$CI_WORKSPACE/.kylinartifacts.env"
-          REF="${KYLINARTIFACTS_VERSION:-master}"
-          if [ "$REF" = "master" ]; then
-            echo "::warning::KYLINARTIFACTS_VERSION unset — cloning default branch."
-          fi
-          git clone --depth 1 --branch "$REF" https://gitee.com/KylinLab/KylinArtifacts.git "$KA_DIR"
-      # KYLINARTIFACTS_DIR is consumed by `publish`; source it for the next step.
-    - name: publish
-      commands:
-        - |
-          case "$TAG" in
-            *-rc*) echo ":: not an official release tag — skip"; exit 0;;
-          esac
-          set -a; [ -f "$CI_WORKSPACE/.kylinartifacts.env" ] && . "$CI_WORKSPACE/.kylinartifacts.env"; set +a
-          python3 "$SCRIPT" publish --version "$TAG" --strict
-
-# ─── Destination 2: KylinMask-SDK Releases (external / GitHub) ──────────────
-publish-sdk-repo:
-  labels:
-    platform: linux/amd64
-  image: alpine:latest
-  depends_on: [build-native-linux, build-native-windows, build-native-apple, package-bindings, package-apple]
-  when:
-    event: tag
-  environment:
-    GH_TOKEN: { from_secret: gh_ci_public_token }
-    SDK_REPO: KylinLabAI/KylinMask-SDK
-    GITEE_OWNER: KylinLab
-    TAG: ${CI_COMMIT_TAG}
-    S3_BUCKET: { from_secret: s3_bucket }
-    AWS_ACCESS_KEY_ID: { from_secret: s3_access_key }
-    AWS_SECRET_ACCESS_KEY: { from_secret: s3_secret_key }
-    AWS_DEFAULT_REGION: { from_secret: s3_region }
-    AWS_ENDPOINT_URL: { from_secret: s3_endpoint }
-    AWS_S3_ADDRESSING_STYLE: path
-    AWS_EC2_METADATA_DISABLED: "true"
-  steps:
-    - name: download-all
-      image: amazon/aws-cli
-      environment:
-        S3_BUCKET: { from_secret: s3_bucket }
-        AWS_ACCESS_KEY_ID: { from_secret: s3_access_key }
-        AWS_SECRET_ACCESS_KEY: { from_secret: s3_secret_key }
-        AWS_DEFAULT_REGION: { from_secret: s3_region }
-        AWS_ENDPOINT_URL: { from_secret: s3_endpoint }
-        AWS_S3_ADDRESSING_STYLE: path
-        AWS_EC2_METADATA_DISABLED: "true"
-        TAG: ${CI_COMMIT_TAG}
-      commands:
-        - aws s3 sync s3://"$S3_BUCKET"/kylinmask/"$TAG"/ build/dist/ --endpoint-url "$AWS_ENDPOINT_URL" --no-progress
-    - name: create-release
-      commands:
-        - |
-          case "$TAG" in
-            *-rc*) echo ":: not an official release tag — skip"; exit 0;;
-          esac
-          apk add --no-cache curl jq >/dev/null
-          cd build/dist
-          # Annotated tag message as release notes.
-          TAG_SHA=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/$CI_REPO/git/ref/tags/$TAG" | jq -r '.object.sha')
-          curl -s -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/$CI_REPO/git/tags/$TAG_SHA" | jq -r '.message' \
-            > /tmp/notes.md 2>/dev/null || : > /tmp/notes.md
-          # Ensure the SDK release repo exists.
-          if curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$SDK_REPO" \
-             | jq -e '.id' >/dev/null 2>&1; then
-            echo "OK $SDK_REPO already exists."
-          else
-            echo "$SDK_REPO does not exist — creating..."
-            curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/json" \
-              "https://api.github.com/orgs/KylinLabAI/repos" \
-              -d '{"name":"KylinMask-SDK","private":false,"description":"KylinMask SDK Releases (binary distribution)"}' >/dev/null
-          fi
-          # Clean up a stale release from previous runs.
-          OLD=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/$SDK_REPO/releases/tags/$TAG" | jq -r '.id // empty')
-          if [ -n "$OLD" ]; then
-            curl -s -X DELETE -H "Authorization: Bearer $GH_TOKEN" \
-              "https://api.github.com/repos/$SDK_REPO/releases/$OLD" >/dev/null
-          fi
-          # Create the release.
-          BODY=$(jq -Rs . < /tmp/notes.md)
-          REL=$(curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/json" \
-            "https://api.github.com/repos/$SDK_REPO/releases" \
-            -d "{\"tag_name\":\"$TAG\",\"name\":\"$TAG\",\"body\":$BODY,\"draft\":false,\"prerelease\":false}")
-          REL_ID=$(echo "$REL" | jq -r '.id')
-          if [ -z "$REL_ID" ] || [ "$REL_ID" = "null" ]; then
-            echo "::error::Failed to create GitHub release. Response: $REL"
-            exit 1
-          fi
-          echo "release_id=$REL_ID"
-          # Upload every asset.
-          for f in *; do
-            [ -f "$f" ] || continue
-            echo "  uploading $f"
-            curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" \
-              -H "Content-Type: application/octet-stream" --data-binary "@$f" \
-              "https://uploads.github.com/repos/$SDK_REPO/releases/$REL_ID/assets?name=$f" >/dev/null
-          done
-          echo "OK KylinMask-SDK release published."
-
-# ─── Mirror the SDK release to Gitee ────────────────────────────────────────
-mirror-gitee:
-  labels:
-    platform: linux/amd64
-  image: alpine:latest
-  depends_on: [publish-sdk-repo]
-  when:
-    event: tag
-  environment:
-    GH_TOKEN: { from_secret: gh_ci_public_token }
-    GITHUB_SDK_REPO: KylinLabAI/KylinMask-SDK
+    KYLINARTIFACTS_VERSION: master
+    KYLINARTIFACTS_DIR: /tmp/kylinartifacts
+    GITHUB_APP_REPO: KylinLabAI/KylinMask-SDK
     GITEE_OWNER: KylinLab
     GITEE_REPO: KylinMask-SDK
-    GITEE_RELEASE_TOKEN: { from_secret: gitee_release_token }
-    TAG: ${CI_COMMIT_TAG}
-    S3_BUCKET: { from_secret: s3_bucket }
-    AWS_ACCESS_KEY_ID: { from_secret: s3_access_key }
-    AWS_SECRET_ACCESS_KEY: { from_secret: s3_secret_key }
-    AWS_DEFAULT_REGION: { from_secret: s3_region }
-    AWS_ENDPOINT_URL: { from_secret: s3_endpoint }
-    AWS_S3_ADDRESSING_STYLE: path
-    AWS_EC2_METADATA_DISABLED: "true"
-  steps:
-    - name: download-all
-      image: amazon/aws-cli
-      environment:
-        S3_BUCKET: { from_secret: s3_bucket }
-        AWS_ACCESS_KEY_ID: { from_secret: s3_access_key }
-        AWS_SECRET_ACCESS_KEY: { from_secret: s3_secret_key }
-        AWS_DEFAULT_REGION: { from_secret: s3_region }
-        AWS_ENDPOINT_URL: { from_secret: s3_endpoint }
-        AWS_S3_ADDRESSING_STYLE: path
-        AWS_EC2_METADATA_DISABLED: "true"
-        TAG: ${CI_COMMIT_TAG}
-      commands:
-        - aws s3 sync s3://"$S3_BUCKET"/kylinmask/"$TAG"/ build/dist/ --endpoint-url "$AWS_ENDPOINT_URL" --no-progress
-    - name: mirror
-      commands:
-        - |
-          case "$TAG" in
-            *-rc*) echo ":: not an official release tag — skip"; exit 0;;
-          esac
-          apk add --no-cache curl jq >/dev/null
-          VERSION="$TAG"
-          # Skip if the Gitee release already exists.
-          RELEASES=$(curl -s "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases?access_token=${GITEE_RELEASE_TOKEN}&per_page=100")
-          if echo "$RELEASES" | jq -e ".[] | select(.tag_name == \"${VERSION}\")" >/dev/null 2>&1; then
-            echo "  Gitee release ${VERSION} already exists — nothing to mirror."
-            exit 0
-          fi
-          cd build/dist
-          # Release notes (with a pointer to the official GitHub release).
-          {
-            [ -f /tmp/notes.md ] && cat /tmp/notes.md
-            echo ""
-            echo "---"
-            echo ""
-            echo "Official release (GitHub): https://github.com/${GITHUB_SDK_REPO}/releases/tag/${VERSION}"
-          } > /tmp/gitee-notes.md
-          # Ensure Gitee repo exists.
-          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}")
-          if [ "$HTTP_CODE" != "200" ]; then
-            echo "Creating Gitee repo ${GITEE_OWNER}/${GITEE_REPO}..."
-            curl -s -X POST "https://gitee.com/api/v5/orgs/${GITEE_OWNER}/repos" \
-              -H "Content-Type: application/json" \
-              -d "{\"access_token\":\"${GITEE_RELEASE_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"KylinMask SDK Releases\",\"private\":\"false\"}" >/dev/null \
-              || curl -s -X POST "https://gitee.com/api/v5/users/${GITEE_OWNER}/repos" \
-              -H "Content-Type: application/json" \
-              -d "{\"access_token\":\"${GITEE_RELEASE_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"KylinMask SDK Releases\",\"private\":\"false\"}" >/dev/null
-          fi
-          # Create the Gitee release.
-          jq -n \
-            --arg access_token "$GITEE_RELEASE_TOKEN" \
-            --arg tag_name "$VERSION" \
-            --arg name "$VERSION" \
-            --rawfile body /tmp/gitee-notes.md \
-            --arg target_commitish "master" \
-            '{access_token: $access_token, tag_name: $tag_name, name: $name, body: $body, target_commitish: $target_commitish}' \
-            > /tmp/gitee-release-body.json
-          RESPONSE=$(curl -s -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases" \
-            -H "Content-Type: application/json" -d @/tmp/gitee-release-body.json)
-          RELEASE_ID=$(echo "$RESPONSE" | jq -r '.id')
-          if [ -z "$RELEASE_ID" ] || [ "$RELEASE_ID" = "null" ]; then
-            echo "::error::Failed to create Gitee release. Response: $RESPONSE"
-            exit 1
-          fi
-          # Upload assets (Gitee hard-caps a single attachment at 100 MB).
-          for asset in *; do
-            [ -f "$asset" ] || continue
-            SIZE=$(stat -c%s "$asset")
-            if [ "$SIZE" -gt $((100 * 1024 * 1024)) ]; then
-              echo "::error::Asset ${asset} exceeds Gitee's 100MB cap — split it before mirroring."
-              exit 1
-            fi
-            echo "  Uploading ${asset}"
-            curl -s -X POST \
-              "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${RELEASE_ID}/attach_files" \
-              -F "access_token=${GITEE_RELEASE_TOKEN}" -F "file=@${asset}" >/dev/null
-          done
-          echo "OK Gitee release published: https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/tag/${VERSION}"
+  secrets: [ GH_CI_PUBLIC_TOKEN, GITEE_RELEASE_TOKEN ]
+  commands:
+    # 1) gather every OS's delivery staging from the bridge share
+    - mkdir -p build/dist
+    - cp -r /srv/artifacts/"$CI_PIPELINE_NUMBER"/macos/dist/* build/dist/ 2>/dev/null || true
+    - cp -r /srv/artifacts/"$CI_PIPELINE_NUMBER"/windows/dist/* build/dist/ 2>/dev/null || true
+    - cp -r /srv/artifacts/"$CI_PIPELINE_NUMBER"/linux/dist/* build/dist/ 2>/dev/null || true
+    - ls -l build/dist/
+    # 2) assemble the non-swift -any language bundles (embeds every platform's core lib)
+    - python3 scripts/package_bindings.py --version "$TAG" --allow-cross --strict \
+        --lang python --lang dart --lang node --lang js-lite --lang java --lang go \
+        --platform linux-x64,darwin-x64,darwin-arm64,ios-arm64,android-arm64,ohos-arm64,windows-x64
+    - ls -l build/dist/
+    # 3) KylinArtifacts tooling (kyart.py) — cloned outside the worktree
+    - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" https://gitee.com/KylinLab/KylinArtifacts.git "$KYLINARTIFACTS_DIR"
+    # 4) publish to KylinArtifacts (script owns release-type; caller never passes it)
+    - python3 "$SCRIPT" publish --version "$TAG" --strict
+    # 5) GitHub KylinMask-SDK release (external / licensed consumers)
+    - |
+      export GH_TOKEN="$GH_CI_PUBLIC_TOKEN"
+      TAG="$CI_COMMIT_TAG"
+      gh release create "$TAG" --repo "$GITHUB_APP_REPO" --title "$TAG" \
+        --notes "$(git tag -l --format='%(contents)' "$TAG")" build/dist/*
+    # 6) Gitee mirror (idempotent: skip if the release already exists)
+    - |
+      TAG="$CI_COMMIT_TAG"
+      command -v curl >/dev/null 2>&1 || (command -v apk >/dev/null && apk add --no-cache curl jq >/dev/null 2>&1 || apt-get update -qq && apt-get install -y -qq curl jq >/dev/null 2>&1) || true
+      # Skip if the Gitee release already exists.
+      RELEASES=$(curl -s "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases?access_token=${GITEE_RELEASE_TOKEN}&per_page=100")
+      if echo "$RELEASES" | jq -e ".[] | select(.tag_name == \"${TAG}\")" >/dev/null 2>&1; then
+        echo "  Gitee release ${TAG} already exists — nothing to mirror."
+        exit 0
+      fi
+      cd build/dist
+      # Release notes (with a pointer to the official GitHub release).
+      {
+        [ -f /tmp/notes.md ] && cat /tmp/notes.md
+        echo ""
+        echo "---"
+        echo ""
+        echo "Official release (GitHub): https://github.com/${GITHUB_APP_REPO}/releases/tag/${TAG}"
+      } > /tmp/gitee-notes.md
+      # Ensure Gitee repo exists.
+      HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}")
+      if [ "$HTTP_CODE" != "200" ]; then
+        echo "Creating Gitee repo ${GITEE_OWNER}/${GITEE_REPO}..."
+        curl -s -X POST "https://gitee.com/api/v5/orgs/${GITEE_OWNER}/repos" \
+          -H "Content-Type: application/json" \
+          -d "{\"access_token\":\"${GITEE_RELEASE_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"KylinMask SDK Releases\",\"private\":\"false\"}" >/dev/null \
+          || curl -s -X POST "https://gitee.com/api/v5/users/${GITEE_OWNER}/repos" \
+          -H "Content-Type: application/json" \
+          -d "{\"access_token\":\"${GITEE_RELEASE_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"KylinMask SDK Releases\",\"private\":\"false\"}" >/dev/null
+      fi
+      # Create the Gitee release.
+      jq -n \
+        --arg access_token "$GITEE_RELEASE_TOKEN" \
+        --arg tag_name "$TAG" \
+        --arg name "$TAG" \
+        --rawfile body /tmp/gitee-notes.md \
+        --arg target_commitish "master" \
+        '{access_token: $access_token, tag_name: $tag_name, name: $name, body: $body, target_commitish: $target_commitish}' \
+        > /tmp/gitee-release-body.json
+      RESPONSE=$(curl -s -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases" \
+        -H "Content-Type: application/json" -d @/tmp/gitee-release-body.json)
+      RELEASE_ID=$(echo "$RESPONSE" | jq -r '.id')
+      if [ -z "$RELEASE_ID" ] || [ "$RELEASE_ID" = "null" ]; then
+        echo "::error::Failed to create Gitee release. Response: $RESPONSE"
+        exit 1
+      fi
+      # Upload assets (Gitee hard-caps a single attachment at 100 MB).
+      for asset in *; do
+        [ -f "$asset" ] || continue
+        SIZE=$(stat -c%s "$asset")
+        if [ "$SIZE" -gt $((100 * 1024 * 1024)) ]; then
+          echo "::error::Asset ${asset} exceeds Gitee's 100MB cap — split it before mirroring."
+          exit 1
+        fi
+        echo "  Uploading ${asset}"
+        curl -s -X POST \
+          "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${RELEASE_ID}/attach_files" \
+          -F "access_token=${GITEE_RELEASE_TOKEN}" -F "file=@${asset}" >/dev/null
+      done
+      echo "OK Gitee release published: https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/tag/${TAG}"
