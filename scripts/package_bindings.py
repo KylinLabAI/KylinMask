@@ -157,6 +157,34 @@ def find_native_tarball(version, plat):
     return tgz if tgz.is_file() else None
 
 
+# The canonical native core platform slugs (the per-OS runner matrix). Used to
+# tell a native core tarball (`kylinmask-<v>-<platform>.tar.gz`) apart from a
+# language-binding asset (`kylinmask-<v>-<lang>-any.*`) when auto-discovering.
+NATIVE_PLATFORMS = {
+    "linux-x64", "darwin-x64", "darwin-arm64", "ios-arm64",
+    "android-arm64", "ohos-arm64", "windows-x64",
+}
+
+
+def discover_native_tarballs(version):
+    """Scan build/dist/ for every native core tarball present for `version`
+    (`kylinmask-<version>-<platform>.tar.gz`, platform in NATIVE_PLATFORMS).
+    Returns a sorted list of (platform, path). This is how a `-any` package
+    learns which core libs are actually available: it bundles ALL of them (the
+    SDK "bundle all AVAILABLE core libs" rule), and an empty result is a hard
+    failure upstream (a core-less SDK package is useless)."""
+    found = []
+    prefix = f"{PRODUCT}-{version}-"
+    if not OUT.is_dir():
+        return found
+    for p in sorted(OUT.glob(f"{prefix}*.tar.gz")):
+        suffix = p.name[len(prefix):]
+        plat = suffix[: -len(".tar.gz")] if suffix.endswith(".tar.gz") else suffix
+        if plat in NATIVE_PLATFORMS:
+            found.append((plat, p))
+    return found
+
+
 def extract_native(tarball, dest):
     """Extract a native tarball into dest/ (yields dest/lib + dest/include)."""
     dest.mkdir(parents=True, exist_ok=True)
@@ -197,9 +225,15 @@ def bundle_native_libs(staging, platforms, version, lib_subdir="lib",
     """Explode every built native tarball into `staging/<lib_subdir>/<platform>/`
     (+ once into `staging/include/`). Returns the number of platforms embedded.
 
-    Best-effort: a missing tarball is skipped (the caller may then skip the asset).
+    `platforms` is the *expected* set; when None, every native core tarball
+    present in build/dist/ for `version` is bundled (auto-collect — the SDK
+    "bundle all AVAILABLE core libs" rule). A missing expected tarball is
+    skipped; the returned count is what actually got embedded, and a caller
+    treats 0 as a hard failure (never ship a core-less `-any`).
     `<lib_subdir>` defaults to `lib` (the §6.2 layout) but is `native` for dart,
     which reserves `lib/` for its own source tree."""
+    if platforms is None:
+        platforms = [plat for plat, _ in discover_native_tarballs(version)]
     staging = Path(staging)
     lib_root = staging / lib_subdir
     lib_root.mkdir(parents=True, exist_ok=True)
@@ -254,10 +288,11 @@ class Packer:
         self.platform = platform or host_platform()
         # The multi-platform set used to bundle every target's core lib into each
         # `<language>-any` package (the SDK "one package per language, all
-        # platforms inside" rule). Defaults to the common matrix when not given.
-        self.platforms = platforms or [
-            "linux-x64", "darwin-x64", "darwin-arm64", "ios-arm64",
-            "android-arm64", "ohos-arm64", "windows-x64"]
+        # platforms inside" rule). None => auto-discover every native core
+        # tarball present in build/dist/ for --version (the "bundle all AVAILABLE
+        # core libs" rule); the caller (CI) normally omits --platform and lets
+        # the consolidated packaging step gather all available libs.
+        self.platforms = platforms
         self.produced = []
         self.skipped = []
         OUT.mkdir(parents=True, exist_ok=True)
@@ -278,6 +313,13 @@ class Packer:
         print(f"==> packaged {path.name}")
         self.produced.append(path)
 
+    def fail(self, lang, reason):
+        # A core-less SDK package is useless — never emit one. Always fatal
+        # (NOT gated by --strict): the package cannot work for any consumer, so
+        # it must not reach QA/publish even on a best-effort local run.
+        sys.exit(f"error: [{lang}] {reason} — aborting "
+                 f"(a core-less SDK package is useless)")
+
     # ── platform-independent packages: ONE `-any`, all platforms' core libs ──
     def pack_python(self):
         src = WRAPPERS / "python"
@@ -295,9 +337,11 @@ class Packer:
                 else:
                     shutil.copy2(item, target)
             # bundle every platform's core lib under lib/<platform>/ + include/
+            # (auto-collects all native tarballs present in build/dist/).
             if bundle_native_libs(staging, self.platforms, self.version) == 0:
-                return self.skip("python",
-                                 "no native tarballs built for any platform")
+                return self.fail("python",
+                                 "no native core tarball available for any "
+                                 "platform — cannot build a working package")
             dest = self.asset_path("python-any")
             tar_tree(staging, dest)
         self.done("python", dest)
@@ -320,8 +364,9 @@ class Packer:
             # `native/<platform>/` instead of the usual `lib/<platform>/`.
             if bundle_native_libs(staging, self.platforms, self.version,
                                   lib_subdir="native") == 0:
-                return self.skip("dart",
-                                 "no native tarballs built for any platform")
+                return self.fail("dart",
+                                 "no native core tarball available for any "
+                                 "platform — cannot build a working package")
             dest = self.asset_path("dart-any")
             tar_tree(staging, dest)
         self.done("dart", dest)
@@ -351,9 +396,9 @@ class Packer:
         # `install` script + binding.gyp bundled-lib fallback). These dirs are
         # gitignored in wrappers/node — they are pack-time artifacts.
         if bundle_native_libs(src, self.platforms, self.version) == 0:
-            self.skip("node",
-                      "no native tarballs built for any platform "
-                      "(packaging continues; addon will be built from source)")
+            return self.fail("node",
+                             "no native core tarball available for any platform "
+                             "— cannot build a working NAPI addon")
         run(["npm", "pack", "--pack-destination", str(OUT)], cwd=src,
             check=self.strict)
         packed = OUT / f"kylinlab-kylinmask-{read_version()}.tgz"
@@ -421,8 +466,8 @@ class Packer:
                 for entry in sorted(staging.iterdir()):
                     tf.add(entry, arcname=entry.name)
         if embedded == 0:
-            self.skip("java", "no native tarballs built for any platform "
-                              "(jars still packaged)")
+            self.fail("java", "no native core tarball available for any "
+                               "platform — a jar without the core lib is useless")
         self.done("java", dest)
 
     # ── link-time packages (embed ALL platforms' native bits in one -any) ────
@@ -437,7 +482,8 @@ class Packer:
             lib_root.mkdir()
             include_dir = staging / "include"
             embedded = 0
-            for plat in self.platforms:
+            for plat in (self.platforms
+                         or [p for p, _ in discover_native_tarballs(self.version)]):
                 tgz = find_native_tarball(self.version, plat)
                 if tgz is None:
                     self.skip(f"go/{plat}", f"native tarball for {plat} not built")
@@ -454,7 +500,9 @@ class Packer:
                         shutil.copytree(native / "include", include_dir)
                 embedded += 1
             if embedded == 0:
-                self.skip("go", "no native tarballs built for any platform")
+                self.fail("go", "no native core tarball available for any "
+                               "platform — a go package without the core lib "
+                               "is useless")
                 return
             dest = self.asset_path("go-any")
             with tarfile.open(dest, "w:gz") as tf:
@@ -470,7 +518,7 @@ class Packer:
             return self.skip("swift", "xcodebuild not on PATH (XCFramework)")
         libs = []
         for plat in SWIFT_UNIVERSAL_PLATFORMS:
-            if plat not in self.platforms:
+            if self.platforms is not None and plat not in self.platforms:
                 continue
             tgz = find_native_tarball(self.version, plat)
             if tgz is None:
@@ -478,7 +526,8 @@ class Packer:
                 continue
             libs.append((plat, tgz))
         if not libs:
-            return self.skip("swift", "no Apple native tarballs available")
+            return self.fail("swift", "no Apple native tarball available — "
+                                     "an XCFramework without the core lib is useless")
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             args = ["xcodebuild", "-create-xcframework"]
@@ -534,9 +583,12 @@ def main():
                     choices=LANGS,
                     help="subset to package (repeatable; default: all)")
     ap.add_argument("--platform", action="append", default=None,
-                    help="native platforms already built (repeatable; a value may "
-                         "be a comma-separated list; drives the all-language "
-                         "`-any` bundling; default: common set)")
+                    help="expected native platforms to bundle (repeatable; a value "
+                         "may be a comma-separated list). When omitted, EVERY native "
+                         "core tarball present in build/dist/ for --version is "
+                         "bundled (auto-collect); a package with zero native core "
+                         "libs fails. CI normally omits this and lets the "
+                         "consolidated packaging step gather all available libs")
     ap.add_argument("--allow-cross", action="store_true",
                     help="accepted for CLI parity with build.py — has no effect "
                          "here (this script only packages already-built tarballs)")
@@ -548,12 +600,14 @@ def main():
     if not version.startswith("v"):
         version = f"v{version}"
     langs = args.lang or LANGS
-    # `--platform` may be repeated and/or comma-separated; flatten into the
-    # multi-platform set bundled into every `-any` package.
-    raw_platforms = args.platform or [
-        "linux-x64", "darwin-x64", "darwin-arm64", "ios-arm64",
-        "android-arm64", "ohos-arm64", "windows-x64"]
-    platforms = [p for el in raw_platforms for p in el.split(",") if p]
+    # `--platform` is the *expected* set to bundle. When omitted, the package
+    # step auto-discovers every native core tarball present in build/dist/ for
+    # --version (the SDK "bundle all AVAILABLE core libs" rule) and fails if
+    # none are found — never emit a core-less `-any`.
+    if args.platform:
+        platforms = [p for el in args.platform for p in el.split(",") if p]
+    else:
+        platforms = None
     # The platform being BUILT on this host — a single slug. A packaging runner
     # compiles the addon for its OWN host arch, so derive it from the host, never
     # from the multi-platform `platforms` list (which contains every target).

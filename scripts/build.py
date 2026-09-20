@@ -490,9 +490,13 @@ def cmd_package(args):
                      "asset: %s)" % (lang, ", ".join(BINDING_LANGS)))
         concrete = [p for p in platform_slugs if p != "any"]
         # go / swift are LINK-TIME: they embed a per-platform native lib, so they
-        # need a concrete slug. With only `any` they would silently fall back to
-        # package_bindings.py's hard-coded platform set and ship assets for
-        # platforms this host never built or validated against the matrix.
+        # need a concrete slug. Historically `package_bindings.py` fell back to a
+        # hard-coded platform set; it now AUTO-DISCOVERS every native tarball
+        # present in build/dist/ (see NATIVE_PLATFORMS), so a single-host run only
+        # bundles the platforms that host actually built. NOTE: for unified
+        # multi-platform release packaging, the consolidated CI step calls
+        # `package_bindings.py` directly with NO --platform (not this branch), so
+        # all platforms' core libs are gathered and bundled at once.
         link_time = [l for l in langs if l in ("go", "swift")]
         if link_time and not concrete:
             fail("binding assets %s are link-time (they embed a per-platform "

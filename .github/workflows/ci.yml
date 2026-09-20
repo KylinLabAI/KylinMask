@@ -150,8 +150,15 @@ jobs:
   # Per-host policy: a macOS host builds the whole Apple set via rustup cross
   # targets; CI passes `--allow-cross` for non-host-native slugs.
   # ------------------------------------------------------------------
-  build-test-package:
-    name: Build test package (${{ matrix.host }})
+  # ------------------------------------------------------------------
+  # Phase 1: build native core libs per host (native assets only). Each host
+  # emits kylinmask-<tag>-<platform>.tar.gz (the native core asset), uploaded as
+  # an artifact. Phase 2 (below) gathers ALL of them before packaging the
+  # language `-any` bundles. SDK rule: ONE `-any` per language bundling every
+  # platform's core lib — never package bindings per-host.
+  # ------------------------------------------------------------------
+  build-libs:
+    name: Build native (${{ matrix.host }})
     needs: verify-version
     if: contains(github.ref_name, '-rc')
     runs-on: ${{ matrix.os }}
@@ -161,16 +168,13 @@ jobs:
         include:
           - os: ubuntu-latest
             host: linux
-            platforms: linux-x64
-            bindings: 'python dart node js-lite'
+            platforms: 'linux-x64 android-arm64 ohos-arm64'
           - os: macos-latest
             host: apple
             platforms: 'darwin-arm64 darwin-x64 ios-arm64'
-            bindings: 'go swift'
           - os: windows-latest
             host: windows
             platforms: windows-x64
-            bindings: ''
     env:
       TAG: ${{ github.ref_name }}
     steps:
@@ -179,41 +183,92 @@ jobs:
       - name: Add Apple cross targets (macOS host builds the whole Apple set)
         if: runner.os == 'macOS'
         run: rustup target add x86_64-apple-darwin aarch64-apple-darwin aarch64-apple-ios
-      - name: Install JDK for the java/kotlin jar packaging
-        if: matrix.host == 'linux'
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Package native assets (kylinmask-<tag>-<platform>.tar.gz)
+      - name: Package native assets (kylinmask-tag-<platform>.tar.gz)
         shell: bash
         run: |
           for p in ${{ matrix.platforms }}; do
             python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross --strict
           done
-
-      - name: Install wasm toolchain (js-lite -> WASM over Rust core)
-        if: matrix.host == 'linux'
-        shell: bash
-        run: |
-          rustup target add wasm32-unknown-unknown
-          cargo install wasm-bindgen-cli --version 0.2.99 --locked
-
-      - name: Package language bindings (kylinmask-<tag>-<language>-<platform>)
-        if: matrix.bindings != ''
-        shell: bash
-        run: |
-          LANGS="$(echo ${{ matrix.bindings }} | tr ' ' ',')"
-          PLATS="$(echo ${{ matrix.platforms }} | tr ' ' ',')"
-          python3 "$SCRIPT" package --version "$TAG" --allow-cross --strict \
-            --lang "$LANGS" --platform "$PLATS"
       - name: Debug list artifacts
         shell: bash
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-${{ matrix.host }}
-          path: build/dist/${{ env.PRODUCT }}-*
+          name: ${{ env.PRODUCT }}-native-${{ matrix.host }}
+          path: build/dist/${{ env.PRODUCT }}-*-*.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
+  # ------------------------------------------------------------------
+  # Phase 2a: package runtime-FFI + go-any on Linux — gathers every native
+  # tarball (merge-multiple) and bundles ALL available core libs into each
+  # `<language>-any`. Fails if zero native tarballs are present.
+  # ------------------------------------------------------------------
+  package-bindings:
+    name: Package language bindings (any)
+    needs: build-libs
+    if: contains(github.ref_name, '-rc')
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Download all native tarballs
+        uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: build/dist/
+      - name: Install JDK for the java/kotlin jar packaging
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install wasm toolchain (js-lite -> WASM over Rust core)
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --version 0.2.99 --locked
+      - name: Package language bindings (kylinmask-<tag>-<language>-any)
+        run: |
+          python3 scripts/package_bindings.py --version "$TAG" --allow-cross --strict \
+            --lang python --lang dart --lang node --lang js-lite --lang java --lang go
+      - name: Debug list artifacts
+        run: ls -l build/dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PRODUCT }}-bindings-any
+          path: build/dist/${{ env.PRODUCT }}-*-any.*
+          retention-days: 1
+          if-no-files-found: error
+
+  # ------------------------------------------------------------------
+  # Phase 2b: package swift-any on macOS (XCFramework needs xcodebuild / lipo).
+  # ------------------------------------------------------------------
+  package-apple:
+    name: Package Swift (apple)
+    needs: build-libs
+    if: contains(github.ref_name, '-rc')
+    runs-on: macos-latest
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Download native tarballs (Apple slices)
+        uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: build/dist/
+      - name: Package swift-any (XCFramework; needs xcodebuild / lipo)
+        run: |
+          python3 scripts/package_bindings.py --version "$TAG" --allow-cross --strict \
+            --lang swift
+      - name: Debug list artifacts
+        run: ls -l build/dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PRODUCT }}-bindings-apple
+          path: build/dist/${{ env.PRODUCT }}-swift-any.*
           retention-days: 1
           if-no-files-found: error
 
@@ -225,7 +280,7 @@ jobs:
   # ------------------------------------------------------------------
   publish-test-package:
     name: Publish internal test packages (KylinArtifacts)
-    needs: build-test-package
+    needs: [build-libs, package-bindings, package-apple]
     if: contains(github.ref_name, '-rc')
     runs-on: ubuntu-latest
     env:
