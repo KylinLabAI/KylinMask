@@ -20,19 +20,23 @@ registry-forced source exceptions):
     --------- ------------------------------------ -----------------------------
     cpp       (the native kylinmask-<v>-<plat>.tgz carries .h + .hpp + libs)
     rust      (no asset — consumers pin the git tag)
-    python    kylinmask-<v>-python-any.tar.gz      ctypes package + test
-    dart      kylinmask-<v>-dart-any.tar.gz        pub package (dart:ffi over Rust core)
-    node      kylinmask-<v>-node-any.tar.gz        npm pack (dist JS + gyp addon src)
-    js-lite   kylinmask-<v>-js-any.tar.gz          npm pack (WASM binding over Rust core)
-    java      kylinmask-<v>-java-any.tar.gz        JVM jars (kotlin+java, JNA)
-    go        kylinmask-<v>-go-<plat>.tar.gz       cgo source + include/ + lib/ per platform
-    swift     kylinmask-<v>-swift-apple-universal.zip  XCFramework (darwin x64/arm64 + ios arm64)
+    python    kylinmask-<v>-python-any.tar.gz      ctypes package + test  (all-platform core libs bundled)
+    dart      kylinmask-<v>-dart-any.tar.gz        pub package (dart:ffi over Rust core; all-platform core libs bundled)
+    node      kylinmask-<v>-ts-any.tar.gz          npm pack (dist JS + gyp addon src; all-platform core libs bundled); `--lang node`
+    js-lite   kylinmask-<v>-wasm-any.tar.gz         npm pack (WASM binding over Rust core; single .wasm); `--lang js-lite`
+    java      kylinmask-<v>-java-any.tar.gz        JVM jars (kotlin+java, JNA; all-platform core libs bundled)
+    go        kylinmask-<v>-go-any.tar.gz           cgo source + include/ + lib/<platform>/ (all platforms)
+    swift     kylinmask-<v>-swift-any.zip           XCFramework (darwin x64/arm64 + ios arm64); `apple-universal` is non-compliant
 
-The `any` packages resolve libkylinmask at RUNTIME (ctypes / JNA / FFI / npm
-loader), so the consumer pairs them with the native asset for their platform.
-The `go` and `swift` packages link the native lib at BUILD time, so they embed
-the per-platform `lib/` + `include/` extracted from the already-built native
-tarballs (kylinmask-<version>-<platform>.tar.gz in build/dist/).
+Every `<language>-any` package bundles the core lib for ALL
+platforms/architectures under `lib/<os>-<arch>/` plus `include/` plus the thin
+wrapper source — the core is written once; each language is a thin wrapper. The
+wrapper resolves the right core lib for the current runtime target at load /
+build time, so the SDK user needs exactly one package per language. `js-lite` is
+the WASM binding (no native core lib). The native
+`kylinmask-<version>-<platform>.tar.gz` tarballs (built on per-OS runners, in
+build/dist/) are collected at packaging time and exploded into each `-any`
+package's `lib/<platform>/` + `include/`.
 
 Usage:
     python3 scripts/package_bindings.py                          # all languages
@@ -160,6 +164,66 @@ def extract_native(tarball, dest):
         tf.extractall(dest)
 
 
+def stage_native(plat, version):
+    """Extract a built native tarball into build/<plat>/release/stage/{lib,include}
+    so host-side packaging (node-gyp / gradle) can find the native lib on a runner
+    that only downloaded native tarballs instead of running `package --platform`.
+    Returns True if a tarball was found and extracted."""
+    tgz = find_native_tarball(version, plat)
+    if tgz is None:
+        return False
+    dest = REPO_ROOT / "build" / plat / "release" / "stage"
+    dest.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        native = Path(tmp) / "native"
+        extract_native(tgz, native)
+        for sub in ("lib", "include"):
+            src = native / sub
+            if not src.exists():
+                continue
+            dst = dest / sub
+            dst.mkdir(parents=True, exist_ok=True)
+            for item in src.iterdir():
+                target = dst / item.name
+                if item.is_dir():
+                    shutil.copytree(item, target, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(item, target)
+    return True
+
+
+def bundle_native_libs(staging, platforms, version, lib_subdir="lib",
+                        with_include=True):
+    """Explode every built native tarball into `staging/<lib_subdir>/<platform>/`
+    (+ once into `staging/include/`). Returns the number of platforms embedded.
+
+    Best-effort: a missing tarball is skipped (the caller may then skip the asset).
+    `<lib_subdir>` defaults to `lib` (the §6.2 layout) but is `native` for dart,
+    which reserves `lib/` for its own source tree."""
+    staging = Path(staging)
+    lib_root = staging / lib_subdir
+    lib_root.mkdir(parents=True, exist_ok=True)
+    include_dir = staging / "include"
+    embedded = 0
+    for plat in platforms:
+        tgz = find_native_tarball(version, plat)
+        if tgz is None:
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            native = Path(tmp) / "native"
+            extract_native(tgz, native)
+            dest_lib = lib_root / plat
+            dest_lib.mkdir(parents=True, exist_ok=True)
+            src_lib = native / "lib"
+            if src_lib.exists():
+                shutil.copytree(src_lib, dest_lib, dirs_exist_ok=True)
+            if with_include and not include_dir.exists() \
+                    and (native / "include").exists():
+                shutil.copytree(native / "include", include_dir)
+        embedded += 1
+    return embedded
+
+
 def tar_tree(src: Path, dest: Path, arc_root: str = "."):
     """Tar a directory's visible entries at the archive root (native-asset style).
     Skips bytecode caches and editor/IDE noise."""
@@ -179,7 +243,7 @@ def tar_tree(src: Path, dest: Path, arc_root: str = "."):
 
 
 class Packer:
-    def __init__(self, version, strict=False, platform=None):
+    def __init__(self, version, strict=False, platform=None, platforms=None):
         self.version = version
         self.strict = strict
         # The platform THIS run packages for: build.py passes its resolved
@@ -188,6 +252,12 @@ class Packer:
         # staged libs (Engine §4.2 / ScriptContract §6.2: the slug has exactly
         # one source, the caller).
         self.platform = platform or host_platform()
+        # The multi-platform set used to bundle every target's core lib into each
+        # `<language>-any` package (the SDK "one package per language, all
+        # platforms inside" rule). Defaults to the common matrix when not given.
+        self.platforms = platforms or [
+            "linux-x64", "darwin-x64", "darwin-arm64", "ios-arm64",
+            "android-arm64", "ohos-arm64", "windows-x64"]
         self.produced = []
         self.skipped = []
         OUT.mkdir(parents=True, exist_ok=True)
@@ -208,21 +278,52 @@ class Packer:
         print(f"==> packaged {path.name}")
         self.produced.append(path)
 
-    # ── platform-independent (runtime-FFI) packages ──────────────────────────
+    # ── platform-independent packages: ONE `-any`, all platforms' core libs ──
     def pack_python(self):
         src = WRAPPERS / "python"
         if not src.is_dir():
             return self.skip("python", f"{src} missing")
-        dest = self.asset_path("python-any")
-        tar_tree(src, dest)
+        with tempfile.TemporaryDirectory() as staging:
+            staging = Path(staging)
+            # stage wrapper contents at the archive root (kylinmask/ + README + …)
+            for item in src.iterdir():
+                if item.name == ".git":
+                    continue
+                target = staging / item.name
+                if item.is_dir():
+                    shutil.copytree(item, target, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(item, target)
+            # bundle every platform's core lib under lib/<platform>/ + include/
+            if bundle_native_libs(staging, self.platforms, self.version) == 0:
+                return self.skip("python",
+                                 "no native tarballs built for any platform")
+            dest = self.asset_path("python-any")
+            tar_tree(staging, dest)
         self.done("python", dest)
 
     def pack_dart(self):
         src = WRAPPERS / "dart"
         if not (src / "pubspec.yaml").is_file():
             return self.skip("dart", f"{src}/pubspec.yaml missing")
-        dest = self.asset_path("dart-any")
-        tar_tree(src, dest)
+        with tempfile.TemporaryDirectory() as staging:
+            staging = Path(staging)
+            for item in src.iterdir():
+                if item.name == ".git":
+                    continue
+                target = staging / item.name
+                if item.is_dir():
+                    shutil.copytree(item, target, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(item, target)
+            # dart reserves `lib/` for source, so the bundled core libs live under
+            # `native/<platform>/` instead of the usual `lib/<platform>/`.
+            if bundle_native_libs(staging, self.platforms, self.version,
+                                  lib_subdir="native") == 0:
+                return self.skip("dart",
+                                 "no native tarballs built for any platform")
+            dest = self.asset_path("dart-any")
+            tar_tree(staging, dest)
         self.done("dart", dest)
 
     def pack_node(self):
@@ -233,7 +334,10 @@ class Packer:
             return self.skip("node", "npm not on PATH")
         # The native lib is staged under build/<platform>/release/stage/lib
         # (OutputFolder §0); node-gyp must find the import lib there, not under a
-        # repo-root target/.
+        # repo-root target/. On a packaging runner that only downloaded native
+        # tarballs, extract the host platform's tarball to stage it.
+        if not (self.release_dir / "stage" / "lib").exists():
+            stage_native(self.platform, self.version)
         staged_lib = self.release_dir / "stage" / "lib"
         node_env = os.environ.copy()
         node_env["KYLINMASK_LIB_DIR"] = str(staged_lib)
@@ -241,6 +345,15 @@ class Packer:
             node_env["PATH"] = str(staged_lib) + os.pathsep + node_env.get("PATH", "")
         run(["npm", "install"], cwd=src, env=node_env, check=self.strict)
         run(["npm", "run", "build"], cwd=src, env=node_env, check=self.strict)
+        # Bundle every platform's core lib into the package (lib/<platform>/ +
+        # include/) so the published npm tarball is universal; the NAPI addon is
+        # compiled from these at the consumer's `npm install` (package.json
+        # `install` script + binding.gyp bundled-lib fallback). These dirs are
+        # gitignored in wrappers/node — they are pack-time artifacts.
+        if bundle_native_libs(src, self.platforms, self.version) == 0:
+            self.skip("node",
+                      "no native tarballs built for any platform "
+                      "(packaging continues; addon will be built from source)")
         run(["npm", "pack", "--pack-destination", str(OUT)], cwd=src,
             check=self.strict)
         packed = OUT / f"kylinlab-kylinmask-{read_version()}.tgz"
@@ -251,7 +364,7 @@ class Packer:
             if not cands:
                 return self.skip("node", "npm pack produced no tarball")
             packed = cands[0]
-        dest = self.asset_path("node-any")
+        dest = self.asset_path("ts-any")
         shutil.move(str(packed), str(dest))
         self.done("node", dest)
 
@@ -274,7 +387,7 @@ class Packer:
         cands = sorted(OUT.glob("kylinlab-*kylinmask-lite-*.tgz"))
         if not cands:
             return self.skip("js-lite", "npm pack produced no tarball")
-        dest = self.asset_path("js-any")
+        dest = self.asset_path("wasm-any")
         shutil.move(str(cands[0]), str(dest))
         self.done("js-lite", dest)
 
@@ -288,44 +401,68 @@ class Packer:
         if exe is None:
             return self.skip("java", "gradlew/gradle not on PATH")
         # `-Pk=v` — Gradle reads a bare `-Pk v` value as a task name.
+        if not (self.release_dir / "stage" / "lib").exists():
+            stage_native(self.platform, self.version)
         run(exe + ["assemble",
-                   "-PkylinmaskLibDir=" + str(self.release_dir),
+                   "-PkylinmaskLibDir=" + str(self.release_dir / "stage" / "lib"),
                    "--no-daemon"],
             cwd=src, check=self.strict)
         jars = sorted((src / "build" / "libs").glob("*.jar"))
         if not jars:
             return self.skip("java", "gradle assemble produced no jars")
-        dest = self.asset_path("java-any")
-        with tarfile.open(dest, "w:gz") as tf:
+        with tempfile.TemporaryDirectory() as staging:
+            staging = Path(staging)
+            # bundle every platform's core lib under lib/<platform>/ + include/
+            embedded = bundle_native_libs(staging, self.platforms, self.version)
             for j in jars:
-                tf.add(j, arcname=j.name)
+                shutil.copy2(j, staging / j.name)
+            dest = self.asset_path("java-any")
+            with tarfile.open(dest, "w:gz") as tf:
+                for entry in sorted(staging.iterdir()):
+                    tf.add(entry, arcname=entry.name)
+        if embedded == 0:
+            self.skip("java", "no native tarballs built for any platform "
+                              "(jars still packaged)")
         self.done("java", dest)
 
-    # ── link-time packages (embed per-platform native bits) ──────────────────
-    def pack_go(self, platforms):
+    # ── link-time packages (embed ALL platforms' native bits in one -any) ────
+    def pack_go(self):
         if not (WRAPPERS / "go" / "go.mod").is_file():
             return self.skip("go", "wrappers/go has no go.mod")
-        for plat in platforms:
-            tgz = find_native_tarball(self.version, plat)
-            if tgz is None:
-                self.skip(f"go-{plat}", f"native tarball for {plat} not built")
-                continue
-            with tempfile.TemporaryDirectory() as tmp:
-                native = Path(tmp) / "native"
-                extract_native(tgz, native)
-                dest = self.asset_path(f"go-{plat}")
-                staging = Path(tmp) / "stage"
-                staging.mkdir()
-                shutil.copytree(WRAPPERS / "go", staging / "go",
-                                ignore=shutil.ignore_patterns(".git"))
-                shutil.copytree(native / "include", staging / "include")
-                shutil.copytree(native / "lib", staging / "lib")
-                with tarfile.open(dest, "w:gz") as tf:
-                    for entry in sorted(staging.iterdir()):
-                        tf.add(entry, arcname=entry.name)
-                self.done(f"go-{plat}", dest)
+        with tempfile.TemporaryDirectory() as staging:
+            staging = Path(staging)
+            shutil.copytree(WRAPPERS / "go", staging / "go",
+                            ignore=shutil.ignore_patterns(".git"))
+            lib_root = staging / "lib"
+            lib_root.mkdir()
+            include_dir = staging / "include"
+            embedded = 0
+            for plat in self.platforms:
+                tgz = find_native_tarball(self.version, plat)
+                if tgz is None:
+                    self.skip(f"go/{plat}", f"native tarball for {plat} not built")
+                    continue
+                with tempfile.TemporaryDirectory() as tmp:
+                    native = Path(tmp) / "native"
+                    extract_native(tgz, native)
+                    dest_lib = lib_root / plat
+                    dest_lib.mkdir(parents=True, exist_ok=True)
+                    src_lib = native / "lib"
+                    if src_lib.exists():
+                        shutil.copytree(src_lib, dest_lib, dirs_exist_ok=True)
+                    if not include_dir.exists() and (native / "include").exists():
+                        shutil.copytree(native / "include", include_dir)
+                embedded += 1
+            if embedded == 0:
+                self.skip("go", "no native tarballs built for any platform")
+                return
+            dest = self.asset_path("go-any")
+            with tarfile.open(dest, "w:gz") as tf:
+                for entry in sorted(staging.iterdir()):
+                    tf.add(entry, arcname=entry.name)
+            self.done("go", dest)
 
-    def pack_swift(self, platforms):
+    def pack_swift(self):
         src = WRAPPERS / "swift"
         if not (src / "Package.swift").is_file():
             return self.skip("swift", f"{src}/Package.swift missing")
@@ -333,7 +470,7 @@ class Packer:
             return self.skip("swift", "xcodebuild not on PATH (XCFramework)")
         libs = []
         for plat in SWIFT_UNIVERSAL_PLATFORMS:
-            if plat not in platforms:
+            if plat not in self.platforms:
                 continue
             tgz = find_native_tarball(self.version, plat)
             if tgz is None:
@@ -374,7 +511,7 @@ class Packer:
             xc = tmp / "KylinMask.xcframework"
             args += ["-output", str(xc)]
             run(args, check=self.strict)
-            zpath = self.asset_path("swift-apple-universal", ext="zip")
+            zpath = self.asset_path("swift-any", ext="zip")
             with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as zf:
                 for p in sorted(xc.rglob("*")):
                     zf.write(p, p.relative_to(tmp))
@@ -397,8 +534,12 @@ def main():
                     choices=LANGS,
                     help="subset to package (repeatable; default: all)")
     ap.add_argument("--platform", action="append", default=None,
-                    help="native platforms already built (repeatable; drives "
-                         "the link-time go/swift assets; default: common set)")
+                    help="native platforms already built (repeatable; a value may "
+                         "be a comma-separated list; drives the all-language "
+                         "`-any` bundling; default: common set)")
+    ap.add_argument("--allow-cross", action="store_true",
+                    help="accepted for CLI parity with build.py — has no effect "
+                         "here (this script only packages already-built tarballs)")
     ap.add_argument("--strict", action="store_true",
                     help="fail instead of skipping an unpkgable language")
     args = ap.parse_args()
@@ -407,20 +548,24 @@ def main():
     if not version.startswith("v"):
         version = f"v{version}"
     langs = args.lang or LANGS
-    # The platform being BUILT on this host — a single slug, unlike `platforms`
-    # below which is the multi-platform set for link-time assets (go/swift).
-    # Read it from --platform BEFORE `platforms` applies its default: that
-    # default's first element is "linux-x64" regardless of the actual host.
-    build_platform = args.platform[0] if args.platform else host_platform()
-    platforms = args.platform or [
-        "linux-x64", "darwin-arm64", "darwin-x64", "ios-arm64", "android-arm64"]
+    # `--platform` may be repeated and/or comma-separated; flatten into the
+    # multi-platform set bundled into every `-any` package.
+    raw_platforms = args.platform or [
+        "linux-x64", "darwin-x64", "darwin-arm64", "ios-arm64",
+        "android-arm64", "ohos-arm64", "windows-x64"]
+    platforms = [p for el in raw_platforms for p in el.split(",") if p]
+    # The platform being BUILT on this host — a single slug. A packaging runner
+    # compiles the addon for its OWN host arch, so derive it from the host, never
+    # from the multi-platform `platforms` list (which contains every target).
+    build_platform = host_platform()
 
     Packer.note("cpp", "no separate asset — the native tarball already "
                        "carries .h + .hpp + libs")
     Packer.note("rust", "no asset — consumers pin the git tag (AGENTS.md "
                         "Distribution Policy)")
 
-    pk = Packer(version, strict=args.strict, platform=build_platform)
+    pk = Packer(version, strict=args.strict, platform=build_platform,
+                platforms=platforms)
     for lang in langs:
         print(f"\n=== package [{lang}] ===")
         if lang == "python":
@@ -434,9 +579,9 @@ def main():
         elif lang == "java":
             pk.pack_java()
         elif lang == "go":
-            pk.pack_go(platforms)
+            pk.pack_go()
         elif lang == "swift":
-            pk.pack_swift(platforms)
+            pk.pack_swift()
 
     print("\n==> binding packaging done.")
     if pk.produced:

@@ -1,12 +1,16 @@
 """
 KylinMask Python binding (ctypes over the C-ABI core).
 
-The core library is resolved in this order:
-  1. bundled binary in this package (<platform>/kylinmask.*)
+The SDK ships ONE `python-any` package that bundles the core library for ALL
+platforms under `lib/<platform>/` (plus `include/`). At import we pick the core
+lib for the current runtime target:
+
+  1. bundled all-platform core lib: `lib/<platform>/kylinmask.{so,dylib,dll}`
   2. PYTHON_KYLINMASK_LIB environment variable (explicit path)
   3. a system-installed `kylinmask` on the loader path
 
-All public entry points are documented in API.md.
+where `<platform>` is `<os>-<arch>` (e.g. `linux-x64`, `darwin-arm64`,
+`windows-x64`, `android-arm64`). All public entry points are documented in API.md.
 """
 
 import ctypes
@@ -18,13 +22,37 @@ __all__ = ["KylinMaskError", "Engine", "version", "last_error", "default_config"
 _LIB: ctypes.CDLL | None = None
 
 
+def _platform_slug() -> str:
+    system = platform.system().lower()
+    machine = platform.machine().lower()
+    arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
+    if system == "windows":
+        return f"windows-{arch}"
+    if system == "darwin":
+        return f"darwin-{arch}"  # iOS consumers use the darwin slice
+    if system == "linux":
+        # Linux also spans the Android / OHOS kernels — disambiguate by the
+        # uname release string (python-on-android / on-ohos still reports Linux).
+        rel = ""
+        if hasattr(os, "uname"):
+            rel = (os.uname().release or "").lower()
+        if "android" in rel:
+            return f"android-{arch}"
+        if "ohos" in rel or "harmony" in rel:
+            return f"ohos-{arch}"
+        return f"linux-{arch}"
+    return f"{system}-{arch}"
+
+
 def _resolve_lib() -> ctypes.CDLL:
     here = os.path.dirname(os.path.abspath(__file__))
     system = platform.system().lower()
     name = {"windows": "kylinmask.dll", "darwin": "libkylinmask.dylib",
             "linux": "libkylinmask.so"}.get(system, "libkylinmask.so")
-    # 1) bundled
-    bundled = os.path.join(here, name)
+    # 1) bundled all-platform core lib: lib/<platform>/<name>, where <platform>
+    #    is the slug for THIS runtime target (the python-any package carries all).
+    pkg_root = os.path.dirname(here)
+    bundled = os.path.join(pkg_root, "lib", _platform_slug(), name)
     if os.path.exists(bundled):
         return ctypes.CDLL(bundled)
     # 2) explicit env override

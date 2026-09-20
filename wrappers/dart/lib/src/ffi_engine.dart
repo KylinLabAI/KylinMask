@@ -6,6 +6,51 @@ import 'package:ffi/ffi.dart';
 
 import 'engine.dart';
 
+/// Join path segments with the platform separator (avoids a `path` dependency).
+String _join(String a, String b, [String? c]) {
+  final sep = Platform.pathSeparator;
+  var out = a.endsWith(sep) ? a.substring(0, a.length - 1) : a;
+  out = '$out$sep$b';
+  if (c != null) out = '$out$sep$c';
+  return out;
+}
+
+/// The `<os>-<arch>` slug for THIS runtime target (e.g. `linux-x64`,
+/// `darwin-arm64`, `windows-x64`, `android-arm64`).
+String _slug() {
+  final arch = _arch();
+  if (Platform.isMacOS) return 'darwin-$arch';
+  if (Platform.isWindows) return 'windows-$arch';
+  if (Platform.isLinux) return 'linux-$arch';
+  if (Platform.isAndroid) return 'android-$arch';
+  if (Platform.isIOS) return 'ios-$arch';
+  return 'linux-$arch';
+}
+
+String _arch() {
+  final v = Platform.version;
+  if (v.contains('arm64') || v.contains('aarch64')) return 'arm64';
+  return 'x64';
+}
+
+/// Best-effort package root: walk up from the current script to `pubspec.yaml`.
+/// Returns null when it cannot be located (e.g. a compiled/snapshot app, where
+/// the native lib is bundled by the Flutter build instead).
+String? _packageRoot() {
+  try {
+    var dir = File(Platform.script.toFilePath()).parent;
+    for (var i = 0; i < 8; i++) {
+      if (File(_join(dir.path, 'pubspec.yaml')).existsSync()) return dir.path;
+      final parent = dir.parent;
+      if (parent.path == dir.path) break;
+      dir = parent;
+    }
+  } catch (_) {
+    // Non-file script URI (compiled/snapshot) — fall back to env/system paths.
+  }
+  return null;
+}
+
 /// Native (FFI) engine: `dart:ffi` binding over `libkylinmask`, the Rust
 /// C-FFI core. Pure glue — no masking logic lives here.
 ///
@@ -34,6 +79,19 @@ final class FfiEngine implements MaskEngine {
     // build/<platform>/<config> slug cannot be derived portably from Dart.
     final env = Platform.environment['KYLINMASK_LIB'];
     if (env != null && env.isNotEmpty) candidates.add(env);
+    // Bundled all-platform core libs ship under `native/<platform>/` inside the
+    // package (dart reserves `lib/` for its own source). Pick the one for THIS
+    // runtime target so the published `dart-any` package works everywhere.
+    final root = _packageRoot();
+    if (root != null) {
+      final dir = Directory(_join(root, 'native', _slug()));
+      if (dir.existsSync()) {
+        for (final n in names) {
+          final f = File(_join(dir.path, n));
+          if (f.existsSync()) candidates.add(f.path);
+        }
+      }
+    }
     candidates.addAll(names);
     for (final c in candidates) {
       try {

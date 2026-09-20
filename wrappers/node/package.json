@@ -7,14 +7,16 @@
   "type": "module",
   "files": [
     "dist",
-    "build/Release/kylinmask.node",
     "native",
-    "binding.gyp"
+    "binding.gyp",
+    "lib",
+    "include"
   ],
   "scripts": {
     "build:native": "node-gyp rebuild",
     "build:ts": "tsc -p tsconfig.json",
     "build": "npm run build:native && npm run build:ts",
+    "install": "node-gyp rebuild",
     "test": "node test/kylinmask.test.js"
   },
   "keywords": [

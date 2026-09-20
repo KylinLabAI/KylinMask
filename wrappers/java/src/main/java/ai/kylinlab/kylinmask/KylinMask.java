@@ -1,5 +1,6 @@
 package ai.kylinlab.kylinmask;
 
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -20,6 +21,45 @@ import com.sun.jna.ptr.IntByReference;
  * for the public contract.
  */
 public class KylinMask {
+
+    static {
+        // The published `java-any` package bundles the core lib for every
+        // platform under lib/<platform>/ next to the jar. Auto-discover the one
+        // for this runtime target and add it to JNA's search path, so the SDK
+        // works from a single package. Override via -Dkylinmask.native.dir or
+        // -Djna.library.path (the latter takes precedence when already set).
+        String dir = System.getProperty("kylinmask.native.dir");
+        if (dir == null) {
+            try {
+                var code = KylinMask.class.getProtectionDomain().getCodeSource();
+                if (code != null) {
+                    File jar = new File(code.getLocation().toURI());
+                    File base = jar.getParentFile(); // distribution root: jars + lib/
+                    File plat = new File(base, "lib/" + platformSlug());
+                    if (plat.isDirectory()) dir = plat.getAbsolutePath();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (dir != null) {
+            String cur = System.getProperty("jna.library.path");
+            System.setProperty("jna.library.path",
+                    cur == null ? dir : dir + File.pathSeparator + cur);
+        }
+    }
+
+    /** The `<os>-<arch>` slug for this runtime target (e.g. `linux-x64`). */
+    private static String platformSlug() {
+        String os = System.getProperty("os.name", "").toLowerCase();
+        String arch = System.getProperty("os.arch", "").toLowerCase();
+        boolean arm = arch.contains("aarch64") || arch.contains("arm64");
+        String a = arm ? "arm64" : "x64";
+        if (os.contains("win")) return "windows-" + a;
+        if (os.contains("mac") || os.contains("darwin")) return "darwin-" + a;
+        if (os.contains("android")) return "android-" + a;
+        if (os.contains("ohos") || os.contains("harmony")) return "ohos-" + a;
+        return "linux-" + a;
+    }
 
     /** Thrown on any core-side failure (bad config, invalid JSON, etc.). */
     public static class KylinMaskError extends RuntimeException {

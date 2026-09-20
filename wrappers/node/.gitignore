@@ -1,0 +1,11 @@
+# Pack-time artifacts: scripts/package_bindings.py explodes every platform's
+# native core lib into lib/<platform>/ and include/ so the published npm tarball
+# is universal. These are not source — they are generated at release packaging.
+/lib/
+/include/
+
+# Local build / install outputs
+/build/
+/node_modules/
+/dist/
+*.node
