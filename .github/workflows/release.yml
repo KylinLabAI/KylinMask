@@ -134,7 +134,7 @@ jobs:
 
   # ─── Phase 2a: package runtime-FFI + go-any on Linux ───────────────────────
   # Collects every native tarball and assembles the `-any` language packages.
-  # Every `<language>-any` package (ts/python/dart/java/go/wasm) bundles the core
+  # Every `<language>-any` package (ts/python/dart/java/kotlin/go/wasm) bundles the core
   # lib for ALL platforms under lib/<os>-<arch>/ + include/; js-lite (wasm) ships a
   # single .wasm. The wrapper resolves the right one at load/build time, so the SDK
   # user gets one package per language that works everywhere.
@@ -165,7 +165,7 @@ jobs:
       - name: Package language bindings (kylinmask-<tag>-<language>-any)
         run: |
           python3 scripts/package_bindings.py --version "$TAG" --allow-cross --strict \
-            --lang python --lang dart --lang node --lang js-lite --lang java --lang go
+            --lang python --lang dart --lang node --lang js-lite --lang java --lang kotlin --lang go
       - name: Debug list artifacts
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4

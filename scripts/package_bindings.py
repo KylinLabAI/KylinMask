@@ -24,7 +24,8 @@ registry-forced source exceptions):
     dart      kylinmask-<v>-dart-any.tar.gz        pub package (dart:ffi over Rust core; all-platform core libs bundled)
     node      kylinmask-<v>-ts-any.tar.gz          npm pack (dist JS + gyp addon src; all-platform core libs bundled); `--lang node`
     js-lite   kylinmask-<v>-wasm-any.tar.gz         npm pack (WASM binding over Rust core; single .wasm); `--lang js-lite`
-    java      kylinmask-<v>-java-any.tar.gz        JVM jars (kotlin+java, JNA; all-platform core libs bundled)
+    java      kylinmask-<v>-java-any.tar.gz        JVM jar (pure Java JNA, server integration; all-platform core libs bundled); `--lang java`
+    kotlin    kylinmask-<v>-kotlin-any.tar.gz      JVM jar (Kotlin facade over the Java binding, Android; all-platform core libs bundled); `--lang kotlin`
     go        kylinmask-<v>-go-any.tar.gz           cgo source + include/ + lib/<platform>/ (all platforms)
     swift     kylinmask-<v>-swift-any.zip           XCFramework (darwin x64/arm64 + ios arm64); `apple-universal` is non-compliant
 
@@ -95,7 +96,7 @@ WASM_TARGET_DIR = REPO_ROOT / "build" / "wasm32"
 # in git status (same policy as scripts/package.py).
 os.environ["CARGO_TARGET_DIR"] = str(WASM_TARGET_DIR)
 
-LANGS = ["python", "dart", "node", "js-lite", "java", "go", "swift"]
+LANGS = ["python", "dart", "node", "js-lite", "java", "kotlin", "go", "swift"]
 
 # Apple platforms an XCFramework covers (label: swift-apple-universal).
 SWIFT_UNIVERSAL_PLATFORMS = ["darwin-arm64", "darwin-x64", "ios-arm64"]
@@ -437,7 +438,7 @@ class Packer:
         self.done("js-lite", dest)
 
     def pack_java(self):
-        src = WRAPPERS / "kotlin"
+        src = WRAPPERS / "java"
         if not (src / "build.gradle.kts").is_file():
             return self.skip("java", f"{src}/build.gradle.kts missing")
         gradlew = src / "gradlew"
@@ -459,16 +460,52 @@ class Packer:
             staging = Path(staging)
             # bundle every platform's core lib under lib/<platform>/ + include/
             embedded = bundle_native_libs(staging, self.platforms, self.version)
+            if embedded == 0:
+                self.fail("java", "no native core tarball available for any "
+                                   "platform — a jar without the core lib is useless")
             for j in jars:
                 shutil.copy2(j, staging / j.name)
             dest = self.asset_path("java-any")
             with tarfile.open(dest, "w:gz") as tf:
                 for entry in sorted(staging.iterdir()):
                     tf.add(entry, arcname=entry.name)
-        if embedded == 0:
-            self.fail("java", "no native core tarball available for any "
-                               "platform — a jar without the core lib is useless")
         self.done("java", dest)
+
+    def pack_kotlin(self):
+        src = WRAPPERS / "kotlin"
+        if not (src / "build.gradle.kts").is_file():
+            return self.skip("kotlin", f"{src}/build.gradle.kts missing")
+        gradlew = src / "gradlew"
+        exe = [str(gradlew)] if gradlew.exists() else (
+            ["gradle"] if have("gradle") else None)
+        if exe is None:
+            return self.skip("kotlin", "gradlew/gradle not on PATH")
+        # `-Pk=v` — Gradle reads a bare `-Pk v` value as a task name.
+        if not (self.release_dir / "stage" / "lib").exists():
+            stage_native(self.platform, self.version)
+        run(exe + ["assemble",
+                   "-PkylinmaskLibDir=" + str(self.release_dir / "stage" / "lib"),
+                   "--no-daemon"],
+            cwd=src, check=self.strict)
+        jars = sorted((src / "build" / "libs").glob("*.jar"))
+        if not jars:
+            return self.skip("kotlin", "gradle assemble produced no jars")
+        with tempfile.TemporaryDirectory() as staging:
+            staging = Path(staging)
+            # bundle every platform's core lib under lib/<platform>/ + include/
+            # (the kotlin module compiles the java sources via sourceSets, so this
+            # jar is self-contained for Android consumers: Kotlin facade + JNA glue)
+            embedded = bundle_native_libs(staging, self.platforms, self.version)
+            if embedded == 0:
+                self.fail("kotlin", "no native core tarball available for any "
+                                     "platform — a jar without the core lib is useless")
+            for j in jars:
+                shutil.copy2(j, staging / j.name)
+            dest = self.asset_path("kotlin-any")
+            with tarfile.open(dest, "w:gz") as tf:
+                for entry in sorted(staging.iterdir()):
+                    tf.add(entry, arcname=entry.name)
+        self.done("kotlin", dest)
 
     # ── link-time packages (embed ALL platforms' native bits in one -any) ────
     def pack_go(self):
@@ -632,6 +669,8 @@ def main():
             pk.pack_js_lite()
         elif lang == "java":
             pk.pack_java()
+        elif lang == "kotlin":
+            pk.pack_kotlin()
         elif lang == "go":
             pk.pack_go()
         elif lang == "swift":

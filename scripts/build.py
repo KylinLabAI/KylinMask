@@ -33,15 +33,17 @@ DIST_ROOT = BUILD_ROOT / "dist"
 LANGS = ("rust", "cpp", "python", "go", "swift", "dart", "node", "js-lite", "kotlin", )
 
 # Language BINDINGS that produce a release asset (AGENTS.md Distribution Policy).
-# `rust` / `cpp` / `kotlin` are BUILD languages with no binding asset of their
-# own (cpp ships inside the native tarball, kotlin compiles the java sources), so
-# `package --lang` accepts only these — forwarding a build language would make
-# package_bindings.py exit on argparse's `invalid choice`, an error with no
-# business meaning.
-# `java` is package-only by design: it is compiled as part of the `kotlin`
-# gradle module, so `build`/`test --lang java` is deliberately not a value —
-# `package --lang java` is, because it ships a jar.
-BINDING_LANGS = ("python", "dart", "node", "js-lite", "java", "go", "swift")
+# `rust` / `cpp` are BUILD languages with no binding asset of their own (cpp ships
+# inside the native tarball), so `package --lang` accepts only these — forwarding a
+# build language would make package_bindings.py exit on argparse's `invalid choice`,
+# an error with no business meaning.
+# The JVM bindings ship as TWO assets: `java` (server, pure-Java JNA module in
+# wrappers/java) and `kotlin` (Android, Kotlin facade over the Java binding in
+# wrappers/kotlin). `kotlin` is also a BUILD language (it assembles its own gradle
+# module); `java` is package-only by design (it is built by package_bindings.py,
+# so `build`/`test --lang java` is deliberately not a value — `package --lang java`
+# is, because it ships a jar).
+BINDING_LANGS = ("python", "dart", "node", "js-lite", "java", "kotlin", "go", "swift")
 
 # OutputFolder §3.1: full set of platform slugs
 PLATFORM_SLUGS = (
