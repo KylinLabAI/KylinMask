@@ -1,0 +1,240 @@
+# .woodpecker/ci.yml
+#
+# KylinMask SDK — PRE-RELEASE (vX.Y.Z-rcN) packaging & publishing (Woodpecker CI).
+# Woodpecker equivalent of .github/workflows/ci.yml (Stage J — internal test env).
+# Official releases (non-rc `v*` tags) are handled by .woodpecker/release.yml.
+#
+# Pre-release policy (AGENTS.md / README):
+#   - Build native libs PER HOST + per-platform language-binding packages
+#     (kylinmask-<tag>-<lang>-<platform>), using the SAME commands as release.yml.
+#   - Publish to KylinArtifacts ONLY (internal QA channel). NEVER a GitHub release
+#     on the source repo, NEVER a Gitee mirror. `publish` attaches --release-type
+#     itself (non-official for -rcN), so the caller never passes it.
+#
+# ── Woodpecker-specific notes ────────────────────────────────────────────────
+# * Cross-OS native artifacts are shared through an S3-compatible bucket
+#   (woodpeckerci/plugin-s3 on Linux; `aws` CLI natively on macOS/Windows).
+#   Required repo secrets: s3_endpoint, s3_bucket, s3_access_key, s3_secret_key,
+#   s3_region, gh_ci_public_token, gitee_release_token.
+# * Agent requirements: linux/amd64 (Docker Linux agent); windows/amd64 (Rust +
+#   MSVC + git-bash + aws); darwin/arm64 (Xcode + Rust + Go + aws).
+# * rc vs non-rc: every step guards on the tag and exits 0 early unless the tag
+#   contains "-rc". (If your Woodpecker version supports `when.tag` glob, tighten
+#   the pipeline `when:` and drop the inline guards.)
+#
+# ⚠ If you keep the GitHub ci.yml active on the same repo, a `v*-rc*` tag will
+#   trigger BOTH and double-publish. Disable one CI system for pre-releases.
+
+# ─── Version gate (tag minus -rcN must match Cargo.toml) ─────────────────────
+verify-version:
+  labels:
+    platform: linux/amd64
+  image: rust:latest
+  when:
+    event: tag
+  environment:
+    TAG: ${CI_COMMIT_TAG}
+  commands:
+    - |
+      case "$TAG" in
+        *-rc*) ;;
+        *) echo ":: not a pre-release tag ($TAG) — skip"; exit 0;;
+      esac
+      set -euo pipefail
+      TAG_VERSION="${TAG#v}"      # v1.2.0-rc1 -> 1.2.0-rc1
+      TAG_VERSION="${TAG_VERSION%%-*}"  # 1.2.0-rc1 -> 1.2.0
+      CARGO_VERSION=$(python3 -c "
+      import re
+      text = open('Cargo.toml', encoding='utf-8').read().split('[workspace.package]', 1)[1]
+      print(re.search(r'^version\s*=\s*\"([^\"]+)\"', text, re.M).group(1))
+      ")
+      echo "tag:   $TAG_VERSION"
+      echo "cargo: $CARGO_VERSION"
+      if [ "$TAG_VERSION" != "$CARGO_VERSION" ]; then
+        echo "::error::Version mismatch: tag is v$TAG_VERSION but Cargo.toml is $CARGO_VERSION."
+        exit 1
+      fi
+      echo "OK Version check passed"
+
+# ─── Build test packages per host ────────────────────────────────────────────
+build-test-package-linux:
+  labels:
+    platform: linux/amd64
+  image: rust:latest
+  depends_on: [verify-version]
+  when:
+    event: tag
+  environment:
+    PRODUCT: kylinmask
+    SCRIPT: scripts/build.py
+    TAG: ${CI_COMMIT_TAG}
+  steps:
+    - name: build
+      commands:
+        - |
+          case "$TAG" in
+            *-rc*) ;;
+            *) echo ":: not a pre-release tag — skip"; exit 0;;
+          esac
+          for p in linux-x64; do
+            python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross --strict
+          done
+        - |
+          case "$TAG" in
+            *-rc*) ;;
+            *) exit 0;;
+          esac
+          apt-get update -qq && apt-get install -y -qq default-jdk nodejs npm >/dev/null
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --version 0.2.99 --locked
+          python3 "$SCRIPT" package --version "$TAG" --allow-cross --strict \
+            --lang python,dart,node,js-lite --platform linux-x64
+        - ls -l build/dist/
+    - name: upload
+      image: woodpeckerci/plugin-s3
+      settings:
+        endpoint: { from_secret: s3_endpoint }
+        bucket: { from_secret: s3_bucket }
+        access_key: { from_secret: s3_access_key }
+        secret_key: { from_secret: s3_secret_key }
+        region: { from_secret: s3_region }
+        path_style: true
+        source: build/dist/kylinmask-*
+        target: kylinmask/${CI_COMMIT_TAG}
+        strip_prefix: build/dist/
+
+build-test-package-apple:
+  labels:
+    platform: darwin/arm64
+  depends_on: [verify-version]
+  when:
+    event: tag
+  environment:
+    PRODUCT: kylinmask
+    SCRIPT: scripts/build.py
+    TAG: ${CI_COMMIT_TAG}
+    S3_BUCKET: { from_secret: s3_bucket }
+    AWS_ACCESS_KEY_ID: { from_secret: s3_access_key }
+    AWS_SECRET_ACCESS_KEY: { from_secret: s3_secret_key }
+    AWS_DEFAULT_REGION: { from_secret: s3_region }
+    AWS_ENDPOINT_URL: { from_secret: s3_endpoint }
+    AWS_S3_ADDRESSING_STYLE: path
+    AWS_EC2_METADATA_DISABLED: "true"
+  steps:
+    - name: build
+      commands:
+        - |
+          case "$TAG" in
+            *-rc*) ;;
+            *) echo ":: not a pre-release tag — skip"; exit 0;;
+          esac
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin aarch64-apple-ios
+          for p in darwin-arm64 darwin-x64 ios-arm64; do
+            python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross --strict
+          done
+          python3 "$SCRIPT" package --version "$TAG" --allow-cross --strict \
+            --lang go,swift --platform darwin-arm64,darwin-x64,ios-arm64
+        - ls -l build/dist/
+    - name: upload
+      commands:
+        - command -v aws >/dev/null 2>&1 || pip install --quiet awscli
+        - aws s3 sync build/dist/ s3://"$S3_BUCKET"/kylinmask/"$TAG"/ --endpoint-url "$AWS_ENDPOINT_URL" --no-progress
+
+build-test-package-windows:
+  labels:
+    platform: windows/amd64
+  depends_on: [verify-version]
+  when:
+    event: tag
+  environment:
+    PRODUCT: kylinmask
+    SCRIPT: scripts/build.py
+    TAG: ${CI_COMMIT_TAG}
+    S3_BUCKET: { from_secret: s3_bucket }
+    AWS_ACCESS_KEY_ID: { from_secret: s3_access_key }
+    AWS_SECRET_ACCESS_KEY: { from_secret: s3_secret_key }
+    AWS_DEFAULT_REGION: { from_secret: s3_region }
+    AWS_ENDPOINT_URL: { from_secret: s3_endpoint }
+    AWS_S3_ADDRESSING_STYLE: path
+    AWS_EC2_METADATA_DISABLED: "true"
+  steps:
+    - name: build
+      commands:
+        - bash -c 'case "$TAG" in *-rc*) ;; *) echo "skip (not pre-release)"; exit 0;; esac; python3 "$SCRIPT" package --platform windows-x64 --version "$TAG" --allow-cross --strict'
+        - bash -c 'ls -l build/dist/'
+    - name: upload
+      commands:
+        - bash -c 'command -v aws >/dev/null 2>&1 || pip install --quiet awscli; aws s3 sync build/dist/ s3://"$S3_BUCKET"/kylinmask/"$TAG"/ --endpoint-url "$AWS_ENDPOINT_URL" --no-progress'
+
+# ─── Publish test packages to KylinArtifacts (internal QA channel only) ──────
+publish-test-package:
+  labels:
+    platform: linux/amd64
+  image: rust:latest
+  depends_on: [build-test-package-linux, build-test-package-apple, build-test-package-windows]
+  when:
+    event: tag
+  environment:
+    PRODUCT: kylinmask
+    SCRIPT: scripts/build.py
+    TAG: ${CI_COMMIT_TAG}
+    GH_TOKEN: { from_secret: gh_ci_public_token }
+    GITHUB_TOKEN: { from_secret: gh_ci_public_token }
+    GITEE_RELEASE_TOKEN: { from_secret: gitee_release_token }
+    S3_BUCKET: { from_secret: s3_bucket }
+    AWS_ACCESS_KEY_ID: { from_secret: s3_access_key }
+    AWS_SECRET_ACCESS_KEY: { from_secret: s3_secret_key }
+    AWS_DEFAULT_REGION: { from_secret: s3_region }
+    AWS_ENDPOINT_URL: { from_secret: s3_endpoint }
+    AWS_S3_ADDRESSING_STYLE: path
+    AWS_EC2_METADATA_DISABLED: "true"
+  steps:
+    - name: download-all
+      image: amazon/aws-cli
+      environment:
+        S3_BUCKET: { from_secret: s3_bucket }
+        AWS_ACCESS_KEY_ID: { from_secret: s3_access_key }
+        AWS_SECRET_ACCESS_KEY: { from_secret: s3_secret_key }
+        AWS_DEFAULT_REGION: { from_secret: s3_region }
+        AWS_ENDPOINT_URL: { from_secret: s3_endpoint }
+        AWS_S3_ADDRESSING_STYLE: path
+        AWS_EC2_METADATA_DISABLED: "true"
+        TAG: ${CI_COMMIT_TAG}
+      commands:
+        - aws s3 sync s3://"$S3_BUCKET"/kylinmask/"$TAG"/ build/dist/ --endpoint-url "$AWS_ENDPOINT_URL" --no-progress
+    - name: checksum
+      commands:
+        - |
+          case "$TAG" in
+            *-rc*) ;;
+            *) echo ":: not a pre-release tag — skip"; exit 0;;
+          esac
+          cd build/dist
+          for f in kylinmask-*; do
+            [ -f "$f" ] && [ "${f##*.}" != "sha256" ] && sha256sum "$f" > "$f.sha256"
+          done
+          ls -l
+    - name: provision-kylinartifacts
+      commands:
+        - |
+          case "$TAG" in
+            *-rc*) ;;
+            *) echo ":: not a pre-release tag — skip"; exit 0;;
+          esac
+          set -euo pipefail
+          KA_DIR="$HOME/kylinartifacts"
+          echo "KYLINARTIFACTS_DIR=$KA_DIR" >> "$CI_WORKSPACE/.kylinartifacts.env"
+          REF="${KYLINARTIFACTS_VERSION:-master}"
+          if [ "$REF" = "master" ]; then
+            echo "::warning::KYLINARTIFACTS_VERSION unset — cloning default branch."
+          fi
+          git clone --depth 1 --branch "$REF" https://gitee.com/KylinLab/KylinArtifacts.git "$KA_DIR"
+    - name: publish
+      commands:
+        - |
+          case "$TAG" in
+            *-rc*) ;;
+            *) echo ":: not a pre-release tag — skip"; exit 0;;
+          esac
+          set -a; [ -f "$CI_WORKSPACE/.kylinartifacts.env" ] && . "$CI_WORKSPACE/.kylinartifacts.env"; set +a
+          python3 "$SCRIPT" publish --version "$TAG" --strict
