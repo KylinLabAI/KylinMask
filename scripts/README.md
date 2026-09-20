@@ -19,9 +19,12 @@ Recommended path: `scripts/build.py` (the ONLY accepted filename — Engine §2 
 
 | Parameter | Rule | Anchor |
 |-----------|------|--------|
-| `--lang` | language subset; full value set: ScriptContract §3.1; the value → asset-token mapping in this section is the sole authority (copy: `app-release-build-script-creator/references/lang-token-map.md`) | §3.1 |
-| `--platform` | `any` or `<os>-<arch>`; **must be explicitly pinned**; anything outside the set errors directly, no silent downgrade | §3.2 |
+| `--lang` | language subset; full value set: ScriptContract §3.1; the value → asset-token mapping in this section is the sole authority (copy: `app-release-build-script-creator/references/lang-token-map.md`). `package` accepts only languages that ship a **binding asset** (`python dart node js-lite java go swift`) — `java` is package-only, it is compiled by the `kotlin` module | §3.1 |
+| `--platform` | `any` or `<os>-<arch>`; `package` also accepts a comma-separated list (one CI matrix row); **must be explicitly pinned**; anything outside the set errors directly, no silent downgrade. `any` is a platform-independent label, not a build target: it produces no native tarball, and the link-time bindings (`go`, `swift`) reject it | §3.2 |
+| `--config` | **top-level** parameter: it must precede the subcommand (`build.py --config <c> build …`), not follow it. Only `release` is implemented — the engine (`scripts/local.py`) pins `CONFIG="release"`, so any other value fails loudly instead of emitting release artifacts under a differently named directory | §3.3 |
 | `--version` | CI passes an exact v-prefixed version, strictly consistent with the source tag; when omitted, read the repo package manifest (a `dev` fallback is an anti-pattern) | §3.3 |
+| `--strict` | **required for CI**: missing toolchain = fatal; local best-effort (prints `skip [lang]`). `package` forwards it to `scripts/package_bindings.py` | §3.4 |
+| `--allow-cross` | `build` / `package` / `publish` share the same semantics: open non-host-native targets within the Engine §3 matrix | §3.2 |
 
 #### `--version` manifest resolution (ScriptContract §3.3)
 
@@ -38,8 +41,6 @@ itself (`-rcN` ⇒ `non-official`) so callers never pass it (Engine §4.4). It p
 KylinArtifacts CLI is resolved from env `KYLINARTIFACTS_DIR`, else `$KYLIN_OPC_DIR/KylinArtifacts`
 — it is **not** a package-manager install. Missing CLI or missing assets ⇒ **hard failure**
 (an unfilled publish must never report green).
-| `--strict` | **required for CI**: missing toolchain = fatal; local best-effort (prints `skip [lang]`) | §3.4 |
-| `--allow-cross` | `build`/`package`/`publish` share the same semantics: open non-host-native targets within the Engine §3 matrix | §3.2 |
 
 ### `--strict` two-tier semantics (ScriptContract §3.4)
 
@@ -52,13 +53,15 @@ KylinArtifacts CLI is resolved from env `KYLINARTIFACTS_DIR`, else `$KYLIN_OPC_D
 
 | Form | Action | Clears `build/.cache` |
 |------|--------|:---:|
-| `clean` (default) | `rm -rf build/<p>/<c>` | **No** |
+| `clean` (default) | `rm -rf build/<p>/<c>` + `build/<p>/<triple>/<c>` (cross/wasm triple layer) | **No** |
 | `clean:artifact` | clears only `bin` / `lib` / `pkg` / `stage` | **No** |
 | `clean:obj` | clears `obj` / `gen` | **No** |
 | `clean:cache` | `rm -rf build/.cache` | Yes (only this tier, and explicit) |
 | `clean:all` | `rm -rf build` | Yes (full restart) |
 
 > Red line: the default `clean` **must not** delete `build/.cache`, otherwise every clean triggers a full re-download of dependencies.
+>
+> `wasm32` is a build-time-only slug (Engine §3), so `clean --platform wasm32` is rejected on Windows — it is not in the host matrix. The plain `clean` and `clean:all` tiers already sweep `build/wasm32/` (and every `build/<p>/<triple>/<c>` cross layer), so no explicit platform is needed.
 
 ## Output layout (OutputFolder §0 / §2)
 
@@ -119,10 +122,17 @@ The workflow YAML only does thin orchestration: triggers, matrix→script-parame
 Every build/test step is a single line `build <cmd>` and **must carry `--strict`**; the full YAML text
 should yield **0 hits** when searching for `g++` / `npm run` / `cargo build` / `gradle` / `swift build`.
 
-## To fill in
+## Implementation status
 
-`build.py`'s `run_step()` is a placeholder: fill in the per-language standard tool calls (thin wrapper, zero business
-logic), and ensure output is redirected to the three-way subdirectory structure under `build/<p>/<c>/`.
+`build.py`'s `run_step()` is **implemented**: it delegates every per-language
+toolchain call to `scripts/local.py` (thin wrapper, zero business logic), which
+writes into `build/<p>/<c>/{gen,obj,lib,bin,stage,test,pkg}`. To add a language,
+register it in `local.py`'s `BUILD` / `TEST` tables — never inline a tool call in
+YAML.
+
+Note: `local.py` pins `CONFIG="release"` and builds the host it runs on, so
+`build.py` accepts only `--config release` (fails loudly otherwise) and does not
+forward `--platform` to the engine.
 
 `build` / `test` / `clean` / `package` / `publish` themselves are fully implemented by the scaffold —
 `package` keeps compound extensions intact (`.tar.gz` never collapses to `.gz`) and `publish` already

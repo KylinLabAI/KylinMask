@@ -29,9 +29,9 @@ language wrapper** (the C-FFI in `core/` is the only compute layer).
 ## Running
 
 ```bash
-# Python wrapper (needs libkylinmask built: cargo build --release; the loader
-# finds target/release/{libkylinmask.so|libkylinmask.dylib|kylinmask.dll}
-# automatically — set KYLINMASK_LIB only to override)
+# Python wrapper (needs libkylinmask built: python3 scripts/build.py build; the
+# loader finds build/<platform>/release/{libkylinmask.so|libkylinmask.dylib|
+# kylinmask.dll} automatically — set KYLINMASK_LIB only to override)
 python3 test/runners/conformance.py --lang python
 
 # Node wrapper (needs the addon built first)
@@ -54,7 +54,7 @@ Swift / Java / Kotlin / Dart / js-lite / Python / Go / Node).
 
 | Language | Fixture-driven conformance | Where it runs |
 |---|---|---|
-| Rust | `cargo test` (source of truth) | `test` job |
+| Rust | `python3 scripts/build.py test` (source of truth; runs `cargo test`) | `test` job |
 | Python | `conformance.py --lang python` | `bindings` job |
 | Node/TS | `conformance.py --lang node` | `bindings` job |
 | Dart | `conformance.py --lang dart` + `dart test` | `bindings` job |

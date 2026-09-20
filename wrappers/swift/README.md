@@ -25,8 +25,8 @@ root). CI verifies this with `cmp` — if the core header changes, re-copy it.
 Build the native library first, then make it discoverable for the linker:
 
 ```bash
-cargo build --release                      # repo root
-export LIBRARY_PATH="$PWD/target/release"  # ld finds libkylinmask.dylib/.so
+python3 scripts/build.py build                                  # repo root
+export LIBRARY_PATH="$PWD/build/<platform>/release/stage/lib"   # ld finds libkylinmask.dylib/.so
 
 cd wrappers/swift
 swift test

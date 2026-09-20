@@ -27,18 +27,13 @@ final class FfiEngine implements MaskEngine {
       'libkylinmask.dylib', // macOS
     ];
     final candidates = <String>[];
+    // scripts/local.py injects KYLINMASK_LIB (plus LD_LIBRARY_PATH / DYLD_* /
+    // PATH) for every build and test invocation, so the env entry below is the
+    // authoritative one. There is deliberately NO repo-relative `target/`
+    // fallback: build/ is the only artifact root (OutputFolder §9) and its
+    // build/<platform>/<config> slug cannot be derived portably from Dart.
     final env = Platform.environment['KYLINMASK_LIB'];
     if (env != null && env.isNotEmpty) candidates.add(env);
-    for (final sub in const [
-      '../../target/release',
-      '../../target/debug',
-      '../../../target/release',
-      '../../../target/debug',
-    ]) {
-      for (final name in names) {
-        candidates.add('$sub/$name');
-      }
-    }
     candidates.addAll(names);
     for (final c in candidates) {
       try {
@@ -63,7 +58,8 @@ final class FfiEngine implements MaskEngine {
     final lib = _lib;
     if (lib == null) {
       throw StateError(
-          'libkylinmask not found; set KYLINMASK_LIB or build with `cargo build --release`');
+          'libkylinmask not found; set KYLINMASK_LIB or build the core with '
+          '`python3 scripts/build.py build`');
     }
     _createFn = lib
         .lookup<NativeFunction<Pointer<Void> Function(Pointer<Utf8>, Uint64, Pointer<Int32>)>>(

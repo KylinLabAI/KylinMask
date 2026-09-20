@@ -10,16 +10,17 @@ The binding is source-only (nothing to compile). Build the core once, then put
 this directory on the import path:
 
 ```bash
-cargo build --release          # target/release/libkylinmask.so (Linux)
-                               # target/release/libkylinmask.dylib (macOS)
-                               # target/release/kylinmask.dll (Windows — no `lib` prefix)
+python3 scripts/build.py build # -> build/<platform>/release/
+                               #    libkylinmask.so (Linux) / libkylinmask.dylib (macOS)
+                               #    kylinmask.dll (Windows — no `lib` prefix)
 export PYTHONPATH=wrappers/python
 ```
 
-The loader looks for `libkylinmask.*` and `kylinmask.*` (Windows drops the `lib`
-prefix) in `../../../target/release`, `../../../target/debug` and `.` — all
-relative to the package, i.e. the repo-root `target/` after `cargo build`. You
-can also point it directly:
+The loader resolves the core in this order: a library bundled next to this
+package, `PYTHON_KYLINMASK_LIB` (explicit path), then the system loader path.
+`scripts/local.py test --lang python` sets `PYTHON_KYLINMASK_LIB` to
+`build/<platform>/release/<lib>` automatically — `build/` is the repo's only
+artifact root, there is no `target/`. You can also point it directly:
 
 ```bash
 export KYLINMASK_LIB=/path/to/libkylinmask.so      # Linux
@@ -27,7 +28,7 @@ export KYLINMASK_LIB=/path/to/libkylinmask.dylib   # macOS
 ```
 
 ```powershell
-$env:KYLINMASK_LIB = "target\release\kylinmask.dll"   # Windows
+$env:PYTHON_KYLINMASK_LIB = "build\windows-x64\release\kylinmask.dll"   # Windows
 ```
 
 ## Usage
@@ -87,7 +88,7 @@ Notes:
 ## Tests
 
 ```bash
-cargo build --release
+python3 scripts/build.py build
 python wrappers/python/test_kylinmask.py
 # or: python scripts/local.py test --lang python
 ```

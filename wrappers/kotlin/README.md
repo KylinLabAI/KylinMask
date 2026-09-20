@@ -18,9 +18,9 @@ wrappers/kotlin/
 ## Build & test
 
 ```bash
-cargo build --release        # repo root
+python3 scripts/build.py build        # repo root -> build/<platform>/release/stage/lib
 cd wrappers/kotlin
-gradle test -PkylinmaskLibDir=../../target/release
+gradle test -PkylinmaskLibDir=../../build/<platform>/release/stage/lib
 ```
 
 ## Android integration
@@ -38,6 +38,8 @@ app/src/main/jniLibs/
 Build the `.so` files with the Android NDK toolchain:
 
 ```bash
+cd <repo-root>                                     # $PWD below must be the repo root
+export CARGO_TARGET_DIR=$PWD/build/android-arm64    # cargo appends <triple>/<config>
 for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
   cargo build --release --target "$target" --manifest-path core/Cargo.toml
 done

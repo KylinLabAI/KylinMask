@@ -2,7 +2,7 @@ name: kylinmask
 description: >-
   KylinMask — cross-language data-masking SDK. Dart FFI binding over the
   C-FFI core (libkylinmask). No pure-Dart fallback: the native library is
-  required at runtime (set KYLINMASK_LIB or build with `cargo build --release`).
+  required at runtime (set KYLINMASK_LIB or build with `python3 scripts/build.py build`).
 version: 0.1.0
 homepage: https://gitee.com/KylinLab/KylinMask
 repository: https://gitee.com/KylinLab/KylinMask

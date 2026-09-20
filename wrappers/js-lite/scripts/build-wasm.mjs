@@ -2,7 +2,7 @@
 // into lib/wasm. Run via `npm run build:wasm` (or automatically by `npm test`).
 //
 //   cargo build -p kylinmask --target wasm32-unknown-unknown --release --features wasm
-//   wasm-bindgen <target>/wasm32-unknown-unknown/release/kylinmask.wasm \
+//   wasm-bindgen build/wasm32/wasm32-unknown-unknown/release/kylinmask.wasm \
 //       --out-dir wrappers/js-lite/lib/wasm --target web
 //
 // Requires: `rustup target add wasm32-unknown-unknown` and `wasm-bindgen-cli`
@@ -13,16 +13,21 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = fileURLToPath(import.meta.url);
-const root = resolve(here, '../../..'); // repo root (workspace)
-const wasmOut = resolve(here, '../lib/wasm'); // wrappers/js-lite/lib/wasm
+// `here` is a FILE path, so every level below has to climb one extra time:
+// build-wasm.mjs -> scripts -> js-lite -> wrappers -> repo root.
+const root = resolve(here, '../../../..'); // repo root (workspace)
+const wasmOut = resolve(here, '../../lib/wasm'); // wrappers/js-lite/lib/wasm
 
-// The wasm artifact lands in the cargo target directory. Honour CARGO_TARGET_DIR
-// (scripts/local.py sets it to a per-host `build/<platform>` dir and forwards it
-// to npm) so we read the wasm from wherever cargo actually wrote it; otherwise
-// fall back to the default workspace-root `target/`.
+// The wasm artifact lands in the cargo target directory. Default to
+// `build/wasm32` — the same dir scripts/local.py:WASM_TARGET_DIR and
+// scripts/package_bindings.py:WASM_TARGET_DIR use — so a bare `npm run
+// build:wasm` never writes the forbidden repo-root `target/` (OutputFolder §0 /
+// §9). A CARGO_TARGET_DIR from the caller still wins (local.py forwards it to
+// npm), and the resolved dir is passed to cargo explicitly below so reading and
+// writing always agree on ONE directory.
 const cargoTargetDir = process.env.CARGO_TARGET_DIR
   ? resolve(root, process.env.CARGO_TARGET_DIR)
-  : resolve(root, 'target');
+  : resolve(root, 'build', 'wasm32');
 const wasm = resolve(
   cargoTargetDir,
   'wasm32-unknown-unknown/release/kylinmask.wasm'
@@ -45,7 +50,11 @@ execFileSync(
     '--release',
     '--features', 'wasm',
   ],
-  { cwd: root, stdio: 'inherit' }
+  {
+    cwd: root,
+    stdio: 'inherit',
+    env: { ...process.env, CARGO_TARGET_DIR: cargoTargetDir },
+  }
 );
 
 execFileSync(

@@ -21,10 +21,13 @@ calling the stable C ABI directly — the same path every language wrapper
 
 ```bash
 cd examples/cpp_with_core
-g++ main.cpp -o cpp_with_core \
+# The binary goes into build/ too — never leave it in the source tree.
+mkdir -p ../../build/<platform>/<config>/test
+g++ main.cpp -o ../../build/<platform>/<config>/test/cpp_with_core \
   -I../../build/<platform>/<config>/stage/include \
   -L../../build/<platform>/<config>/stage/lib -lkylinmask
-LD_LIBRARY_PATH=../../build/<platform>/<config>/stage/lib ./cpp_with_core   # Linux
+LD_LIBRARY_PATH=../../build/<platform>/<config>/stage/lib \
+  ../../build/<platform>/<config>/test/cpp_with_core   # Linux
 ```
 
 Add `-Wl,-rpath,$PWD/../../build/<platform>/<config>/stage/lib` at link time if the shared lib
@@ -35,9 +38,11 @@ is not in the dynamic linker search path at runtime (macOS uses
 
 ```powershell
 cd examples\cpp_with_core
-cl /nologo /W4 /I..\..\dist\packages\include main.cpp ^
-   /link /LIBPATH:..\..\dist\packages\lib kylinmask.lib
-.\cpp_with_core.exe
+if not exist ..\..\build\<platform>\<config>\test mkdir ..\..\build\<platform>\<config>\test
+cl /nologo /W4 /I..\..\build\<platform>\<config>\stage\include main.cpp ^
+   /Fe:..\..\build\<platform>\<config>\test\cpp_with_core.exe ^
+   /link /LIBPATH:..\..\build\<platform>\<config>\stage\lib kylinmask.lib
+..\..\build\<platform>\<config>\test\cpp_with_core.exe
 ```
 
 (`kylinmask.lib` staged by `scripts/package.py` is the static library, so the

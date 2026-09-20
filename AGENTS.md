@@ -48,7 +48,7 @@ wrappers. Module ownership (see `core_module_design.md` for contracts):
 - **Stable C-FFI.** The C ABI in `core/src/ffi.rs` is the contract; wrapper output must be byte-identical across languages for the same input — enforced by the centralized conformance suite in `test/` (`fixtures/cases.json` + `runners/`).
 - **No network, no telemetry.** The core never calls out; no PII leaves the process.
 - **No hardcoded secrets.** Config/keys are never embedded.
-- **Tests are a gate.** Every acceptance criterion has a test. `cargo test` (unit + integration + FFI + doctest) and per-SDK smoke tests must be green.
+- **Tests are a gate.** Every acceptance criterion has a test. `python3 scripts/build.py test` (unit + integration + FFI + doctest) and per-SDK smoke tests must be green.
 - **Docs are canonical in `kylin_app`.** `docs/engineering` and `docs/production` are symlinks — do not commit resolved copies.
 - **Keep the brief's scope.** SDK only; no GUI, no productized compliance reporting in this repo.
 
@@ -83,10 +83,10 @@ CI 直接调 `kyart.py publish`，因为矩阵已预先产出制品。
 
 ## Quality Bar
 
-- `cargo test --release` green (unit + integration + FFI + doctest).
+- `python3 scripts/build.py test` green (unit + integration + FFI + doctest).
 - Per-SDK smoke tests green: `python3 wrappers/python/test_kylinmask.py`, `go test ./wrappers/go/kylinmask`, `node wrappers/node/test/kylinmask.test.js` (after `npm run build`).
 - Cross-language conformance green: `python3 test/runners/conformance.py --lang python --lang node` (see `test/README.md`).
-- `cargo clippy` clean; `cargo fmt --check` passes.
+- `CARGO_TARGET_DIR=$PWD/build/<platform> cargo clippy` clean; `cargo fmt --check` passes.
 - No compute leaks into a wrapper; FFI output byte-identical across languages.
 
 ## Runtime & Temp Files (MANDATORY)
@@ -102,9 +102,9 @@ into the repo tree:
 ## Common Commands
 
 ```bash
-cargo build --release          # core + libkylinmask (.so/.dylib/.dll/.a/.rlib)
-cargo test --release           # unit + integration + FFI + doctest
-cargo run --release --example bench
+python3 scripts/build.py build  # core + libkylinmask (.so/.dylib/.dll/.a/.rlib)
+python3 scripts/build.py test   # unit + integration + FFI + doctest
+CARGO_TARGET_DIR=$PWD/build/<platform> cargo run --release --example bench
 # Per-SDK smoke (see each wrappers/<lang>/README.md)
 python3 wrappers/python/test_kylinmask.py
 go test ./wrappers/go/kylinmask
@@ -116,3 +116,15 @@ python3 scripts/build.py package --platform <os-arch>   # thin contract over scr
 # Publish native artifacts to KylinArtifacts (see "Distribution Policy")
 python3 scripts/build.py publish --dry-run              # thin contract over scripts/publish.py
 ```
+
+> **One artifact root.** Every output of `build` / `test` / `package` lands in
+> `build/` (OutputFolder §0). A repo-root `target/` is a forbidden second artifact
+> root, so any direct `cargo` invocation must redirect it as well, e.g.
+> `CARGO_TARGET_DIR=$PWD/build/<platform> cargo clippy`.
+>
+> Two kinds of output legitimately sit outside `build/` — both gitignored and
+> both cleared by `clean`. (1) in-package artifacts shipped inside an npm
+> tarball: `wrappers/node/build/` (node-gyp), `wrappers/node/dist/` (tsc),
+> `wrappers/js-lite/lib/wasm/` (wasm-bindgen glue). (2) toolchain metadata its
+> own tool insists on: `wrappers/kotlin/{build,.gradle,.kotlin,bin}`,
+> `wrappers/swift/.build`, `wrappers/dart/{.dart_tool,pubspec.lock}`.

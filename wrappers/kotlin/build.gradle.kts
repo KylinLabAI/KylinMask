@@ -2,9 +2,10 @@
 //
 // Compiles the Java/JNA binding (wrappers/java) together with the Kotlin
 // facade so the module is self-contained. Requires libkylinmask at test time:
-//   cargo build --release   # repo root
-//   ./gradlew test -PkylinmaskLibDir=../../target/release
-// (the CI job passes -PkylinmaskLibDir; jna.library.path is set from it).
+//   python3 scripts/build.py build   # -> build/<platform>/release/stage/lib
+//   ./gradlew test -PkylinmaskLibDir=../../build/<platform>/release/stage/lib
+// (scripts/local.py and scripts/package_bindings.py both pass
+// -PkylinmaskLibDir automatically; jna.library.path is set from it).
 
 plugins {
     kotlin("jvm") version "2.0.20"
@@ -36,7 +37,16 @@ tasks.test {
     useJUnitPlatform()
     val libDir = (project.findProperty("kylinmaskLibDir") as String?)
         ?: System.getenv("KYLINMASK_LIB_DIR")
-        ?: "../../target/release"
+        // No relative `target/` fallback: build/ is the only artifact root
+        // (OutputFolder §9), and the build/<platform>/<config> slug cannot be
+        // derived here without duplicating the host matrix. Fail loudly instead
+        // of silently pointing at a directory that does not exist.
+        ?: error(
+            "kylinmaskLibDir / KYLINMASK_LIB_DIR is unset — build the core "
+                + "first (`python3 scripts/build.py build`); scripts/local.py "
+                + "and scripts/package_bindings.py pass -PkylinmaskLibDir "
+                + "automatically."
+        )
     systemProperty("jna.library.path", libDir)
     testLogging {
         events("passed", "failed", "skipped")

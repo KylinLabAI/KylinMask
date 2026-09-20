@@ -161,21 +161,29 @@ Custom rule example (disable built-ins, mask only a keyword):
 
 ```bash
 # Core + C dynamic lib (.so/.dylib/.dll) + static lib (.a)
-cargo build --release
+python3 scripts/build.py build
 # Tests (Rust unit/integration + FFI + doctest)
-cargo test --release
+python3 scripts/build.py test
 # Benchmark
-cargo run --release --example bench
+CARGO_TARGET_DIR=$PWD/build/<platform> cargo run --release --example bench
 ```
 
-Artifacts are in `target/release/`: `libkylinmask.{so,dylib,dll}`, `libkylinmask.a`, `kylinmask.rlib`.
+Artifacts are in `build/<platform>/release/` — `libkylinmask.{so,dylib,dll}`,
+`libkylinmask.a`, `kylinmask.rlib`, with the install prefix
+`build/<platform>/release/stage/{lib,include}`. `build/` is the only artifact
+root; a repo-root `target/` is a forbidden second artifact root. Output outside
+`build/` is limited to gitignored toolchain directories that `clean` removes:
+npm-package artifacts (`wrappers/node/build/`, `wrappers/node/dist/`,
+`wrappers/js-lite/lib/wasm/`) and tool metadata
+(`wrappers/kotlin/{build,.gradle,.kotlin,bin}`, `wrappers/swift/.build`,
+`wrappers/dart/{.dart_tool,pubspec.lock}`).
 
 ---
 
 ## Contributing
 
 1. Cut a feature branch from `master`; Gitee is the daily-development `origin`, and `git push origin master` auto-mirrors to GitHub (GitHub Actions runs CI).
-2. Changes must be accompanied by tests: `cargo test --release` and the corresponding language smoke tests must be fully green before commit.
+2. Changes must be accompanied by tests: `python3 scripts/build.py test` and the corresponding language smoke tests must be fully green before commit.
 3. For architecture / interface changes, first read `solution.md` / `core_module_design.md` in `docs/references.md`; do not change the C‑FFI contract arbitrarily.
 4. Commit messages should explain "why" and stay surgical; after a PR is merged, `task-implementer` applies the `pr-reviewed` label.
 

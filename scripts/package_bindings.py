@@ -32,7 +32,7 @@ The `any` packages resolve libkylinmask at RUNTIME (ctypes / JNA / FFI / npm
 loader), so the consumer pairs them with the native asset for their platform.
 The `go` and `swift` packages link the native lib at BUILD time, so they embed
 the per-platform `lib/` + `include/` extracted from the already-built native
-tarballs (kylinmask-<version>-<platform>.tar.gz at the repo root or out/).
+tarballs (kylinmask-<version>-<platform>.tar.gz in build/dist/).
 
 Usage:
     python3 scripts/package_bindings.py                          # all languages
@@ -77,8 +77,19 @@ def host_platform():
     return f"linux-{arch}"
 
 
-# cargo's redirected output root (OutputFolder §5.2)
-LIB_DIR = REPO_ROOT / "build" / host_platform() / "release"
+# wasm32 is a build-time-only platform slug (Engine §3), so cargo's wasm output
+# gets its own tree instead of a host-specific one. MUST stay identical to
+# scripts/local.py:WASM_TARGET_DIR — `test` and `package` then share one cargo
+# cache instead of compiling the wasm twice into two trees.
+WASM_TARGET_DIR = REPO_ROOT / "build" / "wasm32"
+
+# Redirect cargo (the js-lite wasm build) into build/ so it never writes a second
+# repo-root `target/` artifact root (OutputFolder §0 / §9 — "deleting, not
+# ignoring"). build-wasm.mjs honours CARGO_TARGET_DIR. This is a hard assignment,
+# not setdefault: an ambient CARGO_TARGET_DIR would silently resurrect the very
+# root being removed — and with the /target/ gitignore rule gone it would show up
+# in git status (same policy as scripts/package.py).
+os.environ["CARGO_TARGET_DIR"] = str(WASM_TARGET_DIR)
 
 LANGS = ["python", "dart", "node", "js-lite", "java", "go", "swift"]
 
@@ -131,12 +142,15 @@ def read_version():
 
 
 def find_native_tarball(version, plat):
-    """The built native tarball for a platform (repo root first, then out/)."""
-    name = f"{PRODUCT}-{version}-{plat}.tar.gz"
-    for p in (REPO_ROOT / name, OUT / name):
-        if p.is_file():
-            return p
-    return None
+    """The built native tarball for a platform — build/dist/ is the only place
+    it is ever produced (OutputFolder §6.1).
+
+    Deliberately no repo-root / `out/` fallback: both are dead roots left over
+    from the `out/ -> build/dist/` migration, and matching one first would
+    silently embed a stale native lib into the go/swift assets.
+    """
+    tgz = OUT / f"{PRODUCT}-{version}-{plat}.tar.gz"
+    return tgz if tgz.is_file() else None
 
 
 def extract_native(tarball, dest):
@@ -165,12 +179,23 @@ def tar_tree(src: Path, dest: Path, arc_root: str = "."):
 
 
 class Packer:
-    def __init__(self, version, strict=False):
+    def __init__(self, version, strict=False, platform=None):
         self.version = version
         self.strict = strict
+        # The platform THIS run packages for: build.py passes its resolved
+        # --platform, which under --allow-cross is NOT the host. Never re-derive
+        # it from host_platform() — that would point the linker at another arch's
+        # staged libs (Engine §4.2 / ScriptContract §6.2: the slug has exactly
+        # one source, the caller).
+        self.platform = platform or host_platform()
         self.produced = []
         self.skipped = []
         OUT.mkdir(parents=True, exist_ok=True)
+
+    @property
+    def release_dir(self):
+        """build/<platform>/release — cargo + stage root of the packaged platform."""
+        return REPO_ROOT / "build" / self.platform / "release"
 
     def asset_path(self, label, ext="tar.gz"):
         return OUT / f"{PRODUCT}-{self.version}-{label}.{ext}"
@@ -206,8 +231,16 @@ class Packer:
             return self.skip("node", f"{src}/package.json missing")
         if not have("npm"):
             return self.skip("node", "npm not on PATH")
-        run(["npm", "install"], cwd=src, check=self.strict)
-        run(["npm", "run", "build"], cwd=src, check=self.strict)
+        # The native lib is staged under build/<platform>/release/stage/lib
+        # (OutputFolder §0); node-gyp must find the import lib there, not under a
+        # repo-root target/.
+        staged_lib = self.release_dir / "stage" / "lib"
+        node_env = os.environ.copy()
+        node_env["KYLINMASK_LIB_DIR"] = str(staged_lib)
+        if sys.platform.startswith("win"):
+            node_env["PATH"] = str(staged_lib) + os.pathsep + node_env.get("PATH", "")
+        run(["npm", "install"], cwd=src, env=node_env, check=self.strict)
+        run(["npm", "run", "build"], cwd=src, env=node_env, check=self.strict)
         run(["npm", "pack", "--pack-destination", str(OUT)], cwd=src,
             check=self.strict)
         packed = OUT / f"kylinlab-kylinmask-{read_version()}.tgz"
@@ -256,7 +289,7 @@ class Packer:
             return self.skip("java", "gradlew/gradle not on PATH")
         # `-Pk=v` — Gradle reads a bare `-Pk v` value as a task name.
         run(exe + ["assemble",
-                   "-PkylinmaskLibDir=" + str(LIB_DIR),
+                   "-PkylinmaskLibDir=" + str(self.release_dir),
                    "--no-daemon"],
             cwd=src, check=self.strict)
         jars = sorted((src / "build" / "libs").glob("*.jar"))
@@ -374,6 +407,11 @@ def main():
     if not version.startswith("v"):
         version = f"v{version}"
     langs = args.lang or LANGS
+    # The platform being BUILT on this host — a single slug, unlike `platforms`
+    # below which is the multi-platform set for link-time assets (go/swift).
+    # Read it from --platform BEFORE `platforms` applies its default: that
+    # default's first element is "linux-x64" regardless of the actual host.
+    build_platform = args.platform[0] if args.platform else host_platform()
     platforms = args.platform or [
         "linux-x64", "darwin-arm64", "darwin-x64", "ios-arm64", "android-arm64"]
 
@@ -382,7 +420,7 @@ def main():
     Packer.note("rust", "no asset — consumers pin the git tag (AGENTS.md "
                         "Distribution Policy)")
 
-    pk = Packer(version, strict=args.strict)
+    pk = Packer(version, strict=args.strict, platform=build_platform)
     for lang in langs:
         print(f"\n=== package [{lang}] ===")
         if lang == "python":

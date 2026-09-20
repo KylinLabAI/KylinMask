@@ -31,14 +31,18 @@ print(eng.maskJson('{"token":"abc"}'));   // 结构化脱敏（需 config 含 st
 final eng = MaskEngine.create(configJson: '{"include_builtin":true}');
 ```
 
-原生库查找顺序：`KYLINMASK_LIB` 环境变量 → `../../target/release`（仓库内开发） → 系统库名（`libkylinmask.dll|so|dylib` / `kylinmask.dll`）→ 静态链接进程符号。
+原生库查找顺序：`KYLINMASK_LIB` 环境变量（`scripts/local.py` 构建/测试时自动注入，指向
+`build/<platform>/release`）→ 系统库名（`libkylinmask.dll|so|dylib` / `kylinmask.dll`）→ 静态链接进程符号。
+仓库内**没有** `target/` 回退：`build/` 是唯一的产物根（OutputFolder §9）。
 
 ## 测试
 
 ```bash
 cd wrappers/dart
 dart pub get
+# 裸 shell 下没有 KYLINMASK_LIB 时测试会静默跳过，必须先导出（scripts/local.py 会自动注入）
+export KYLINMASK_LIB=../../build/<platform>/release/libkylinmask.so   # macOS .dylib / Windows kylinmask.dll
 dart test                                # 原生 FFI 引擎测试
-# 跨语言一致性（需要先 cargo build --release）：
+# 跨语言一致性（需要先 python3 scripts/build.py build）：
 dart run tool/conformance_runner.dart ../../test/fixtures/cases.json
 ```

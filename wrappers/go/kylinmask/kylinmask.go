@@ -5,8 +5,13 @@
 package kylinmask
 
 /*
-#cgo CFLAGS: -I${SRCDIR}/../../core/include
-#cgo LDFLAGS: -L${SRCDIR}/../../core/target/release -lkylinmask -lpthread -ldl -lm
+// Paths match the published go asset layout — `go/`, `include/` and `lib/` sit
+// side by side in the tarball — so an extracted package links with no extra
+// flags. In-repo builds are driven by scripts/local.py, which overrides both via
+// CGO_CFLAGS/CGO_LDFLAGS pointing into build/<platform>/release/stage: build/ is
+// the only artifact root (OutputFolder §9), there is no target/.
+#cgo CFLAGS: -I${SRCDIR}/../../include
+#cgo LDFLAGS: -L${SRCDIR}/../../lib -lkylinmask -lpthread -ldl -lm
 #include <stdlib.h>
 #include "kylinmask.h"
 */

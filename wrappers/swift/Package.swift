@@ -3,9 +3,9 @@
 //
 // The `CKylinMask` system library target exposes core/include/kylinmask.h
 // (vendored copy — keep in sync) and links `libkylinmask`. Build the native
-// library first (`cargo build --release` at the repo root) and make it
+// library first (`python3 scripts/build.py build` at the repo root) and make it
 // discoverable, e.g.:
-//   export LIBRARY_PATH="$LIBRARY_PATH:/path/to/target/release"
+//   export LIBRARY_PATH="$LIBRARY_PATH:/path/to/build/<platform>/release/stage/lib"
 // or install libkylinmask into a standard library directory.
 import PackageDescription
 

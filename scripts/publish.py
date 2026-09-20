@@ -14,7 +14,7 @@ destinations, and it is NOT published to any language registry
 
 Per kylinartifacts-adoption-plan.md §P4, publishes one artifact:
   `kylinmask` — cdylib + import lib + C header, per platform
-                (windows-amd64 first; full matrix later via CI)
+                (windows-x64 first; full matrix later via CI)
 
 The single source of truth for the version is `[workspace.package] version`
 in Cargo.toml (the same version the release tag v<ver> pins — Rust consumers

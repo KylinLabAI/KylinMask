@@ -30,10 +30,12 @@ name: Release
 
 on:
   push:
+    # The -rc exclusion MUST be a negative pattern inside the single `tags`
+    # list: `tags:` + `tags-ignore:` on the same `push` event is rejected by
+    # GitHub, which makes the whole workflow invalid and silently never run.
     tags:
       - 'v*'
-    tags-ignore:
-      - '*-rc*'
+      - '!v*-rc*'
   workflow_dispatch:
 
 permissions:
@@ -124,7 +126,7 @@ jobs:
         shell: bash
         run: |
           for p in ${{ matrix.platforms }}; do
-            python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross
+            python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross --strict
           done
 
       - name: Install wasm toolchain (js-lite -> WASM over Rust core)
@@ -138,10 +140,10 @@ jobs:
         if: matrix.bindings != ''
         shell: bash
         run: |
-          ARGS=""
-          for l in ${{ matrix.bindings }}; do ARGS="$ARGS --lang $l"; done
-          for p in ${{ matrix.platforms }}; do ARGS="$ARGS --platform $p"; done
-          python3 "$SCRIPT" package --version "$TAG" --allow-cross $ARGS
+          LANGS="$(echo ${{ matrix.bindings }} | tr ' ' ',')"
+          PLATS="$(echo ${{ matrix.platforms }} | tr ' ' ',')"
+          python3 "$SCRIPT" package --version "$TAG" --allow-cross --strict \
+            --lang "$LANGS" --platform "$PLATS"
       - name: Debug list artifacts
         shell: bash
         run: ls -l build/dist/

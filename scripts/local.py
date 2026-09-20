@@ -29,8 +29,9 @@ compute is in `core/`. Each wrapper's build step uses its standard tool:
     kotlin  gradle (also compiles wrappers/java) — `gradle assemble` / `test`
 
 Every build/test step is best-effort: if a toolchain is missing on the host it
-is SKIPPED with a warning (non-fatal) so the script runs anywhere. Pass --strict
-to make a missing toolchain fatal (useful once a CI runner is meant to cover it).
+is SKIPPED with a warning (non-fatal) so the script runs anywhere. `--strict`
+lives on the contract entry point `scripts/build.py` (ScriptContract §3.4);
+this engine itself takes only --lang / --platform.
 
 Build outputs stage into build/<platform>/<config>/stage/{lib,include} (native)
 and build/dist/ (delivery assets). Binaries never go to git, and nothing is
@@ -72,7 +73,7 @@ HOST_PLATFORM = _host_platform()
 # Every cargo invocation in this process — and any child that does not override
 # it — must land inside build/. Without this, `cargo test --release` silently
 # recreates a repo-root `target/`, i.e. a second artifact root (§9).
-os.environ.setdefault("CARGO_TARGET_DIR", str(BUILD_ROOT / HOST_PLATFORM))
+os.environ["CARGO_TARGET_DIR"] = str(BUILD_ROOT / HOST_PLATFORM)
 
 # cargo: CARGO_TARGET_DIR=build/<platform>, cargo appends <config>/ (§5.2)
 TARGET_RELEASE = BUILD_ROOT / HOST_PLATFORM / CONFIG
@@ -80,6 +81,10 @@ TARGET_RELEASE = BUILD_ROOT / HOST_PLATFORM / CONFIG
 PACKAGES = TARGET_RELEASE / "stage"
 # delivery staging root: output of `package`, input of `publish` (§6.1)
 OUT_DIR = BUILD_ROOT / "dist"
+# wasm32 is a build-time-only slug (Engine §3): cargo's wasm output gets its own
+# tree. MUST stay identical to scripts/package_bindings.py:WASM_TARGET_DIR so
+# `test` and `package` share one cargo cache instead of compiling wasm twice.
+WASM_TARGET_DIR = BUILD_ROOT / "wasm32"
 
 
 def stage_dir_for(platform_slug: str) -> Path:
@@ -160,11 +165,29 @@ def lib_env(extra=None):
         e["LD_LIBRARY_PATH"] = lib + os.pathsep + e.get("LD_LIBRARY_PATH", "")
     # Canonical staged lib dir (build/<platform>/<config>/stage/lib) for linkers
     # that ignore LIBRARY_PATH/LD_LIBRARY_PATH (e.g. MSVC via node-gyp). Wrappers
-    # that need an explicit -L read this; others fall back to a relative
-    # target/release path when a developer builds cargo directly.
+    # that need an explicit -L read this; there is deliberately NO relative
+    # `target/release` fallback — build/ is the only artifact root (§9).
     e["KYLINMASK_LIB_DIR"] = str(PACKAGES / "lib")
+    # cgo (wrappers/go) honours neither LIBRARY_PATH nor LD_LIBRARY_PATH: it only
+    # reads CGO_CFLAGS/CGO_LDFLAGS, so the staged prefix is injected explicitly.
+    for var, flag in (("CGO_CFLAGS", "-I" + str(PACKAGES / "include")),
+                      ("CGO_LDFLAGS", "-L" + str(PACKAGES / "lib"))):
+        e[var] = flag + (" " + e[var] if e.get(var) else "")
     if extra:
         e.update(extra)
+    return e
+
+
+def wasm_env(extra=None):
+    """Env for the js-lite wasm build.
+
+    wasm32 is a build-time-only slug (Engine §3), so cargo's wasm output goes to
+    build/wasm32 — the SAME dir scripts/package_bindings.py uses. Sharing one
+    dir means `test` (which builds the wasm) and `package` reuse a single cargo
+    cache instead of compiling the wasm twice into two trees (§5.7).
+    """
+    e = lib_env(extra)
+    e["CARGO_TARGET_DIR"] = str(WASM_TARGET_DIR)
     return e
 
 
@@ -208,22 +231,36 @@ def build_cpp():
     print("-- [cpp] header-only wrapper — nothing to compile (header staged by package.py)")
 
 
+def cpp_test_bin(name: str) -> str:
+    """Path for a compiled C++ test binary: build/<platform>/<config>/test/<name>.
+
+    OutputFolder §0 reserves `test/` for exactly this. Writing to /tmp instead
+    would put output outside build/ (§0 / §9) and is POSIX-only — plain
+    `subprocess.run(["/tmp/..."])` fails outright on Windows.
+    """
+    out = BUILD_ROOT / HOST_PLATFORM / CONFIG / "test"
+    out.mkdir(parents=True, exist_ok=True)
+    return str(out / (name + (".exe" if sys.platform.startswith("win") else "")))
+
+
 def test_cpp():
     if skip("cpp", "g++"):
         return
     test_cpp_src = REPO_ROOT / "wrappers" / "cpp" / "test.cpp"
     if test_cpp_src.is_file():
+        test_bin = cpp_test_bin("kylinmask_cpp_test")
         run(["g++", "-std=c++17", "-I", "wrappers/cpp/include", "-I", "core/include",
              str(test_cpp_src), "-L", str(TARGET_RELEASE), "-lkylinmask",
-             "-o", "/tmp/kylinmask_cpp_test"])
-        run(["/tmp/kylinmask_cpp_test"], env=lib_env())
+             "-o", test_bin])
+        run([test_bin], env=lib_env())
     # also exercise the in-repo example
     example = REPO_ROOT / "examples" / "cpp_with_core" / "main.cpp"
     if example.is_file():
-        run(["g++", "-std=c++17", str(example), "-o", "/tmp/cpp_with_core",
+        example_bin = cpp_test_bin("cpp_with_core")
+        run(["g++", "-std=c++17", str(example), "-o", example_bin,
              "-I", str(PACKAGES / "include"), "-L", str(PACKAGES / "lib"),
              "-lkylinmask"])
-        run(["/tmp/cpp_with_core"], env=lib_env())
+        run([example_bin], env=lib_env())
 
 
 def build_python():
@@ -314,7 +351,7 @@ def build_js_lite():
 def test_js_lite():
     if skip("js-lite", "npm"):
         return
-    run(["npm", "test"], cwd=REPO_ROOT / "wrappers" / "js-lite", env=lib_env())
+    run(["npm", "test"], cwd=REPO_ROOT / "wrappers" / "js-lite", env=wasm_env())
 
 
 def _gradle_exe():
@@ -413,13 +450,31 @@ def cmd_clean(args):
               REPO_ROOT / "wrappers" / "node" / "build",
               REPO_ROOT / "wrappers" / "node" / "dist",
               REPO_ROOT / "wrappers" / "kotlin" / "build",
-              REPO_ROOT / "wrappers" / "dart" / ".dart_tool"):
+              REPO_ROOT / "wrappers" / "dart" / ".dart_tool",
+              REPO_ROOT / "wrappers" / "dart" / "pubspec.lock",
+              REPO_ROOT / "wrappers" / "js-lite" / "lib" / "wasm",
+              REPO_ROOT / "wrappers" / "swift" / ".build",
+              REPO_ROOT / "wrappers" / "kotlin" / ".gradle",
+              REPO_ROOT / "wrappers" / "kotlin" / ".kotlin",
+              REPO_ROOT / "wrappers" / "kotlin" / "bin"):
         if p.is_dir():
             shutil.rmtree(p)
         elif p.exists():
             p.unlink()
+    # Same triple layer build.py's default clean drops: cargo inserts a
+    # <triple>/ level when cross-compiling (incl. wasm32), so build/<p>/<config>
+    # is not the only tree holding this config. .cache is skipped — no clean tier
+    # below `clean:cache`/`clean:all` may clear it (OutputFolder §6.2).
+    if BUILD_ROOT.is_dir():
+        for pdir in sorted(BUILD_ROOT.iterdir()):
+            if not pdir.is_dir() or pdir.name == ".cache":
+                continue
+            for sub in sorted(pdir.iterdir()):
+                if sub.is_dir() and (sub / CONFIG).is_dir():
+                    shutil.rmtree(sub / CONFIG)
     print(f"==> removed {PACKAGES} + {OUT_DIR}/{PRODUCT}-* "
-          "+ wrapper build caches (cargo tree under build/ kept).")
+          "+ build/<p>/<triple>/<config> cross layers + wrapper build caches "
+          "(build/.cache and the host cargo tree under build/ kept).")
 
 
 def rust_target(plat):
@@ -493,7 +548,7 @@ def main():
                     help="subset of: " + " ".join(ALL_LANGS) + " (default: all)")
     pt.set_defaults(func=cmd_test)
 
-    sub.add_parser("clean", help="wipe dist/ staging + wrapper build caches").set_defaults(func=cmd_clean)
+    sub.add_parser("clean", help="wipe build/dist/ staging + wrapper build caches").set_defaults(func=cmd_clean)
 
     pp = sub.add_parser("package", help="build + tar the release asset kylinmask-<version>-<platform>.tar.gz")
     pp.add_argument("--platform", default=None,

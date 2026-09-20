@@ -12,7 +12,7 @@ wrapper, no C ABI, no shared library.
 
 ```bash
 cd examples/core_only_rust
-cargo run
+CARGO_TARGET_DIR=$(pwd)/../../build/host cargo run   # keep cargo output inside build/
 ```
 
 The crate is standalone (empty `[workspace]` table) so the repo's root
