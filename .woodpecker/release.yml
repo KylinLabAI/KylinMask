@@ -23,7 +23,12 @@
 #       the tokens + network egress. There is NO build-linux step (Linux is cross-built
 #       on Windows via WSL2).
 # * No s3_*/AWS_* secrets: the bridge is anonymous guest by design.
-# * Trigger: when.event: tag + when.evaluate regex (one regex per pipeline).
+# * MANUAL-TRIGGER SAFE (this fleet has NO forge webhook — see Rule 22):
+#     when: { event: [tag, manual], evaluate: '(event == "tag" && tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+")) || event == "manual"' }
+#   On a manual trigger CI_COMMIT_TAG is empty; every step derives TAG from
+#   RELEASE_TAG (passed via the pipeline variables map) with CI_COMMIT_TAG as the
+#   tag-event fallback. The GitHub/Gitee release glue is GUARDED so a manual `-rc`
+#   trigger stays KylinArtifacts-only (pre-releases never get a public release).
 # * OS routing: `labels:` must match the labels your agents ACTUALLY registered
 #   with on the Woodpecker server. Discover them via `GET /api/agents` (REST,
 #   auth: `Authorization: Bearer <PAT>`) or the server UI Agents view — NOT
@@ -42,11 +47,13 @@
 verify-version:
   labels: { platform: linux/amd64 }
   when:
-    event: tag
-    evaluate: 'tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+")'
+    event: [tag, manual]
+    evaluate: '(event == "tag" && tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+")) || event == "manual"'
   environment:
-    TAG: ${CI_COMMIT_TAG}
+    PRODUCT: kylinmask
+    SCRIPT: scripts/build.py
   commands:
+    - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
     - |
       set -euo pipefail
       TAG_VERSION="${TAG#v}"
@@ -74,24 +81,25 @@ build-native-windows:
   labels: { platform: windows/amd64 }
   depends_on: [ verify-version ]
   when:
-    event: tag
-    evaluate: 'tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+")'
+    event: [tag, manual]
+    evaluate: '(event == "tag" && tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+")) || event == "manual"'
   environment:
     PRODUCT: kylinmask
     SCRIPT: scripts/build.py
-    TAG: ${CI_COMMIT_TAG}
   commands:
+    - set "TAG=%RELEASE_TAG%"
+    - if "%TAG%"=="" set "TAG=%CI_COMMIT_TAG%"
     # windows-x64 — native host target
-    - python scripts/build.py build --platform windows-x64 --version "%CI_COMMIT_TAG%" --allow-cross --strict
-    - python scripts/build.py package --platform windows-x64 --version "%CI_COMMIT_TAG%" --allow-cross --strict
+    - python scripts/build.py build --platform windows-x64 --version "%TAG%" --allow-cross --strict
+    - python scripts/build.py package --platform windows-x64 --version "%TAG%" --allow-cross --strict
     # OHOS (arm64) is cross-built on the Windows agent; Linux (x64) is ALSO cross-built
     # here via WSL2 (woodpecker-ci policy, Engine §3.1: Windows owns linux-x64). Android
     # (arm64) is built on the macOS agent.
-    - python scripts/build.py build --platform ohos-arm64 --version "%CI_COMMIT_TAG%" --allow-cross --strict
-    - python scripts/build.py package --platform ohos-arm64 --version "%CI_COMMIT_TAG%" --allow-cross --strict
+    - python scripts/build.py build --platform ohos-arm64 --version "%TAG%" --allow-cross --strict
+    - python scripts/build.py package --platform ohos-arm64 --version "%TAG%" --allow-cross --strict
     # Linux (x64) is cross-built on the Windows agent via WSL2 (woodpecker-ci policy).
-    - python scripts/build.py build --platform linux-x64 --version "%CI_COMMIT_TAG%" --allow-cross --strict
-    - python scripts/build.py package --platform linux-x64 --version "%CI_COMMIT_TAG%" --allow-cross --strict
+    - python scripts/build.py build --platform linux-x64 --version "%TAG%" --allow-cross --strict
+    - python scripts/build.py package --platform linux-x64 --version "%TAG%" --allow-cross --strict
     - dir build\dist
     # UNC path (no drive letter) — works under SYSTEM too (woodpecker-bridge.md §4).
     # package_bindings.py on the hub consumes ONLY build/dist/ native tarballs, so
@@ -103,13 +111,13 @@ build-native-apple:
   labels: { platform: darwin/amd64 }
   depends_on: [ verify-version ]
   when:
-    event: tag
-    evaluate: 'tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+")'
+    event: [tag, manual]
+    evaluate: '(event == "tag" && tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+")) || event == "manual"'
   environment:
     PRODUCT: kylinmask
     SCRIPT: scripts/build.py
-    TAG: ${CI_COMMIT_TAG}
   commands:
+    - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
     - python3 "$SCRIPT" build --platform darwin-arm64 --version "$TAG" --allow-cross --strict
     - python3 "$SCRIPT" package --platform darwin-arm64 --version "$TAG" --allow-cross --strict
     - python3 "$SCRIPT" build --platform darwin-x64 --version "$TAG" --allow-cross --strict
@@ -145,12 +153,11 @@ publish-hub:
   labels: { platform: linux/amd64 }
   depends_on: [ build-native-apple, build-native-windows ]
   when:
-    event: tag
-    evaluate: 'tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+")'
+    event: [tag, manual]
+    evaluate: '(event == "tag" && tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+")) || event == "manual"'
   environment:
     PRODUCT: kylinmask
     SCRIPT: scripts/build.py
-    TAG: ${CI_COMMIT_TAG}
     KYLINARTIFACTS_VERSION: master
     KYLINARTIFACTS_DIR: /tmp/kylinartifacts
     GITHUB_APP_REPO: KylinLabAI/KylinMask-SDK
@@ -158,30 +165,38 @@ publish-hub:
     GITEE_REPO: KylinMask-SDK
   secrets: [ GH_CI_PUBLIC_TOKEN, GITEE_RELEASE_TOKEN ]
   commands:
-    # 1) gather macOS + Windows delivery staging from the bridge share. The Linux
-    #    agent is the hub and never builds, so there is NO linux/ dir to pull.
+    - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+    # gather macOS + Windows delivery staging from the bridge share. The Linux
+    # agent is the hub and never builds, so there is NO linux/ dir to pull.
     - mkdir -p build/dist
     - cp -r /srv/artifacts/"$CI_PIPELINE_NUMBER"/macos/dist/* build/dist/ 2>/dev/null || true
     - cp -r /srv/artifacts/"$CI_PIPELINE_NUMBER"/windows/dist/* build/dist/ 2>/dev/null || true
     - ls -l build/dist/
-    # 2) assemble the non-swift -any language bundles (embeds every platform's core lib)
+    # assemble the non-swift -any language bundles (embeds every platform's core lib)
     - python3 scripts/package_bindings.py --version "$TAG" --allow-cross --strict \
         --lang python --lang dart --lang node --lang java --lang go \
         --platform linux-x64,darwin-x64,darwin-arm64,ios-arm64,android-arm64,ohos-arm64,windows-x64
     - ls -l build/dist/
-    # 3) KylinArtifacts tooling (kyart.py) — cloned outside the worktree
+    # KylinArtifacts tooling (kyart.py) — cloned outside the worktree
     - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" https://gitee.com/KylinLab/KylinArtifacts.git "$KYLINARTIFACTS_DIR"
-    # 4) publish to KylinArtifacts (script owns release-type; caller never passes it)
+    # publish to KylinArtifacts (script owns release-type; caller never passes it)
     - python3 "$SCRIPT" publish --version "$TAG" --strict
+    # GUARD: a pre-release (-rc) must NEVER get a GitHub/Gitee release — those go to
+    # KylinArtifacts ONLY (Rule 22). A manual trigger of a -rc tag therefore stops here.
+    - |
+      if echo "$TAG" | grep -q -- '-rc'; then
+        echo "TAG $TAG is a pre-release — GitHub/Gitee release is skipped (KylinArtifacts only)."
+        exit 0
+      fi
     # 5) GitHub KylinMask-SDK release (external / licensed consumers)
     - |
+      git fetch --tags --force   # manual trigger checks out branch HEAD; ensure the tag object is present for notes
       export GH_TOKEN="$GH_CI_PUBLIC_TOKEN"
-      TAG="$CI_COMMIT_TAG"
       gh release create "$TAG" --repo "$GITHUB_APP_REPO" --title "$TAG" \
         --notes "$(git tag -l --format='%(contents)' "$TAG")" build/dist/*
     # 6) Gitee mirror (idempotent: skip if the release already exists)
     - |
-      TAG="$CI_COMMIT_TAG"
+      TAG="$TAG"
       command -v curl >/dev/null 2>&1 || (command -v apk >/dev/null && apk add --no-cache curl jq >/dev/null 2>&1 || apt-get update -qq && apt-get install -y -qq curl jq >/dev/null 2>&1) || true
       # Skip if the Gitee release already exists.
       RELEASES=$(curl -s "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases?access_token=${GITEE_RELEASE_TOKEN}&per_page=100")
