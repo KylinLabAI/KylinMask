@@ -1,0 +1,5 @@
+steps:
+  - name: probe
+    image: alpine
+    commands:
+      - echo "probe ok from $(uname -s)"

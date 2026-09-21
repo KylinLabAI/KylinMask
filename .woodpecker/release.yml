@@ -41,10 +41,11 @@
 #   and double-publishes.
 
 # ─── Version gate ───────────────────────────────────────────────────────────
+secrets: [ GH_CI_PUBLIC_TOKEN, GITEE_RELEASE_TOKEN ]
 steps:
   - name: verify-version
     image: alpine
-    labels: { platform: linux/amd64 }
+    platform: linux/amd64
     when:
       event: [tag, manual]
       evaluate: 'event == "tag" && tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+") || event == "manual"'
@@ -78,7 +79,7 @@ steps:
 
   - name: build-native-windows
     image: alpine
-    labels: { platform: windows/amd64 }
+    platform: windows/amd64
     depends_on: [ verify-version ]
     when:
       event: [tag, manual]
@@ -109,7 +110,7 @@ steps:
 
   - name: build-native-apple
     image: alpine
-    labels: { platform: darwin/amd64 }
+    platform: darwin/amd64
     depends_on: [ verify-version ]
     when:
       event: [tag, manual]
@@ -152,7 +153,7 @@ steps:
   # ─── Phase 2: Linux hub — assemble -any, publish, release, mirror ───────────
   - name: publish-hub
     image: alpine
-    labels: { platform: linux/amd64 }
+    platform: linux/amd64
     depends_on: [ build-native-apple, build-native-windows ]
     when:
       event: [tag, manual]
@@ -165,7 +166,6 @@ steps:
       GITHUB_APP_REPO: KylinLabAI/KylinMask-SDK
       GITEE_OWNER: KylinLab
       GITEE_REPO: KylinMask-SDK
-    secrets: [ GH_CI_PUBLIC_TOKEN, GITEE_RELEASE_TOKEN ]
     commands:
       - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
       # 1) gather macOS + Windows delivery staging from the bridge share. The Linux
