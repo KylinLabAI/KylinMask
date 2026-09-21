@@ -80,6 +80,7 @@ build-native-windows:
     SCRIPT: scripts/build.py
     TAG: ${CI_COMMIT_TAG}
   commands:
+    # windows-x64 — native host target
     - python scripts/build.py build --platform windows-x64 --version "%CI_COMMIT_TAG%" --allow-cross --strict
     - python scripts/build.py package --platform windows-x64 --version "%CI_COMMIT_TAG%" --allow-cross --strict
     # OHOS (arm64) is cross-built on the Windows agent (this fleet routing — see skill
@@ -119,7 +120,7 @@ build-native-apple:
     - ls -l build/dist/
     # swift -any XCFramework can ONLY be built on macOS (Xcode)
     - python3 scripts/package_bindings.py --version "$TAG" --allow-cross --strict \
-        --lang swift --platform darwin-x64,darwin-arm64,ios-arm64
+        --lang swift --platform darwin-x64,darwin-arm64,ios-arm64,android-arm64
     - ls -l build/dist/
     # push delivery staging to the zero-credential Samba bridge (guest mount).
     # package_bindings.py on the hub consumes ONLY build/dist/ native tarballs

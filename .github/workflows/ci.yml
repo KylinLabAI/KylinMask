@@ -147,8 +147,11 @@ jobs:
   # ------------------------------------------------------------------
   # Test packages — release-shaped native libs per platform + language-binding
   # assets, using the EXACT same command as release.yml's build-libs.
-  # Per-host policy: a macOS host builds the whole Apple set via rustup cross
-  # targets; CI passes `--allow-cross` for non-host-native slugs.
+  # Per-host policy (Engine §3.1 · github-ci): a macOS host builds the Apple
+  # set + android-arm64; Windows builds windows-x64 + ohos-arm64; Linux builds
+  # linux-x64 (the js-lite-any/wasm deliverable is assembled by package_bindings
+  # on the same runner — never a native tarball). CI passes `--allow-cross` for
+  # non-host-native slugs.
   # ------------------------------------------------------------------
   # ------------------------------------------------------------------
   # Phase 1: build native core libs per host (native assets only). Each host
@@ -168,13 +171,13 @@ jobs:
         include:
           - os: ubuntu-latest
             host: linux
-            platforms: 'linux-x64 android-arm64 ohos-arm64'
+            platforms: 'linux-x64'
           - os: macos-latest
             host: apple
-            platforms: 'darwin-arm64 darwin-x64 ios-arm64'
+            platforms: 'darwin-arm64 darwin-x64 ios-arm64 android-arm64'
           - os: windows-latest
             host: windows
-            platforms: windows-x64
+            platforms: 'windows-x64 ohos-arm64'
     env:
       TAG: ${{ github.ref_name }}
     steps:

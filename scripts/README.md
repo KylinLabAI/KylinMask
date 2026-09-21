@@ -74,15 +74,46 @@ build/
 └─ dist/                               # delivery staging root: output of package, input of publish
 ```
 
-## host → target matrix (Engine §3 · sole authority)
+## host → target matrix (Engine §3 · sole authority for *capability*)
 
-| Build host | Buildable / publishable targets |
+The matrix below is the **capability envelope** — what each host *can* cross-compile.
+The set actually built is a **policy subset** selected per environment (Engine §3.1):
+github-ci / woodpecker-ci encode it in their workflow matrix; **local dev** narrows
+scope via `configs/build.local.json` (see below). The script never bakes a selection in.
+
+| Build host | Capable targets (Engine §3) |
 |---|---|
-| macOS | `darwin-arm64` `darwin-x64` `ios-arm64` `ios-sim-*` `android-*` `linux-*` `wasm32` |
-| Windows | `windows-x64` `ohos-arm64` |
-| Linux | `linux-x64` `linux-arm64` `android-*` `ohos-arm64` `wasm32` |
+| macOS | `darwin-arm64` `darwin-x64` `ios-arm64` `ios-sim-*` `android-arm64` `linux-x64` `linux-arm64` `ohos-arm64` `wasm32` |
+| Windows | `windows-x64` `windows-arm64` `android-arm64` `linux-x64` `linux-arm64` `ohos-arm64` `wasm32` *(linux-* via WSL2)* |
+| Linux | `linux-x64` `linux-arm64` `android-arm64` `ohos-arm64` `wasm32` |
+
+> **Policy-disabled:** `linux-arm64` / `windows-arm64` are capable but disabled by org
+> policy — they never appear in any environment policy (Engine §3.1) and must not be
+> selected. `android-x64` is removed from the envelope entirely.
 
 `wasm32` / `ios-sim-*` are **build-time** slugs only, and **never enter asset names** (Engine §3 "build-time vs publish-time").
+
+### Local dev scope (`configs/build.local.json`)
+
+Without an explicit `--platform`, `package` / `publish` default to the **host-native**
+slug. During development you usually want a wider (or narrower) subset — e.g. a macOS dev
+who also builds `android-arm64`, or a Windows dev who also builds `linux-x64` via WSL2.
+Create `configs/build.local.json` (gitignored; copy
+`configs/build.local.example.json`) and list the platforms for your host:
+
+```json
+{ "platforms": { "darwin": "darwin-x64 darwin-arm64 ios-arm64 android-arm64" } }
+```
+
+`build.py` then uses that list whenever `--platform` is omitted — **`--allow-cross` is
+implied** for the listed cross targets. Every slug is still validated against the
+capability envelope, so a policy-disabled slug (`linux-arm64`) is rejected.
+
+> **`wasm32` in the local list:** `wasm32` is a build-time-only slug (no native tarball);
+> listing it in `configs/build.local.json` is allowed, but the native `package` loop
+> **skips** it (with a log line) and the js-lite deliverable (`js-lite-any`) is produced
+> separately by `scripts/package_bindings.py --lang js-lite`. So you can leave `wasm32`
+> out of the local list and build the wasm deliverable on demand.
 
 ## KylinMask specifics
 

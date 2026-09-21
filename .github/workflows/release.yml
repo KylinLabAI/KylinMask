@@ -84,12 +84,14 @@ jobs:
           echo "OK Version check passed"
 
   # ─── Phase 1: build native libs per host (native assets only) ──────────────
-  # Per-host policy: a macOS host builds the whole Apple set (darwin x64/arm64 +
-  # ios arm64) via rustup cross targets; Ubuntu additionally builds android/ohos
-  # (the script auto-installs NDK / OHOS SDK). Each host emits
-  # kylinmask-<tag>-<platform>.tar.gz (the native core asset). Language-binding
-  # `-any` packages are assembled by dedicated packaging runners in phase 2 so
-  # link-time bindings (go / swift) can bundle ALL platforms.
+  # Per-host policy (Engine §3.1 · github-ci): macOS builds the Apple set +
+  # android-arm64 via rustup cross targets; Ubuntu builds linux-x64 (the
+  # js-lite-any/wasm deliverable is assembled by package_bindings on the same
+  # runner — not a native tarball, so no wasm toolchain is needed here); Windows
+  # builds windows-x64 + ohos-arm64 (the script auto-installs the OHOS SDK).
+  # Each host emits kylinmask-<tag>-<platform>.tar.gz (the native core asset).
+  # Language-binding `-any` packages are assembled by dedicated packaging runners
+  # in phase 2 so link-time bindings (go / swift) can bundle ALL platforms.
   build-libs:
     name: Build native (${{ matrix.host }})
     if: github.ref_type == 'tag'
@@ -101,13 +103,13 @@ jobs:
         include:
           - os: ubuntu-latest
             host: linux
-            platforms: 'linux-x64 android-arm64 ohos-arm64'
+            platforms: 'linux-x64'
           - os: macos-latest
             host: apple
-            platforms: 'darwin-arm64 darwin-x64 ios-arm64'
+            platforms: 'darwin-arm64 darwin-x64 ios-arm64 android-arm64'
           - os: windows-latest
             host: windows
-            platforms: windows-x64
+            platforms: 'windows-x64 ohos-arm64'
     env:
       TAG: ${{ github.ref_name }}
     steps:

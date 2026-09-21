@@ -9,7 +9,8 @@ Contract anchors (no restating of body, only pointers):
 - Five subcommands / five params / toolchain-missing semantics: ScriptContract §0, §2, §3.4
 - Four single-source invariants (same command / same config / same artifact / same release endpoint): Engine §4.1–§4.4
 - Output layout, clean gradient, cache boundary: OutputFolder §0, §2, §6.2
-- host→target matrix: Engine §3 (sole authority)
+- host→target matrix: Engine §3 (sole authority for *capability*); the per-environment
+  *selection* (github-ci / woodpecker-ci / local) is Engine §3.1
 - Asset naming and in-package structure: PackageConfig §2, §8 (validation implementation lives in app-release-artifact-gate)
 """
 
@@ -52,25 +53,67 @@ PLATFORM_SLUGS = (
     "windows-x64",
     "linux-x64", "linux-arm64",
     "ios-arm64", "ios-sim-x64", "ios-sim-arm64",
-    "android-x64", "android-arm64",
+    "android-arm64",
     "ohos-arm64", "wasm32",
 )
 
 # Engine §3 "build-time vs publish-time": these slugs are used only for directories and the matrix, never in asset names
 BUILD_STAGE_ONLY = ("wasm32", "ios-sim-x64", "ios-sim-arm64")
 
-# Engine §3: host → target matrix (the sole authoritative matrix)
+# Engine §3 — HOST CAPABILITY matrix (the technical envelope: what this build
+# host CAN cross-compile in principle). This is the *capability* envelope only.
+# The set actually built in any environment is a *policy* subset of this
+# (Engine §3.1: github-ci / woodpecker-ci / local) — selected by the CI workflow
+# matrix or by configs/build.local.json. The script is a capability provider; the
+# selection is the caller's (BuildScriptCreator boundary).
+#
+# Overall policy: `linux-arm64` / `windows-arm64` are technically reachable but
+# DISABLED by org policy — they appear in NO environment policy and must never be
+# selected. `android-x64` is removed from the envelope entirely.
 HOST_MATRIX = {
     "darwin": (
-        "darwin-arm64", "darwin-x64", "ios-arm64", "ios-sim-arm64", "ios-sim-x64",
-        "android-arm64", "android-x64", "linux-arm64", "linux-x64", "wasm32",
+        "darwin-arm64", "darwin-x64", "ios-arm64",
+        "ios-sim-arm64", "ios-sim-x64",
+        "android-arm64",
+        "linux-arm64", "linux-x64",
+        "ohos-arm64",
+        "wasm32",
     ),
-    "windows": ("windows-x64", "ohos-arm64"),
+    "windows": (
+        "windows-x64", "windows-arm64",
+        "android-arm64",
+        "linux-arm64", "linux-x64",
+        "ohos-arm64",
+        "wasm32",
+    ),
     "linux": (
-        "linux-x64", "linux-arm64", "android-arm64", "android-x64", "ohos-arm64",
+        "linux-arm64", "linux-x64",
+        "android-arm64",
+        "ohos-arm64",
         "wasm32",
     ),
 }
+
+# Engine §3.1 — local dev policy. Optional config that narrows the build/package
+# scope during development. CI workflows encode their own policy in the matrix;
+# locally a developer opts in via this file so `package` / `publish` without an
+# explicit `--platform` use the policy subset for the current host instead of
+# only the host-native slug. The capability envelope (HOST_MATRIX) still gates
+# every slug. The file is gitignored; an example is committed as
+# configs/build.local.example.json.
+LOCAL_POLICY_PATH = REPO_ROOT / "configs" / "build.local.json"
+
+
+def local_policy_platforms():
+    """Return the dev-policy platform list for the current host, or [] if unset."""
+    if LOCAL_POLICY_PATH.is_file():
+        try:
+            data = json.loads(LOCAL_POLICY_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        hosts = data.get("platforms", {}) if isinstance(data, dict) else {}
+        return [p for p in str(hosts.get(host_key(), "")).split() if p]
+    return []
 
 # OutputFolder §3.3: config names
 CONFIGS = ("debug", "release", "relwithdebinfo", "minsizerel")
@@ -236,8 +279,18 @@ def resolve_platforms(platform_arg, allow_cross):
     CI hands a whole matrix row over as one value, so the list form must be
     supported symmetrically with `--lang`. Every slug is still validated against
     the matrix individually: never a silent downgrade to the host.
+
+    When no platform is given and a local dev policy (configs/build.local.json)
+    is present, the policy subset for the current host is used (Engine §3.1) —
+    this narrows the build/package scope during development without baking a
+    selection into the script.
     """
     if platform_arg in (None, "", "auto"):
+        policy = local_policy_platforms()
+        if policy:
+            # the local dev policy is an explicit opt-in to its cross targets,
+            # so --allow-cross is implied for the listed slugs (Engine §3.1).
+            return [resolve_platform(p, True) for p in policy]
         return [host_native()]
     return [resolve_platform(item.strip(), allow_cross)
             for item in platform_arg.split(",") if item.strip()]
@@ -474,6 +527,17 @@ def cmd_package(args):
         if platform_slug == "any":
             # `any` is a platform-INDEPENDENT label (PackageConfig §2), not a
             # build target — there is no native tarball to produce for it.
+            continue
+        if platform_slug in BUILD_STAGE_ONLY:
+            # `wasm32` / `ios-sim-*` are BUILD-TIME-ONLY slugs: they have no native
+            # tarball asset (the contract forbids them in asset names), and their
+            # deliverable (js-lite-any / simulator slices) is produced by
+            # `package_bindings.py`, never by the native `local.py package` step.
+            # A dev who lists them in configs/build.local.json is routed here and
+            # skipped rather than failing the whole `package`/`publish`.
+            log("  skip build-time-only slug '%s' "
+                "(no native tarball; build js-lite-any via "
+                "package_bindings.py --lang js-lite)" % platform_slug)
             continue
         cmd = [sys.executable, str(ENGINE), "package",
                "--platform", platform_slug, "--version", version]
