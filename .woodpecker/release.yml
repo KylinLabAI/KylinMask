@@ -48,7 +48,6 @@ steps:
     platform: linux/amd64
     when:
       event: [tag, manual]
-      evaluate: 'event == "tag" && tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+") || event == "manual"'
     environment:
       PRODUCT: kylinmask
       SCRIPT: scripts/build.py
@@ -83,7 +82,6 @@ steps:
     depends_on: [ verify-version ]
     when:
       event: [tag, manual]
-      evaluate: 'event == "tag" && tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+") || event == "manual"'
     environment:
       PRODUCT: kylinmask
       SCRIPT: scripts/build.py
@@ -114,7 +112,6 @@ steps:
     depends_on: [ verify-version ]
     when:
       event: [tag, manual]
-      evaluate: 'event == "tag" && tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+") || event == "manual"'
     environment:
       PRODUCT: kylinmask
       SCRIPT: scripts/build.py
@@ -157,7 +154,6 @@ steps:
     depends_on: [ build-native-apple, build-native-windows ]
     when:
       event: [tag, manual]
-      evaluate: 'event == "tag" && tag =~ "^v[0-9.]+$" && !(tag =~ "-rc[0-9]+") || event == "manual"'
     environment:
       PRODUCT: kylinmask
       SCRIPT: scripts/build.py
