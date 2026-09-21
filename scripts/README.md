@@ -102,18 +102,19 @@ Create `configs/build.local.json` (gitignored; copy
 `configs/build.local.example.json`) and list the platforms for your host:
 
 ```json
-{ "platforms": { "darwin": "darwin-x64 darwin-arm64 ios-arm64 android-arm64" } }
+{ "platforms": { "darwin": "darwin-x64 darwin-arm64 ios-arm64 android-arm64 wasm32", "windows": "windows-x64 ohos-arm64 linux-x64", "linux": "linux-x64" } }
 ```
 
 `build.py` then uses that list whenever `--platform` is omitted — **`--allow-cross` is
 implied** for the listed cross targets. Every slug is still validated against the
 capability envelope, so a policy-disabled slug (`linux-arm64`) is rejected.
 
-> **`wasm32` in the local list:** `wasm32` is a build-time-only slug (no native tarball);
-> listing it in `configs/build.local.json` is allowed, but the native `package` loop
-> **skips** it (with a log line) and the js-lite deliverable (`js-lite-any`) is produced
-> separately by `scripts/package_bindings.py --lang js-lite`. So you can leave `wasm32`
-> out of the local list and build the wasm deliverable on demand.
+> **`wasm32` in the local list:** `wasm32` is part of the local macOS policy
+> (Engine §3.1 · local), so listing it on `darwin` is correct. It is a build-time-only
+> slug (no native tarball): the native `package` loop **skips** it (with a log line) and
+> the js-lite deliverable (`js-lite-any`) is produced separately by
+> `scripts/package_bindings.py --lang js-lite` on your macOS. So the `darwin` list may
+> include `wasm32`; the wasm deliverable is built on demand by `package_bindings`.
 
 ## KylinMask specifics
 
