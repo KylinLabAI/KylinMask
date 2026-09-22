@@ -1,0 +1,216 @@
+# .woodpecker/release.yaml
+#
+# KylinMask SDK — PUBLIC RELEASE (vX.Y.Z, no -rcN) — Woodpecker CI.
+# Generated per skill app-ci-workflow-creator (references/woodpecker-release.yaml).
+#
+# Official path (AGENTS.md Distribution Policy): KylinArtifacts (internal, official
+# release-type) + `KylinMask-SDK` GitHub release + Gitee mirror. The SOURCE repo
+# never gets a release.
+#
+# ── Backend notes (this fork: self-hosted agents, LOCAL backend) ────────────────
+# * image: the local backend EXECUTES `image`; use `bash` (mac/linux) / `cmd`
+#   (windows). `alpine` fails ("exec: alpine: executable file not found").
+# * OS routing: step-level `platform:` EXACTLY as the agents advertise:
+#   darwin/amd64 (even on Apple Silicon), windows/amd64, linux/amd64.
+# * MANUAL-TRIGGER SAFE (Rule 22): `when.event: [tag, manual]`; the -rc split is
+#   enforced INSIDE the publish glue (below), never via `evaluate` (fork parser
+#   supports only `=~`). A manual trigger of an -rc tag on release.yml stops after
+#   the KylinArtifacts publish — no external release.
+# * Version source: CI_COMMIT_TAG exists only on `tag` events; on `manual` it is
+#   empty, so every step derives TAG from RELEASE_TAG / CI_COMMIT_TAG.
+# * Rule 0: every build/test/package/publish step is ONE call to scripts/build.py.
+#   The ONLY exception is the consolidated -any bundle assembly on the hub and the
+#   swift/wasm bundles on the macOS agent — scripts/package_bindings.py direct
+#   calls per scripts/build.py's own documented pattern (its host matrix cannot
+#   express all-platform bundling on the hub host).
+# * Secrets: pipeline-level; the hub maps GH_CI_PUBLIC_TOKEN → GITHUB_TOKEN for
+#   both kyart publish (store mirror) and `gh release create` (KylinMask-SDK).
+
+secrets: [ GH_CI_PUBLIC_TOKEN, GITEE_RELEASE_TOKEN ]
+
+steps:
+  # ─── Version gate (tag minus -rcN must match Cargo.toml) ─────────────────────
+  - name: verify-version
+    image: bash
+    platform: linux/amd64
+    when:
+      event: [ tag, manual ]
+    environment:
+      PRODUCT: kylinmask
+      SCRIPT: scripts/build.py
+    commands:
+      - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      - |
+        set -euo pipefail
+        TAG_VERSION="${TAG#v}"            # v1.2.0-rc1 -> 1.2.0-rc1
+        TAG_VERSION="${TAG_VERSION%%-*}"  # 1.2.0-rc1 -> 1.2.0
+        CARGO_VERSION=$(python3 -c "
+        import re
+        text = open('Cargo.toml', encoding='utf-8').read().split('[workspace.package]', 1)[1]
+        print(re.search(r'^version\s*=\s*\"([^\"]+)\"', text, re.M).group(1))
+        ")
+        echo "tag:   $TAG_VERSION"
+        echo "cargo: $CARGO_VERSION"
+        if [ "$TAG_VERSION" != "$CARGO_VERSION" ]; then
+          echo "::error::Version mismatch: tag is v$TAG_VERSION but Cargo.toml is $CARGO_VERSION."
+          exit 1
+        fi
+        echo "OK Version check passed"
+
+  # ─── Windows agent: windows-x64 + ohos-arm64 + linux-x64 (WSL2) + java ───────
+  - name: build-native-windows
+    image: cmd
+    platform: windows/amd64
+    depends_on: [ verify-version ]
+    when:
+      event: [ tag, manual ]
+    environment:
+      PRODUCT: kylinmask
+      SCRIPT: scripts/build.py
+    commands:
+      - set "TAG=%RELEASE_TAG%"
+      - if "%TAG%"=="" set "TAG=%CI_COMMIT_TAG%"
+      - python scripts/build.py test --lang rust,cpp,python,java --version "%TAG%" --strict
+      - python scripts/build.py build --platform windows-x64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
+      - python scripts/build.py package --platform windows-x64 --version "%TAG%" --allow-cross --strict
+      # OHOS (arm64) is cross-built on the windows agent (DevEco OHOS SDK; the
+      # rust aarch64-unknown-linux-ohos target is provisioned on the agent)
+      - python scripts/build.py build --platform ohos-arm64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
+      - python scripts/build.py package --platform ohos-arm64 --version "%TAG%" --allow-cross --strict
+      # Linux (x64) is built on THIS Windows agent THROUGH WSL2 (a native Linux
+      # environment — no cross linker). `wsl --cd "%CD%"` pins WSL's working directory to
+      # the Windows checkout (so no /mnt path has to be hardcoded); %TAG% is expanded by
+      # cmd before WSL sees it. --lang is mandatory: build.py defaults to `all`, and
+      # --strict would fail on any probe missing inside WSL.
+      - wsl --cd "%CD%" bash -lc "python3 scripts/build.py build --platform linux-x64 --lang rust,cpp,python --version %TAG% --allow-cross --strict"
+      - wsl --cd "%CD%" bash -lc "python3 scripts/build.py package --platform linux-x64 --version %TAG% --allow-cross --strict"
+      # compile the `java` wrapper (its own Gradle module); scripts/local.py stages the jar
+      # into build/dist/ for the compiler-free hub (Engine §3.1)
+      - python scripts/build.py build --lang java --version "%TAG%" --strict
+      - dir build\dist
+      # UNC path (no drive letter — works under SYSTEM too; woodpecker-bridge.md §4).
+      # robocopy exit codes 0-7 are success — guard so a copy with renames is not
+      # reported as a step failure (next line sees robocopy's errorlevel).
+      - robocopy build\dist \\192.168.3.158\artifacts\%CI_PIPELINE_NUMBER%\windows\dist /e /nfl /ndl
+      - if %ERRORLEVEL% GEQ 8 exit /b 1
+
+  # ─── macOS agent: darwin/ios/android native + swift + wasm + kotlin ──────────
+  - name: build-native-apple
+    image: bash
+    platform: darwin/amd64
+    depends_on: [ verify-version ]
+    when:
+      event: [ tag, manual ]
+    environment:
+      PRODUCT: kylinmask
+      SCRIPT: scripts/build.py
+    commands:
+      - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # compile the `kotlin` wrapper (its own Gradle module); scripts/local.py stages the
+      # jar into build/dist/ for the compiler-free hub (Engine §3.1)
+      - python3 "$SCRIPT" build --lang kotlin --version "$TAG" --strict
+      # build the node package tree (npm + tsc + node-gyp) so the hub can assemble ts-any
+      # without npm; scripts/local.py stages it into build/dist/kylinmask-node/
+      - python3 "$SCRIPT" build --lang node --version "$TAG" --strict
+      - python3 "$SCRIPT" build --platform darwin-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform darwin-arm64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" build --platform darwin-x64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform darwin-x64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" build --platform ios-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform ios-arm64 --version "$TAG" --allow-cross --strict
+      # android-arm64 (NDK) is cross-built here (the linux agent is the hub and never
+      # compiles); linux-x64 is NOT built here — it comes from the Windows agent (WSL2)
+      - python3 "$SCRIPT" build --platform android-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform android-arm64 --version "$TAG" --allow-cross --strict
+      # swift -any XCFramework can ONLY be built on macOS (Xcode)
+      - python3 "$SCRIPT" package --lang swift --platform darwin-x64,darwin-arm64,ios-arm64,android-arm64 --version "$TAG" --allow-cross --strict
+      # wasm32 (js-lite-any) is owned by the macOS agent (Engine §3.1); the wasm
+      # core + wasm-bindgen toolchain are provisioned on the agent, never inline here
+      - python3 "$SCRIPT" package --lang js-lite --version "$TAG" --strict
+      - ls -l build/dist/
+      # push delivery staging to the zero-credential Samba bridge (guest mount)
+      - mkdir -p /tmp/km-art && mount_smbfs //guest@192.168.3.158/artifacts /tmp/km-art
+      - rsync -a --prune-empty-dirs build/dist/ /tmp/km-art/"$CI_PIPELINE_NUMBER"/macos/dist/
+      - umount /tmp/km-art || true
+
+  # ─── Linux HUB — bundle + KylinArtifacts + KylinMask-SDK release + Gitee ─────
+  - name: publish-hub
+    image: bash
+    platform: linux/amd64
+    depends_on: [ build-native-apple, build-native-windows ]
+    when:
+      event: [ tag, manual ]
+    environment:
+      PRODUCT: kylinmask
+      SCRIPT: scripts/build.py
+      KYLINARTIFACTS_VERSION: master
+      KYLINARTIFACTS_DIR: /tmp/kylinartifacts
+      GITHUB_APP_REPO: KylinLabAI/KylinMask-SDK
+      GITEE_OWNER: KylinLab
+      GITEE_REPO: KylinMask-SDK
+    commands:
+      - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # 1) gather every OS's delivery staging from the bridge share (macos/ also carries
+      #    the pre-built kotlin jar, windows/ the pre-built java jar)
+      - mkdir -p build/dist
+      - cp -r /srv/artifacts/"$CI_PIPELINE_NUMBER"/macos/dist/* build/dist/ 2>/dev/null || true
+      - cp -r /srv/artifacts/"$CI_PIPELINE_NUMBER"/windows/dist/* build/dist/ 2>/dev/null || true
+      - ls -l build/dist/
+      # 2) consolidated compiler-free -any bundles (each embeds every platform's core lib;
+      #    the JVM bundles are assembled HERE from the jars the builders compiled — the hub
+      #    itself never runs Gradle/JDK; see the Rule 0 note)
+      - python3 scripts/package_bindings.py --version "$TAG" --strict --lang python --lang dart --lang node --lang go --lang java --lang kotlin
+      - ls -l build/dist/
+      # drop the transport inputs (the builder-compiled JVM jars + the node package tree):
+      # they are NOT assets, and the GitHub/Gitee upload below reads build/dist/ directly.
+      - rm -rf build/dist/kylinmask-java.jar build/dist/kylinmask-kotlin.jar build/dist/kylinmask-node
+      # 3) KylinArtifacts tooling (kyart.py) — cloned outside the worktree
+      - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" https://gitee.com/KylinLab/KylinArtifacts.git "$KYLINARTIFACTS_DIR"
+      # 4) publish to KylinArtifacts (script owns release-type; caller never passes it);
+      #    kyart needs a GitHub token for the store's mirror-release assets
+      - export GITHUB_TOKEN="$GH_CI_PUBLIC_TOKEN"
+      - python3 "$SCRIPT" publish --version "$TAG" --strict
+      # GUARD: a pre-release (-rc) must NEVER get a public release — KylinArtifacts only.
+      # 5) GitHub release (external / licensed consumers)
+      - |
+        if echo "$TAG" | grep -q -- '-rc'; then
+          echo "TAG $TAG is a pre-release — GitHub release skipped (KylinArtifacts only)."
+          exit 0
+        fi
+        export GH_TOKEN="$GH_CI_PUBLIC_TOKEN"
+        gh release create "$TAG" --repo "$GITHUB_APP_REPO" --title "$TAG" \
+          --notes "$(git tag -l --format='%(contents)' "$TAG")" build/dist/kylinmask-"$TAG"-*
+      # 6) Gitee mirror (idempotent: skip if the release already exists)
+      - |
+        if echo "$TAG" | grep -q -- '-rc'; then
+          echo "TAG $TAG is a pre-release — Gitee mirror skipped (KylinArtifacts only)."
+          exit 0
+        fi
+        RELEASES=$(curl -s "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases?access_token=${GITEE_RELEASE_TOKEN}&per_page=100")
+        if echo "$RELEASES" | python3 -c "
+        import sys, json
+        tag = '${TAG}'
+        releases = json.load(sys.stdin)
+        sys.exit(0 if any(r.get('tag_name') == tag for r in releases) else 1)
+        "; then
+          echo "  Gitee release ${TAG} already exists — nothing to mirror."
+          exit 0
+        fi
+        # capture the asset dir BEFORE any cd — the clone below cd's away and the shell
+        # keeps that directory for the rest of this block
+        DIST_DIR="$PWD/build/dist"
+        NOTES="$(git tag -l --format='%(contents)' "$TAG")"
+        MESSAGE_JSON=$(printf '%s' "$NOTES" | python3 -c "import sys,json; print(json.dumps(sys.stdin.read()))")
+        ensure_repo() { local t="$1" u="$2"; [ -d "$t" ] || git clone --depth 1 "$u" "$t"; }
+        ensure_repo /tmp/gitee-mirror "https://${GITEE_RELEASE_TOKEN}@gitee.com/${GITEE_OWNER}/${GITEE_REPO}.git"
+        cd /tmp/gitee-mirror && git fetch --tags && git tag -f "$TAG" && git push -f origin "$TAG"
+        curl -s -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases" \
+          -H "Content-Type: application/json" \
+          -d "{\"tag_name\":\"$TAG\",\"name\":\"$TAG\",\"body\":$MESSAGE_JSON,\"prerelease\":false,\"access_token\":\"$GITEE_RELEASE_TOKEN\"}" \
+          >/dev/null
+        for f in "$DIST_DIR"/kylinmask-"$TAG"-*; do
+          [ -f "$f" ] || continue
+          curl -s -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/tags/$TAG/assets?access_token=${GITEE_RELEASE_TOKEN}" \
+            -F "file=@$f" >/dev/null
+        done
+        echo "OK Gitee release published: https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/tag/${TAG}"

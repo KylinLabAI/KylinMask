@@ -19,7 +19,7 @@ Recommended path: `scripts/build.py` (the ONLY accepted filename — Engine §2 
 
 | Parameter | Rule | Anchor |
 |-----------|------|--------|
-| `--lang` | language subset; full value set: ScriptContract §3.1; the value → asset-token mapping in this section is the sole authority (copy: `app-release-build-script-creator/references/lang-token-map.md`). `package` accepts only languages that ship a **binding asset** (`python dart node js-lite java go swift`) — `java` is package-only, it is compiled by the `kotlin` module | §3.1 |
+| `--lang` | language subset; full value set: ScriptContract §3.1; the value → asset-token mapping in this section is the sole authority (copy: `app-release-build-script-creator/references/lang-token-map.md`). `package` accepts only languages that ship a **binding asset** (`python dart node js-lite java go swift kotlin`) — `rust` / `cpp` are build languages whose deliverables ship inside the native tarball. `java` and `kotlin` are each a BUILD language with its **own Gradle module** (`wrappers/java`, `wrappers/kotlin`) | §3.1 |
 | `--platform` | `any` or `<os>-<arch>`; `package` also accepts a comma-separated list (one CI matrix row); **must be explicitly pinned**; anything outside the set errors directly, no silent downgrade. `any` is a platform-independent label, not a build target: it produces no native tarball, and the link-time bindings (`go`, `swift`) reject it | §3.2 |
 | `--config` | **top-level** parameter: it must precede the subcommand (`build.py --config <c> build …`), not follow it. Only `release` is implemented — the engine (`scripts/local.py`) pins `CONFIG="release"`, so any other value fails loudly instead of emitting release artifacts under a differently named directory | §3.3 |
 | `--version` | CI passes an exact v-prefixed version, strictly consistent with the source tag; when omitted, read the repo package manifest (a `dev` fallback is an anti-pattern) | §3.3 |
@@ -61,7 +61,7 @@ KylinArtifacts CLI is resolved from env `KYLINARTIFACTS_DIR`, else `$KYLIN_OPC_D
 
 > Red line: the default `clean` **must not** delete `build/.cache`, otherwise every clean triggers a full re-download of dependencies.
 >
-> `wasm32` is a build-time-only slug (Engine §3), so `clean --platform wasm32` is rejected on Windows — it is not in the host matrix. The plain `clean` and `clean:all` tiers already sweep `build/wasm32/` (and every `build/<p>/<triple>/<c>` cross layer), so no explicit platform is needed.
+> `wasm32` is a build-time-only slug (Engine §3): it names no native asset, and `resolve_platform` therefore skips the `--allow-cross` gate for it. The plain `clean` and `clean:all` tiers already sweep `build/wasm32/` (and every `build/<p>/<triple>/<c>` cross layer), so an explicit `--platform wasm32` is never needed.
 
 ## Output layout (OutputFolder §0 / §2)
 
@@ -140,8 +140,17 @@ business logic of its own.
 Notes:
 
 - `--lang` defaults to `all`, which means **native-only** for `package` — the
-  language bindings are a per-host subset (swift needs macOS, java/kotlin needs a
-  JDK), so CI passes them explicitly from its matrix.
+  language bindings are a per-host subset (swift and `kotlin` need macOS; `java` needs
+  a JDK), so CI passes them explicitly from its matrix. Engine §3.1 splits the two JVM
+  wrappers across hosts: **`java` is compiled on the Windows agent, `kotlin` on the
+  macOS agent** — each has its own Gradle module.
+- **The JVM jars are transport for the compiler-free hub.** `build --lang java|kotlin`
+  copies the compiled jar to `build/dist/<product>-<lang>.jar`; that name is deliberately
+  *not* the asset contract, so neither `publish`'s `<product>-<version>-` glob nor the
+  native-tarball scan picks it up. A builder host ships it over the bridge, and the hub
+  assembles `java-any` / `kotlin-any` from it **without a JDK** (`package_bindings.py`
+  prefers `wrappers/<lang>/build/libs/*.jar`, then that staged jar, and only then runs
+  Gradle — so the hub never needs one).
 - `ios-arm64` / `darwin-x64` / `darwin-arm64` are cross-built from a macOS host and
   require `--allow-cross` (plus `rustup target add …`).
 - `publish` resolves the KylinArtifacts CLI from env `KYLINARTIFACTS_DIR`, else

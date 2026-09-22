@@ -48,7 +48,66 @@ PLATFORM_TARGETS = {
     "linux-x64": "x86_64-unknown-linux-gnu",
     "windows-x64": "x86_64-pc-windows-msvc",
     "android-arm64": "aarch64-linux-android",
+    "ohos-arm64": "aarch64-unknown-linux-ohos",
 }
+
+# ── OHOS SDK wiring (ohos-arm64 cross builds) ────────────────────────────────
+# The aarch64-unknown-linux-ohos tier-2 target needs the OpenHarmony SDK's clang
+# as linker/sysroot driver. The SDK is provisioned under ~/dev-tools/ohos-sdk
+# (hosts-info.md: all agent toolchains live under ~/dev-tools/); OHOS_SDK_ROOT
+# overrides the location.
+OHOS_TRIPLE = PLATFORM_TARGETS["ohos-arm64"]
+
+
+def ohos_sdk_root() -> Path | None:
+    """Locate the OpenHarmony SDK native toolchain (env override first)."""
+    env = os.environ.get("OHOS_SDK_ROOT", "").strip()
+    if env and Path(env).is_dir():
+        return Path(env)
+    for cand in (Path.home() / "dev-tools" / "ohos-sdk",
+                 Path.home() / "dev-tools" / "ohos_sdk"):
+        if cand.is_dir():
+            return cand
+    return None
+
+
+def ohos_linker_env(target: str) -> dict[str, str]:
+    """Cargo/cc env pointing the cross build at the SDK's LLVM toolchain.
+
+    The SDK ships per-target clang wrappers (`<triple>-clang`, `.cmd` on the
+    Windows SDK) that carry the sysroot/--target flags, so cargo only needs the
+    linker path. AR/CC/CXX are set for the cc crate's build scripts.
+    """
+    sdk = ohos_sdk_root()
+    if sdk is None:
+        sys.exit("error: ohos-arm64 cross build requires the OpenHarmony SDK — "
+                 "install it under ~/dev-tools/ohos-sdk (or set OHOS_SDK_ROOT)")
+    llvm = None
+    for cand in (sdk / "native" / "llvm" / "bin", sdk / "llvm" / "bin",
+                 sdk / "toolchains" / "llvm" / "bin"):
+        if cand.is_dir():
+            llvm = cand
+            break
+    if llvm is None:
+        sys.exit(f"error: no llvm/bin found under OHOS SDK {sdk} "
+                 "(expected native/llvm/bin)")
+    exe = ".exe" if sys.platform.startswith("win") else ""
+    wrapper_ext = ".cmd" if sys.platform.startswith("win") else ""
+    linker = llvm / f"{target}-clang{wrapper_ext}"
+    if not linker.exists():
+        sys.exit(f"error: OHOS linker not found: {linker} — the SDK's "
+                 f"native/llvm/bin must carry the {target} clang wrapper")
+    prefix = "CARGO_TARGET_" + target.upper().replace("-", "_")
+    env = {f"{prefix}_LINKER": str(linker)}
+    ar = llvm / f"llvm-ar{exe}"
+    if ar.exists():
+        env[f"{prefix}_AR"] = str(ar)
+    cc_base = "CC_" + target.replace("-", "_")
+    cxx = llvm / f"{target}-clang++{wrapper_ext}"
+    env[cc_base] = str(linker)
+    if cxx.exists():
+        env["CXX_" + target.replace("-", "_")] = str(cxx)
+    return env
 
 # Library artifacts cargo may produce on various platforms.
 LIB_NAMES = (
@@ -107,6 +166,8 @@ def build(platform_slug: str, target: str | None) -> None:
     env = os.environ.copy()
     # The redirect is what keeps cargo from growing a second artifact root.
     env["CARGO_TARGET_DIR"] = str(BUILD_ROOT / platform_slug)
+    if target == OHOS_TRIPLE:
+        env.update(ohos_linker_env(target))
     subprocess.run(cmd, check=True, env=env)
 
 

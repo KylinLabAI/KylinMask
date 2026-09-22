@@ -55,6 +55,7 @@ Requirements: python3.8+ stdlib; npm/gradle/swift only for their languages.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import platform
 import re
@@ -156,6 +157,55 @@ def find_native_tarball(version, plat):
     """
     tgz = OUT / f"{PRODUCT}-{version}-{plat}.tar.gz"
     return tgz if tgz.is_file() else None
+
+
+def prebuilt_jvm_jar(lang):
+    """A pre-built JVM wrapper jar staged in build/dist/ by a builder host.
+
+    The compiler-free packaging hub (Engine §3.1) has no JDK/Gradle, so it bundles
+    `java-any` / `kotlin-any` from a jar the builder agent compiled and pushed over
+    the Samba bridge. build/dist/ is that transport: `scripts/local.py` stages it as
+    `<product>-<lang>.jar`, a name deliberately NOT shaped like the asset contract,
+    so neither the native-tarball scan nor `publish` picks it up.
+    """
+    jar = OUT / f"{PRODUCT}-{lang}.jar"
+    return jar if jar.is_file() else None
+
+
+def jvm_jars(lang, module, release_dir, platform, version, strict):
+    """Jars for a JVM language, without ever requiring a compiler on the hub.
+
+    Order: the module's own build output -> a pre-built jar staged in build/dist/
+    (the compiler-free hub path) -> a real Gradle build, which only runs when a
+    JDK/Gradle is actually present (local dev / a builder host). Returns
+    (jars, reason-when-empty).
+    """
+    src = WRAPPERS / module
+    jars = sorted((src / "build" / "libs").glob("*.jar"))
+    if jars:
+        return jars, None
+    staged = prebuilt_jvm_jar(lang)
+    if staged is not None:
+        print(f"==> [{lang}] using the pre-built jar staged by a builder host "
+              f"({staged.name}) — the packaging runner does not compile (Engine §3.1)")
+        return [staged], None
+    gradlew = src / "gradlew"
+    exe = [str(gradlew)] if gradlew.exists() else (
+        ["gradle"] if have("gradle") else None)
+    if exe is None:
+        return [], (f"no pre-built jar for {lang} in {OUT} and gradlew/gradle not "
+                    f"on PATH")
+    # `-Pk=v` — Gradle reads a bare `-Pk v` value as a task name.
+    if not (release_dir / "stage" / "lib").exists():
+        stage_native(platform, version)
+    run(exe + ["assemble",
+               "-PkylinmaskLibDir=" + str(release_dir / "stage" / "lib"),
+               "--no-daemon"],
+        cwd=src, check=strict)
+    jars = sorted((src / "build" / "libs").glob("*.jar"))
+    if not jars:
+        return [], "gradle assemble produced no jars"
+    return jars, None
 
 
 # The canonical native core platform slugs (the per-OS runner matrix). Used to
@@ -377,7 +427,9 @@ class Packer:
         if not (src / "package.json").is_file():
             return self.skip("node", f"{src}/package.json missing")
         if not have("npm"):
-            return self.skip("node", "npm not on PATH")
+            # The compiler-free hub (Engine §3.1) has no npm — and `npm run build` would
+            # even trigger a node-gyp compile. Assemble from the tree a builder staged.
+            return self._pack_node_prebuilt()
         # The native lib is staged under build/<platform>/release/stage/lib
         # (OutputFolder §0); node-gyp must find the import lib there, not under a
         # repo-root target/. On a packaging runner that only downloaded native
@@ -414,6 +466,53 @@ class Packer:
         shutil.move(str(packed), str(dest))
         self.done("node", dest)
 
+    def _pack_node_prebuilt(self):
+        """Assemble `ts-any` from the node package tree a builder host staged in
+        build/dist/<product>-node/ — the compiler-free hub path (Engine §3.1).
+
+        No npm/node is involved: the tree already carries the built `dist/`, so this
+        only copies it, injects every platform's core lib + include/ and archives.
+        npm's tarball root is `package/`, reproduced here so the layout is identical to
+        the npm-pack path.
+        """
+        prepared = OUT / f"{PRODUCT}-node"
+        if not prepared.is_dir():
+            return self.skip("node", "npm not on PATH and no pre-built node package tree "
+                                     f"({prepared.name}/) staged by a builder host")
+        # Reproduce what `npm pack` would ship: package.json + README*/LICENSE* (npm's
+        # always-included set) + the `files` whitelist from package.json. Copying the
+        # staged tree wholesale would ship a superset (tsconfig.json, test/, …).
+        wanted = ["package.json"]
+        for pat in ("README", "README.*", "LICENSE", "LICENCE", "LICENSE.*", "LICENCE.*"):
+            wanted += [p.name for p in sorted(prepared.glob(pat))]
+        try:
+            declared = json.loads((prepared / "package.json").read_text(
+                encoding="utf-8")).get("files") or []
+        except (OSError, ValueError):
+            declared = []
+        wanted += [str(item) for item in declared]
+        with tempfile.TemporaryDirectory() as staging:
+            staging = Path(staging)
+            root = staging / "package"
+            root.mkdir(parents=True)
+            for entry in dict.fromkeys(wanted):     # de-dup, keep order
+                src = prepared / entry
+                if not src.exists():
+                    continue
+                dest = root / entry
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if src.is_dir():
+                    shutil.copytree(src, dest)
+                else:
+                    shutil.copy2(src, dest)
+            if bundle_native_libs(root, self.platforms, self.version) == 0:
+                return self.fail("node",
+                                 "no native core tarball available for any platform "
+                                 "— cannot build a working NAPI addon")
+            dest = self.asset_path("ts-any")
+            tar_tree(staging, dest)
+        self.done("node", dest)
+
     def pack_js_lite(self):
         src = WRAPPERS / "js-lite"
         if not (src / "package.json").is_file():
@@ -441,21 +540,10 @@ class Packer:
         src = WRAPPERS / "java"
         if not (src / "build.gradle.kts").is_file():
             return self.skip("java", f"{src}/build.gradle.kts missing")
-        gradlew = src / "gradlew"
-        exe = [str(gradlew)] if gradlew.exists() else (
-            ["gradle"] if have("gradle") else None)
-        if exe is None:
-            return self.skip("java", "gradlew/gradle not on PATH")
-        # `-Pk=v` — Gradle reads a bare `-Pk v` value as a task name.
-        if not (self.release_dir / "stage" / "lib").exists():
-            stage_native(self.platform, self.version)
-        run(exe + ["assemble",
-                   "-PkylinmaskLibDir=" + str(self.release_dir / "stage" / "lib"),
-                   "--no-daemon"],
-            cwd=src, check=self.strict)
-        jars = sorted((src / "build" / "libs").glob("*.jar"))
+        jars, reason = jvm_jars("java", "java", self.release_dir, self.platform,
+                                self.version, self.strict)
         if not jars:
-            return self.skip("java", "gradle assemble produced no jars")
+            return self.skip("java", reason)
         with tempfile.TemporaryDirectory() as staging:
             staging = Path(staging)
             # bundle every platform's core lib under lib/<platform>/ + include/
@@ -475,21 +563,10 @@ class Packer:
         src = WRAPPERS / "kotlin"
         if not (src / "build.gradle.kts").is_file():
             return self.skip("kotlin", f"{src}/build.gradle.kts missing")
-        gradlew = src / "gradlew"
-        exe = [str(gradlew)] if gradlew.exists() else (
-            ["gradle"] if have("gradle") else None)
-        if exe is None:
-            return self.skip("kotlin", "gradlew/gradle not on PATH")
-        # `-Pk=v` — Gradle reads a bare `-Pk v` value as a task name.
-        if not (self.release_dir / "stage" / "lib").exists():
-            stage_native(self.platform, self.version)
-        run(exe + ["assemble",
-                   "-PkylinmaskLibDir=" + str(self.release_dir / "stage" / "lib"),
-                   "--no-daemon"],
-            cwd=src, check=self.strict)
-        jars = sorted((src / "build" / "libs").glob("*.jar"))
+        jars, reason = jvm_jars("kotlin", "kotlin", self.release_dir, self.platform,
+                                self.version, self.strict)
         if not jars:
-            return self.skip("kotlin", "gradle assemble produced no jars")
+            return self.skip("kotlin", reason)
         with tempfile.TemporaryDirectory() as staging:
             staging = Path(staging)
             # bundle every platform's core lib under lib/<platform>/ + include/

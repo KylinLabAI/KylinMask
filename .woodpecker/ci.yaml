@@ -1,0 +1,155 @@
+# .woodpecker/ci.yaml
+#
+# KylinMask SDK — PRE-RELEASE (vX.Y.Z-rcN) packaging & publishing (Woodpecker CI).
+# Generated per skill app-ci-workflow-creator (references/woodpecker-ci.yaml).
+# Official releases (non-rc `v*`) are handled by .woodpecker/release.yaml.
+#
+# Pre-release policy (AGENTS.md Distribution Policy):
+#   - Publish to KylinArtifacts ONLY (internal QA channel). NEVER a GitHub/Gitee
+#     release on the -rc path. `publish` attaches --release-type itself
+#     (non-official for -rcN); the caller never passes it (Engine §4.4).
+#
+# ── Backend notes (this fork: self-hosted agents, LOCAL backend) ────────────────
+# * image: the local backend EXECUTES `image`; use `bash` (mac/linux) / `cmd`
+#   (windows). `alpine` fails ("exec: alpine: executable file not found").
+# * OS routing: step-level `platform:` EXACTLY as the agents advertise:
+#   darwin/amd64 (even on Apple Silicon), windows/amd64, linux/amd64.
+# * Build-host topology (Engine §3.1 woodpecker-ci policy, derived from the fleet):
+#     - macOS agent (darwin/amd64): darwin-arm64/x64, ios-arm64, android-arm64 (NDK),
+#       the swift-any XCFramework + wasm (js-lite-any), and the `kotlin` wrapper
+#       (its own Gradle module).
+#     - windows agent (windows/amd64): windows-x64, ohos-arm64 (DevEco OHOS SDK),
+#       linux-x64 (built through WSL2 — a native Linux env), and the `java` wrapper
+#       jar (its own Gradle module).
+#     - linux agent (linux/amd64): HUB ONLY — never compiles and holds NO compiler /
+#       build toolchain (no JDK, no Gradle, no npm); pulls dist from the zero-credential
+#       Samba bridge and only assembles the compiler-free -any bundles (create folders
+#       + copy + archive), then publishes.
+# * MANUAL-TRIGGER SAFE (Rule 22 — no forge webhook, `when.evaluate` supports only
+#   `=~`): `when.event: [tag, manual]`; version from RELEASE_TAG (manual) /
+#   CI_COMMIT_TAG (tag). No `evaluate` clauses anywhere.
+# * Rule 0: every build/test/package/publish step is ONE call to scripts/build.py.
+#   The ONLY exception is the consolidated -any bundle assembly on the hub, which
+#   calls scripts/package_bindings.py directly (no --platform → auto-collect every
+#   native tarball in build/dist/) — scripts/build.py's own documented pattern: its
+#   host matrix cannot express all-platform bundling on the hub host, and it never
+#   forwards "no --platform" (see build.py cmd_package note).
+# * Secrets: pipeline-level; the hub maps GH_CI_PUBLIC_TOKEN → GITHUB_TOKEN for
+#   kyart publish (KylinArtifacts GitHub-mirror release assets).
+
+secrets: [ GH_CI_PUBLIC_TOKEN, GITEE_RELEASE_TOKEN ]
+
+steps:
+  # ─── macOS agent: test + apple/android native + swift + wasm ─────────────────
+  - name: build-macos
+    image: bash
+    platform: darwin/amd64
+    when:
+      event: [ tag, manual ]
+    environment:
+      PRODUCT: kylinmask
+      SCRIPT: scripts/build.py
+    commands:
+      - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # smoke + conformance for every language this agent hosts
+      - python3 "$SCRIPT" test --lang rust,cpp,python,go,swift,dart,node,js-lite,kotlin --version "$TAG" --strict
+      # compile the `kotlin` wrapper (its own Gradle module). scripts/local.py stages the
+      # jar into build/dist/, so it rides the bridge to the compiler-free hub, which only
+      # copies it into kotlin-any — the hub never runs Gradle (Engine §3.1).
+      - python3 "$SCRIPT" build --lang kotlin --version "$TAG" --strict
+      # build the node package tree (npm + tsc + node-gyp). scripts/local.py stages it into
+      # build/dist/kylinmask-node/, so the compiler-free hub can assemble ts-any with no npm.
+      - python3 "$SCRIPT" build --lang node --version "$TAG" --strict
+      # native core tarballs (cross targets need --allow-cross)
+      - python3 "$SCRIPT" build --platform darwin-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform darwin-arm64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" build --platform darwin-x64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform darwin-x64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" build --platform ios-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform ios-arm64 --version "$TAG" --allow-cross --strict
+      # android-arm64 (NDK) is cross-built here (the linux agent is the hub and never
+      # compiles). linux-x64 is NOT built here — it comes from the Windows agent (WSL2).
+      - python3 "$SCRIPT" build --platform android-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform android-arm64 --version "$TAG" --allow-cross --strict
+      # swift -any XCFramework can ONLY be built on macOS (Xcode) — lands in build/dist/
+      - python3 "$SCRIPT" package --lang swift --platform darwin-x64,darwin-arm64,ios-arm64,android-arm64 --version "$TAG" --allow-cross --strict
+      # wasm32 (js-lite-any) is owned by the macOS agent (Engine §3.1); the wasm
+      # core + wasm-bindgen toolchain are provisioned on the agent, never inline here
+      - python3 "$SCRIPT" package --lang js-lite --version "$TAG" --strict
+      - ls -l build/dist/
+      # push delivery staging to the zero-credential Samba bridge (guest mount)
+      - mkdir -p /tmp/km-art && mount_smbfs //guest@192.168.3.158/artifacts /tmp/km-art
+      - rsync -a --prune-empty-dirs build/dist/ /tmp/km-art/"$CI_PIPELINE_NUMBER"/macos/dist/
+      - umount /tmp/km-art || true
+
+  # ─── Windows agent: windows-x64 + ohos-arm64 ─────────────────────────────────
+  - name: build-windows
+    image: cmd
+    platform: windows/amd64
+    when:
+      event: [ tag, manual ]
+    environment:
+      PRODUCT: kylinmask
+      SCRIPT: scripts/build.py
+    commands:
+      - set "TAG=%RELEASE_TAG%"
+      - if "%TAG%"=="" set "TAG=%CI_COMMIT_TAG%"
+      # smoke + conformance for every language this agent hosts
+      - python scripts/build.py test --lang rust,cpp,python,java --version "%TAG%" --strict
+      - python scripts/build.py build --platform windows-x64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
+      - python scripts/build.py package --platform windows-x64 --version "%TAG%" --allow-cross --strict
+      # OHOS (arm64) is cross-built on the windows agent (DevEco OHOS SDK; the
+      # rust aarch64-unknown-linux-ohos target is provisioned on the agent)
+      - python scripts/build.py build --platform ohos-arm64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
+      - python scripts/build.py package --platform ohos-arm64 --version "%TAG%" --allow-cross --strict
+      # Linux (x64) is built on THIS Windows agent THROUGH WSL2 (a native Linux
+      # environment — no cross linker). `wsl --cd "%CD%"` pins WSL's working directory to
+      # the Windows checkout (so no /mnt path has to be hardcoded); %TAG% is expanded by
+      # cmd before WSL sees it. --lang is mandatory: build.py defaults to `all`, and
+      # --strict would fail on any probe missing inside WSL.
+      - wsl --cd "%CD%" bash -lc "python3 scripts/build.py build --platform linux-x64 --lang rust,cpp,python --version %TAG% --allow-cross --strict"
+      - wsl --cd "%CD%" bash -lc "python3 scripts/build.py package --platform linux-x64 --version %TAG% --allow-cross --strict"
+      # compile the `java` wrapper (its own Gradle module). scripts/local.py stages the jar
+      # into build/dist/, so it rides the bridge to the compiler-free hub, which only copies
+      # it into java-any — the hub never runs Gradle (Engine §3.1).
+      - python scripts/build.py build --lang java --version "%TAG%" --strict
+      - dir build\dist
+      # UNC path (no drive letter — works under SYSTEM too; woodpecker-bridge.md §4).
+      # robocopy exit codes 0-7 are success — guard so a copy with renames is not
+      # reported as a step failure (next line sees robocopy's errorlevel).
+      - robocopy build\dist \\192.168.3.158\artifacts\%CI_PIPELINE_NUMBER%\windows\dist /e /nfl /ndl
+      - if %ERRORLEVEL% GEQ 8 exit /b 1
+
+  # ─── Linux HUB — bundle + publish to KylinArtifacts (internal QA only) ───────
+  - name: publish-hub
+    image: bash
+    platform: linux/amd64
+    depends_on: [ build-macos, build-windows ]
+    when:
+      event: [ tag, manual ]
+    environment:
+      PRODUCT: kylinmask
+      SCRIPT: scripts/build.py
+      KYLINARTIFACTS_VERSION: master
+      KYLINARTIFACTS_DIR: /tmp/kylinartifacts
+    commands:
+      - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # gather every OS's delivery staging from the bridge share (macos/dist holds
+      # apple + android + swift + wasm + the pre-built kotlin jar; windows/dist holds
+      # windows + ohos + linux + the pre-built java jar)
+      - mkdir -p build/dist
+      - cp -r /srv/artifacts/"$CI_PIPELINE_NUMBER"/macos/dist/* build/dist/ 2>/dev/null || true
+      - cp -r /srv/artifacts/"$CI_PIPELINE_NUMBER"/windows/dist/* build/dist/ 2>/dev/null || true
+      - ls -l build/dist/
+      # consolidated compiler-free -any bundles (each embeds every platform's core lib; see
+      # the Rule 0 note). The JVM bundles are assembled HERE from the jars the builders
+      # compiled — the hub itself never runs Gradle/JDK (Engine §3.1).
+      - python3 scripts/package_bindings.py --version "$TAG" --strict --lang python --lang dart --lang node --lang go --lang java --lang kotlin
+      - ls -l build/dist/
+      # KylinArtifacts tooling (kyart.py) — cloned outside the worktree
+      - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" https://gitee.com/KylinLab/KylinArtifacts.git "$KYLINARTIFACTS_DIR"
+      # kyart publish needs a GitHub token for the store's mirror-release assets
+      - export GITHUB_TOKEN="$GH_CI_PUBLIC_TOKEN"
+      # thin caller: the script owns publish + release-type (derived from -rcN);
+      # the caller NEVER passes --release-type (Engine §4.4 / PackageConfig §8).
+      - python3 "$SCRIPT" publish --version "$TAG" --strict

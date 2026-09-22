@@ -7,6 +7,7 @@ wrappers/node/node_modules
 node_modules/
 
 # ---- toolchain metadata kept out of build/ by the tool itself ----
+wrappers/java/.gradle/
 wrappers/kotlin/.gradle/
 wrappers/kotlin/.kotlin/
 wrappers/kotlin/bin/

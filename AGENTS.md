@@ -126,5 +126,6 @@ python3 scripts/build.py publish --dry-run              # thin contract over scr
 > both cleared by `clean`. (1) in-package artifacts shipped inside an npm
 > tarball: `wrappers/node/build/` (node-gyp), `wrappers/node/dist/` (tsc),
 > `wrappers/js-lite/lib/wasm/` (wasm-bindgen glue). (2) toolchain metadata its
-> own tool insists on: `wrappers/kotlin/{build,.gradle,.kotlin,bin}`,
+> own tool insists on: `wrappers/java/{build,.gradle}`,
+> `wrappers/kotlin/{build,.gradle,.kotlin,bin}`,
 > `wrappers/swift/.build`, `wrappers/dart/{.dart_tool,pubspec.lock}`.

@@ -31,7 +31,7 @@ CACHE_ROOT = BUILD_ROOT / ".cache"
 DIST_ROOT = BUILD_ROOT / "dist"
 
 # ScriptContract §3.1: full set of --lang values
-LANGS = ("rust", "cpp", "python", "go", "swift", "dart", "node", "js-lite", "kotlin", )
+LANGS = ("rust", "cpp", "python", "go", "swift", "dart", "node", "js-lite", "java", "kotlin", )
 
 # Language BINDINGS that produce a release asset (AGENTS.md Distribution Policy).
 # `rust` / `cpp` are BUILD languages with no binding asset of their own (cpp ships
@@ -40,10 +40,10 @@ LANGS = ("rust", "cpp", "python", "go", "swift", "dart", "node", "js-lite", "kot
 # an error with no business meaning.
 # The JVM bindings ship as TWO assets: `java` (server, pure-Java JNA module in
 # wrappers/java) and `kotlin` (Android, Kotlin facade over the Java binding in
-# wrappers/kotlin). `kotlin` is also a BUILD language (it assembles its own gradle
-# module); `java` is package-only by design (it is built by package_bindings.py,
-# so `build`/`test --lang java` is deliberately not a value — `package --lang java`
-# is, because it ships a jar).
+# wrappers/kotlin). Each is a BUILD language with its OWN gradle module, so each can
+# be compiled on its own host (Engine §3.1: java -> the Windows agent, kotlin -> the
+# macOS agent); both are also BINDING languages (`package --lang java|kotlin` ships
+# the jar).
 BINDING_LANGS = ("python", "dart", "node", "js-lite", "java", "kotlin", "go", "swift")
 
 # OutputFolder §3.1: full set of platform slugs
@@ -127,6 +127,8 @@ WRAPPER_CACHES = (
     "wrappers/node/build",
     "wrappers/node/dist",
     "wrappers/js-lite/lib/wasm",
+    "wrappers/java/build",
+    "wrappers/java/.gradle",
     "wrappers/kotlin/build",
     "wrappers/kotlin/.gradle",
     "wrappers/kotlin/.kotlin",
@@ -165,6 +167,7 @@ LANG_TOOL_PROBES = {
     "dart": ("dart", "flutter"),
     "node": ("node", "npm"),
     "js-lite": ("node", "npm"),
+    "java": ("gradle", "gradlew", "javac", "mvn"),
     "kotlin": ("gradle", "gradlew", "kotlinc"),
 }
 
@@ -493,10 +496,9 @@ def cmd_clean(args):
     # is NOT the only tree holding this config — drop the triple-level ones too
     # (build/<p>/<triple>/<config>), otherwise a clean silently leaves the bulk of
     # a cross build (e.g. build/wasm32/wasm32-unknown-unknown/release) behind.
-    # build/wasm32 is scanned too: wasm32 is a build-time-only slug (Engine §3)
-    # that `clean --platform wasm32` cannot reach on Windows (it is not in
-    # HOST_MATRIX), yet the js-lite build writes build/wasm32/<triple>/<config>
-    # on every host.
+    # build/wasm32 is scanned too: wasm32 is a build-time-only slug (Engine §3) whose
+    # output lives under a triple layer, and the js-lite build writes
+    # build/wasm32/<triple>/<config> on every host.
     for base in (root.parent, BUILD_ROOT / "wasm32"):
         if not base.is_dir():
             continue

@@ -26,7 +26,9 @@ compute is in `core/`. Each wrapper's build step uses its standard tool:
     dart    FFI — `dart pub get` + `dart analyze`
     node    node-gyp + tsc — `npm install && npm run build`
     js-lite pure-JS — `npm install` (no native lib)
-    kotlin  gradle (also compiles wrappers/java) — `gradle assemble` / `test`
+    java    gradle in wrappers/java   — `gradle assemble` / `test` (its own Gradle module)
+    kotlin  gradle in wrappers/kotlin — `gradle assemble` / `test` (Android facade; it also
+            re-uses the wrappers/java sources via sourceSets)
 
 Every build/test step is best-effort: if a toolchain is missing on the host it
 is SKIPPED with a warning (non-fatal) so the script runs anywhere. `--strict`
@@ -95,16 +97,20 @@ CORE_HEADER = REPO_ROOT / "core" / "include" / "kylinmask.h"
 SWIFT_HEADER = (REPO_ROOT / "wrappers" / "swift" / "Sources" /
                 "CKylinMask" / "include" / "kylinmask.h")
 
-# The language set. `java` is intentionally absent: it is compiled as part of
-# the `kotlin` gradle module (wrappers/kotlin/build.gradle.kts sourceSets).
+# The language set. `java` and `kotlin` are SEPARATE Gradle modules
+# (wrappers/java, wrappers/kotlin), so each can be compiled on its own host
+# (Engine §3.1: java -> the Windows agent, kotlin -> the macOS agent); the kotlin
+# module additionally re-uses the java sources via sourceSets, so it stays
+# self-contained for Android.
 ALL_LANGS = ["rust", "cpp", "python", "go", "swift", "dart",
-             "node", "js-lite", "kotlin"]
+             "node", "js-lite", "java", "kotlin"]
 
 PRODUCT = "kylinmask"
 
 # platform -> Rust target triple. A non-host platform is cross-compiled with
 # `cargo build --target <triple>` (scripts/package.py --target), so the staged
-# libs really are for that platform instead of the host's.
+# libs really are for that platform instead of the host's. ohos-arm64's linker
+# is wired to the OHOS SDK by scripts/package.py (see ohos_linker_env there).
 PLATFORM_TARGETS = {
     "darwin-arm64": "aarch64-apple-darwin",
     "darwin-x64": "x86_64-apple-darwin",
@@ -112,6 +118,7 @@ PLATFORM_TARGETS = {
     "linux-x64": "x86_64-unknown-linux-gnu",
     "windows-x64": "x86_64-pc-windows-msvc",
     "android-arm64": "aarch64-linux-android",
+    "ohos-arm64": "aarch64-unknown-linux-ohos",
 }
 
 
@@ -328,11 +335,37 @@ def test_dart():
     run(["dart", "test"], cwd=REPO_ROOT / "wrappers" / "dart", env=env)
 
 
+def _stage_node_tree():
+    """Stage the publishable node package tree into build/dist/<product>-node/.
+
+    `pack_node` cannot run on the compiler-free hub (Engine §3.1): it needs npm, and
+    `npm run build` triggers a node-gyp compile. So a builder host builds the tree here
+    and the hub only copies it, injects every platform's core lib + include/ and
+    archives it. node_modules / node-gyp's build/ are local build state; lib/ +
+    include/ are produced per-platform by the hub's bundle step, so they are excluded.
+    """
+    src = REPO_ROOT / "wrappers" / "node"
+
+    def _ignore(directory, names):
+        drop = {"node_modules", ".git", "build"}
+        if Path(directory) == src:
+            drop |= {"lib", "include"}
+        return [n for n in names if n in drop]
+
+    dest = OUT_DIR / (PRODUCT + "-node")
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(src, dest, ignore=_ignore)
+    print("==> staged %s/ (pre-built node package tree for the hub)" % dest.name)
+
+
 def build_node():
     if skip("node", "npm"):
         return
     run(["npm", "install"], cwd=REPO_ROOT / "wrappers" / "node", env=lib_env())
     run(["npm", "run", "build"], cwd=REPO_ROOT / "wrappers" / "node", env=lib_env())
+    _stage_node_tree()
 
 
 def test_node():
@@ -354,8 +387,9 @@ def test_js_lite():
     run(["npm", "test"], cwd=REPO_ROOT / "wrappers" / "js-lite", env=wasm_env())
 
 
-def _gradle_exe():
-    gradlew = REPO_ROOT / "wrappers" / "kotlin" / "gradlew"
+def _gradle_exe(module):
+    """The `gradlew` of one JVM wrapper module, else a `gradle` on PATH, else None."""
+    gradlew = REPO_ROOT / "wrappers" / module / "gradlew"
     if gradlew.exists():
         return [str(gradlew)]
     if have("gradle"):
@@ -363,20 +397,59 @@ def _gradle_exe():
     return None
 
 
-def build_kotlin():
-    exe = _gradle_exe()
+def _stage_jvm_jar(lang, module):
+    """Copy the compiled jar into build/dist/ so it can ride the bridge to the
+    compiler-free hub (Engine §3.1), which only copies + archives.
+
+    The name is deliberately NOT the asset contract
+    (<product>-<version>-<platform>.<ext>): `publish`'s `<product>-<version>-`
+    prefix glob and package_bindings' native-tarball scan both ignore it, so it is
+    never published as an asset — it is transport for the hub's `-any` assembly.
+    """
+    libs = sorted((REPO_ROOT / "wrappers" / module / "build" / "libs").glob("*.jar"))
+    if not libs:
+        return
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    dest = OUT_DIR / ("%s-%s.jar" % (PRODUCT, lang))
+    shutil.copy2(libs[-1], dest)
+    print("==> staged %s (pre-built JVM wrapper for the hub)" % dest.name)
+
+
+def build_java():
+    exe = _gradle_exe("java")
     if exe is None:
-        print("-- skip [kotlin] — gradlew/gradle not on PATH (also compiles wrappers/java)")
+        print("-- skip [java] — gradlew/gradle not on PATH")
+        return
+    # `-Pk=v` — Gradle reads a bare `-Pk v` value as a task name.
+    run(exe + ["assemble", "-PkylinmaskLibDir=" + str(TARGET_RELEASE), "--no-daemon"],
+        cwd=REPO_ROOT / "wrappers" / "java")
+    _stage_jvm_jar("java", "java")
+
+
+def test_java():
+    exe = _gradle_exe("java")
+    if exe is None:
+        print("-- skip [java] — gradlew/gradle not on PATH")
+        return
+    run(exe + ["test", "-PkylinmaskLibDir=" + str(TARGET_RELEASE), "--no-daemon"],
+        cwd=REPO_ROOT / "wrappers" / "java")
+
+
+def build_kotlin():
+    exe = _gradle_exe("kotlin")
+    if exe is None:
+        print("-- skip [kotlin] — gradlew/gradle not on PATH")
         return
     # `-Pk=v` — Gradle reads a bare `-Pk v` value as a task name.
     run(exe + ["assemble", "-PkylinmaskLibDir=" + str(TARGET_RELEASE), "--no-daemon"],
         cwd=REPO_ROOT / "wrappers" / "kotlin")
+    _stage_jvm_jar("kotlin", "kotlin")
 
 
 def test_kotlin():
-    exe = _gradle_exe()
+    exe = _gradle_exe("kotlin")
     if exe is None:
-        print("-- skip [kotlin] — gradlew/gradle not on PATH (also compiles wrappers/java)")
+        print("-- skip [kotlin] — gradlew/gradle not on PATH")
         return
     run(exe + ["test", "-PkylinmaskLibDir=" + str(TARGET_RELEASE), "--no-daemon"],
         cwd=REPO_ROOT / "wrappers" / "kotlin")
@@ -385,12 +458,12 @@ def test_kotlin():
 BUILD = {
     "rust": build_rust, "cpp": build_cpp, "python": build_python, "go": build_go,
     "swift": build_swift, "dart": build_dart, "node": build_node,
-    "js-lite": build_js_lite, "kotlin": build_kotlin,
+    "js-lite": build_js_lite, "java": build_java, "kotlin": build_kotlin,
 }
 TEST = {
     "rust": test_rust, "cpp": test_cpp, "python": test_python, "go": test_go,
     "swift": test_swift, "dart": test_dart, "node": test_node,
-    "js-lite": test_js_lite, "kotlin": test_kotlin,
+    "js-lite": test_js_lite, "java": test_java, "kotlin": test_kotlin,
 }
 
 
@@ -449,11 +522,13 @@ def cmd_clean(args):
     for p in (PACKAGES, *OUT_DIR.glob(f"{PRODUCT}-*"),
               REPO_ROOT / "wrappers" / "node" / "build",
               REPO_ROOT / "wrappers" / "node" / "dist",
+              REPO_ROOT / "wrappers" / "java" / "build",
               REPO_ROOT / "wrappers" / "kotlin" / "build",
               REPO_ROOT / "wrappers" / "dart" / ".dart_tool",
               REPO_ROOT / "wrappers" / "dart" / "pubspec.lock",
               REPO_ROOT / "wrappers" / "js-lite" / "lib" / "wasm",
               REPO_ROOT / "wrappers" / "swift" / ".build",
+              REPO_ROOT / "wrappers" / "java" / ".gradle",
               REPO_ROOT / "wrappers" / "kotlin" / ".gradle",
               REPO_ROOT / "wrappers" / "kotlin" / ".kotlin",
               REPO_ROOT / "wrappers" / "kotlin" / "bin"):
