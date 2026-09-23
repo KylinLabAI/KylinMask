@@ -11,7 +11,7 @@ func TestMask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer eng.Destroy()
+	defer eng.Close()
 
 	if got := must(eng.Mask("电话 13812345678")); got != "电话 138****5678" {
 		t.Fatalf("phone mask = %q", got)
@@ -28,19 +28,19 @@ func TestMask(t *testing.T) {
 		t.Fatalf("batch[0] = %q", batch[0])
 	}
 
-	st, _, err := eng.Stats()
+	st, err := eng.Stats()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st["phone"] < 2 {
-		t.Fatalf("phone stats = %v", st)
+	if st.Rules["phone"] < 2 {
+		t.Fatalf("phone stats = %v", st.Rules)
 	}
 }
 
-// TestMaskJson — structured (key-based) masking via the logger-v1 profile.
+// TestMaskJSON — structured (key-based) masking via the logger-v1 profile.
 // Output keys are re-serialized in sorted order: byte-identical to the other
 // language SDKs (matches wrappers/python/test_kylinmask.py).
-func TestMaskJson(t *testing.T) {
+func TestMaskJSON(t *testing.T) {
 	profile := filepath.Join("..", "..", "..", "configs", "profiles", "logger-v1.json")
 	data, err := os.ReadFile(profile)
 	if err != nil {
@@ -50,7 +50,7 @@ func TestMaskJson(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer eng.Destroy()
+	defer eng.Close()
 
 	cases := []struct{ in, want string }{
 		{`{"token":"abc"}`, `{"token":"***"}`},
@@ -61,19 +61,19 @@ func TestMaskJson(t *testing.T) {
 			`{"list":[{"phone":"***"}],"plain":"x","user":{"API_KEY":"***","name":"a"}}`},
 	}
 	for _, c := range cases {
-		got, err := eng.MaskJson(c.in)
+		got, err := eng.MaskJSON(c.in)
 		if err != nil {
-			t.Fatalf("MaskJson(%q): %v", c.in, err)
+			t.Fatalf("MaskJSON(%q): %v", c.in, err)
 		}
 		if got != c.want {
-			t.Errorf("MaskJson(%q) = %q, want %q", c.in, got, c.want)
+			t.Errorf("MaskJSON(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 
 	// Invalid JSON -> FFI returns NULL -> error.
 	for _, bad := range []string{"{not-json}", "{oops"} {
-		if _, err := eng.MaskJson(bad); err == nil {
-			t.Errorf("MaskJson(%q): expected error for invalid JSON", bad)
+		if _, err := eng.MaskJSON(bad); err == nil {
+			t.Errorf("MaskJSON(%q): expected error for invalid JSON", bad)
 		}
 	}
 
@@ -82,9 +82,9 @@ func TestMaskJson(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer plain.Destroy()
-	if _, err := plain.MaskJson(`{"token":"abc"}`); err == nil {
-		t.Error("MaskJson without structured config must error")
+	defer plain.Close()
+	if _, err := plain.MaskJSON(`{"token":"abc"}`); err == nil {
+		t.Error("MaskJSON without structured config must error")
 	}
 }
 

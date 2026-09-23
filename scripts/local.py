@@ -519,7 +519,8 @@ def cmd_test(args):
         runner = REPO_ROOT / "test" / "runners" / "conformance.py"
         if runner.is_file():
             print("\n=== cross-language conformance ===")
-            env = lib_env({"PYTHON_KYLINMASK_LIB": str(lib_path())})
+            env = lib_env({"PYTHON_KYLINMASK_LIB": str(lib_path()),
+                           "KYLINMASK_LIB": str(lib_path())})
             run([sys.executable, str(runner)] +
                 [a for l in conformance for a in ("--lang", l)], env=env)
     print("\n==> test done.")

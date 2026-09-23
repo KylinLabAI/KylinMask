@@ -46,7 +46,7 @@ func TestFixtureCasesAreByteIdentical(t *testing.T) {
 			t.Fatalf("case %s: New(%q): %v", c.Name, cfg, err)
 		}
 		got, err := eng.Mask(c.Input)
-		eng.Destroy()
+		eng.Close()
 		if err != nil {
 			t.Fatalf("case %s: Mask: %v", c.Name, err)
 		}

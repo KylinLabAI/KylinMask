@@ -150,6 +150,7 @@ public class KylinMask {
     /** A configured masking engine. */
     public static class Engine {
         private final Pointer handle;
+        private boolean destroyed = false;
 
         public Engine(String jsonConfig) {
             byte[] b = jsonConfig == null ? null : jsonConfig.getBytes(StandardCharsets.UTF_8);
@@ -160,9 +161,23 @@ public class KylinMask {
             }
         }
 
+        /** Deterministically release the native engine (idempotent). */
+        public void destroy() {
+            if (!destroyed) {
+                destroyed = true;
+                Lib.INSTANCE.kylinmask_destroy(handle);
+            }
+        }
+
+        /** Total masked hits so far. */
+        public long totalHits() {
+            Stats.ByValue s = Lib.INSTANCE.kylinmask_stats(handle);
+            return s.total;
+        }
+
         @Override
         protected void finalize() {
-            Lib.INSTANCE.kylinmask_destroy(handle);
+            destroy();
         }
 
         public String mask(String text) {

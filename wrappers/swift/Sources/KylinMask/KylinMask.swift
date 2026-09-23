@@ -61,7 +61,7 @@ public final class Engine {
         // Stable, owned C-string copies so the pointers outlive the batch call.
         let cstrs = texts.map { $0.withCString { strdup($0)! } }
         defer { cstrs.forEach { free($0) } }
-        let ptrs = cstrs.map { UnsafePointer($0) }
+        var ptrs: [UnsafePointer<CChar>?] = cstrs.map { UnsafePointer($0) }
         var arr = kylinmask_mask_batch(rawHandle, &ptrs, nil, texts.count, nil)
         var result: [String] = []
         for i in 0..<Int(arr.len) {

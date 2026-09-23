@@ -14,17 +14,17 @@ final class KylinMaskTests: XCTestCase {
     /// <root>/wrappers/swift/Tests/KylinMaskTests/KylinMaskTests.swift
     private var repoRoot: String {
         (#filePath as NSString).deletingLastPathComponent  // .../Tests/KylinMaskTests
-            + "/../../.."
+            + "/../../../.."  // repo root (KylinMaskTests -> Tests -> swift -> wrappers -> root)
     }
 
     // MARK: - Basic
 
     func testVersionIsReported() {
-        XCTAssertTrue(version().hasPrefix("kylinmask/"), version())
+        XCTAssertTrue(kylinMaskVersion().hasPrefix("kylinmask/"), kylinMaskVersion())
     }
 
     func testDefaultConfigIsUsable() throws {
-        let cfg = defaultConfig()
+        let cfg = kylinMaskDefaultConfig()
         XCTAssertFalse(cfg.isEmpty)
         _ = try Engine(configJSON: cfg)
     }
@@ -105,7 +105,7 @@ final class KylinMaskTests: XCTestCase {
 
     func testStreamAcrossSplitMatch() throws {
         let engine = try Engine()
-        let stream = try engine.stream()
+        let stream = try engine.makeStream()
         var acc = ""
         acc += stream.push("call 13812")
         acc += stream.push("345678 end")
@@ -118,6 +118,6 @@ final class KylinMaskTests: XCTestCase {
         _ = engine.mask("13812345678")
         _ = engine.mask("13812345678")
         let stats = engine.stats()
-        XCTAssertEqual(stats.total, 2)
+        XCTAssertEqual(stats.total, UInt64(2))
     }
 }

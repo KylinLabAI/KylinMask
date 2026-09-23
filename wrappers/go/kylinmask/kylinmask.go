@@ -100,13 +100,13 @@ func (e *Engine) MaskBatch(texts []string) ([]string, error) {
 		}
 	}()
 	res := C.kylinmask_mask_batch(e.ptr, (**C.char)(unsafe.Pointer(&cstrs[0])), nil, C.size_t(n), nil)
-	if res.Data == nil {
+	if res.data == nil {
 		return nil, errors.New("mask_batch failed: " + lastError())
 	}
 	defer C.kylinmask_free_string_array(&res)
-	out := make([]string, res.Len)
-	for i := 0; i < int(res.Len); i++ {
-		p := (*(*[1 << 28]*C.char)(unsafe.Pointer(res.Data)))[i]
+	out := make([]string, res.len)
+	for i := 0; i < int(res.len); i++ {
+		p := (*(*[1 << 28]*C.char)(unsafe.Pointer(res.data)))[i]
 		if p != nil {
 			out[i] = C.GoString(p)
 		}
@@ -168,16 +168,16 @@ type Stats struct {
 func (e *Engine) Stats() (*Stats, error) {
 	st := C.kylinmask_stats(e.ptr)
 	defer C.kylinmask_free_stats(&st)
-	if st.Rule_count == 0 {
+	if st.rule_count == 0 {
 		return &Stats{Rules: map[string]uint64{}}, nil
 	}
-	rules := make(map[string]uint64, st.Rule_count)
-	for i := 0; i < int(st.Rule_count); i++ {
-		name := C.GoString((*(*[1 << 20]*C.char)(unsafe.Pointer(st.Names)))[i])
-		count := (*(*[1 << 20]C.uint64_t)(unsafe.Pointer(st.Counts)))[i]
+	rules := make(map[string]uint64, st.rule_count)
+	for i := 0; i < int(st.rule_count); i++ {
+		name := C.GoString((*(*[1 << 20]*C.char)(unsafe.Pointer(st.names)))[i])
+		count := (*(*[1 << 20]C.uint64_t)(unsafe.Pointer(st.counts)))[i]
 		rules[name] = uint64(count)
 	}
-	return &Stats{Total: uint64(st.Total), Rules: rules}, nil
+	return &Stats{Total: uint64(st.total), Rules: rules}, nil
 }
 
 // Version returns the core library version string.
