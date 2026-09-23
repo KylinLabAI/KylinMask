@@ -61,13 +61,9 @@ steps:
       # rust aarch64-unknown-linux-ohos target is provisioned on the agent)
       - python scripts/build.py build --platform ohos-arm64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
       - python scripts/build.py package --platform ohos-arm64 --version "%TAG%" --allow-cross --strict
-      # Linux (x64) is built on THIS Windows agent THROUGH WSL2 (a native Linux
-      # environment — no cross linker). `wsl --cd "%CD%"` pins WSL's working directory to
-      # the Windows checkout (so no /mnt path has to be hardcoded); %TAG% is expanded by
-      # cmd before WSL sees it. --lang is mandatory: build.py defaults to `all`, and
-      # --strict would fail on any probe missing inside WSL.
-      - wsl --cd "%CD%" bash -lc "python3 scripts/build.py build --platform linux-x64 --lang rust,cpp,python --version %TAG% --allow-cross --strict"
-      - wsl --cd "%CD%" bash -lc "python3 scripts/build.py package --platform linux-x64 --version %TAG% --allow-cross --strict"
+      # NOTE: linux-x64 is NOT built here. The WSL2 route was abandoned because this distro
+      # has no Rust toolchain (only python3 — verified), so the step could never have run;
+      # ci-macos cross-links it with zig instead (dev-tools/zig-0.13.0/zig-cc-linux.sh).
       # NOTE: the `java` / `kotlin` JVM wrappers are NOT built here — this host has no Gradle
       # (and services.gradle.org is unreachable from it). They are platform-independent jars, so
       # ci-macos builds both (it has Gradle + a JDK) and they reach the hub via the bridge.

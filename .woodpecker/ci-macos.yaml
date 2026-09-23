@@ -94,10 +94,15 @@ steps:
       - python3 "$SCRIPT" package --platform darwin-x64 --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" build --platform ios-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform ios-arm64 --version "$TAG" --allow-cross --strict
-      # android-arm64 (NDK) is cross-built here (the linux agent is the hub and never
-      # compiles). linux-x64 is NOT built here — it comes from the Windows agent (WSL2).
+      # android-arm64 (NDK) is cross-built here (the linux agent is the hub and never compiles).
       - python3 "$SCRIPT" build --platform android-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform android-arm64 --version "$TAG" --allow-cross --strict
+      # linux-x64 is cross-linked HERE with zig (dev-tools/zig-0.13.0/zig-cc-linux.sh, wired in
+      # the agent's ~/.cargo/config.toml). It used to be routed to the Windows agent through
+      # WSL2, but that distro carries no Rust toolchain (only python3), so the step could never
+      # run; the macOS agent has both the target and the working cross linker.
+      - python3 "$SCRIPT" build --platform linux-x64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform linux-x64 --version "$TAG" --allow-cross --strict
       # swift -any XCFramework can ONLY be built on macOS (Xcode) — lands in build/dist/
       - python3 "$SCRIPT" package --lang swift --platform darwin-x64,darwin-arm64,ios-arm64,android-arm64 --version "$TAG" --allow-cross --strict
       # wasm32 (js-lite-any) is owned by the macOS agent (Engine §3.1); the wasm
