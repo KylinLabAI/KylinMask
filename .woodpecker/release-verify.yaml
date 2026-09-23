@@ -41,8 +41,8 @@ steps:
       - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
       - |
         set -euo pipefail
-        TAG_VERSION="${TAG#v}"            # v1.2.0-rc1 -> 1.2.0-rc1
-        TAG_VERSION="${TAG_VERSION%%-*}"  # 1.2.0-rc1 -> 1.2.0
+        TAG_VERSION="$${TAG#v}"            # v1.2.0-rc1 -> 1.2.0-rc1
+        TAG_VERSION="$${TAG_VERSION%%-*}"  # 1.2.0-rc1 -> 1.2.0
         CARGO_VERSION=$(python3 -c "
         import re
         text = open('Cargo.toml', encoding='utf-8').read().split('[workspace.package]', 1)[1]

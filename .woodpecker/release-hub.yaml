@@ -88,14 +88,14 @@ steps:
           echo "TAG $TAG is a pre-release — Gitee mirror skipped (KylinArtifacts only)."
           exit 0
         fi
-        RELEASES=$(curl -s "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases?access_token=${GITEE_RELEASE_TOKEN}&per_page=100")
+        RELEASES=$(curl -s "https://gitee.com/api/v5/repos/$${GITEE_OWNER}/$${GITEE_REPO}/releases?access_token=$${GITEE_RELEASE_TOKEN}&per_page=100")
         if echo "$RELEASES" | python3 -c "
         import sys, json
-        tag = '${TAG}'
+        tag = '$${TAG}'
         releases = json.load(sys.stdin)
         sys.exit(0 if any(r.get('tag_name') == tag for r in releases) else 1)
         "; then
-          echo "  Gitee release ${TAG} already exists — nothing to mirror."
+          echo "  Gitee release $${TAG} already exists — nothing to mirror."
           exit 0
         fi
         # capture the asset dir BEFORE any cd — the clone below cd's away and the shell
@@ -106,22 +106,22 @@ steps:
         ensure_repo() { local t="$1" u="$2"; [ -d "$t" ] || git clone --depth 1 "$u" "$t"; }
         # the tag push needs credentials: the agent image carries no credential helper, so a
         # bare URL would fail (or hang waiting for input) in CI — put the token in the URL.
-        ensure_repo /tmp/gitee-mirror "https://${GITEE_RELEASE_TOKEN}@gitee.com/${GITEE_OWNER}/${GITEE_REPO}.git"
+        ensure_repo /tmp/gitee-mirror "https://$${GITEE_RELEASE_TOKEN}@gitee.com/$${GITEE_OWNER}/$${GITEE_REPO}.git"
         cd /tmp/gitee-mirror && git fetch --tags
         # Engine §14 red line / Rule 17: a tag is never deleted, moved or reused — create it
         # only when it is absent; an existing tag is kept as-is and the release reuses it.
         if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-          echo "  Gitee tag ${TAG} already exists — not moved (Engine §14)."
+          echo "  Gitee tag $${TAG} already exists — not moved (Engine §14)."
         else
           git tag "$TAG" && git push origin "$TAG"
         fi
-        curl -s -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases" \
+        curl -s -X POST "https://gitee.com/api/v5/repos/$${GITEE_OWNER}/$${GITEE_REPO}/releases" \
           -H "Content-Type: application/json" \
           -d "{\"tag_name\":\"$TAG\",\"name\":\"$TAG\",\"body\":$MESSAGE_JSON,\"prerelease\":false,\"access_token\":\"$GITEE_RELEASE_TOKEN\"}" \
           >/dev/null
         for f in "$DIST_DIR"/*; do
           [ -f "$f" ] || continue
-          curl -s -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/tags/$TAG/assets?access_token=${GITEE_RELEASE_TOKEN}" \
+          curl -s -X POST "https://gitee.com/api/v5/repos/$${GITEE_OWNER}/$${GITEE_REPO}/releases/tags/$TAG/assets?access_token=$${GITEE_RELEASE_TOKEN}" \
             -F "file=@$f" >/dev/null
         done
-        echo "OK Gitee release published: https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/tag/${TAG}"
+        echo "OK Gitee release published: https://gitee.com/$${GITEE_OWNER}/$${GITEE_REPO}/releases/tag/$${TAG}"
