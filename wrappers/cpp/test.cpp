@@ -27,7 +27,7 @@ static void run_conformance_fixtures() {
          "this is SECRET data", "this is ###### data"},
     };
     for (const auto &c : cases) {
-        Engine eng(c.config ? c.config : "");
+        kylinmask::Engine eng(c.config ? c.config : "");
         const std::string got = eng.mask(c.input);
         if (got != c.expected) {
             std::cerr << "conformance FAIL " << c.name << "\n  expected: " << c.expected
@@ -41,7 +41,7 @@ static void run_conformance_fixtures() {
 int main() {
     using namespace kylinmask;
 
-    std::cout << "version: " << Engine::version() << "\n";
+    std::cout << "version: " << version() << "\n";
 
     Engine eng;
     assert(eng.mask("电话 13812345678") == "电话 138****5678");
@@ -59,9 +59,9 @@ int main() {
     // streaming across a chunk boundary
     auto st = eng.stream();
     std::string acc;
-    acc += st.push(std::string(200, 'A') + "138");
-    acc += st.push("12345678尾");
-    acc += st.finish();
+    acc += st->push(std::string(200, 'A') + "138");
+    acc += st->push("12345678尾");
+    acc += st->finish();
     assert(acc.find("138****5678") != std::string::npos);
     assert(acc.find("尾") != std::string::npos);
 
