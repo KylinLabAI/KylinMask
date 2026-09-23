@@ -43,8 +43,8 @@ steps:
       # pre-release the ci-* track produces the KylinArtifacts deliverable, so this
       # whole workflow is a no-op (exit 0). See plan "Definition of Done".
       - |
-        case "${TAG:-}" in
-          *-rc*) echo "pre-release ${TAG}: release-* track skipped (use the ci-* track)."; exit 0;;
+        case "$${RELEASE_TAG}$${CI_COMMIT_TAG}" in
+          *-rc*) echo "pre-release $${RELEASE_TAG}: release-* track skipped (use the ci-* track)."; exit 0;;
         esac
       - |
         set -euo pipefail

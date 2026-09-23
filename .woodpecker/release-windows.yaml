@@ -32,7 +32,7 @@ steps:
     commands:
       - set "TAG=%RELEASE_TAG%"
       - if "%TAG%"=="" set "TAG=%CI_COMMIT_TAG%"
-      - if not "%TAG:rc=%"=="%TAG%" (echo pre-release %TAG% - release-windows skipped for -rc pre-releases ^& exit /b 0)
+      - if not "%RELEASE_TAG%%CI_COMMIT_TAG%:rc=%"=="%RELEASE_TAG%%CI_COMMIT_TAG%" (echo pre-release - release-windows skipped for -rc pre-releases ^& exit /b 0)
       - python scripts/build.py test --lang rust,cpp,python,java --version "%TAG%" --strict
       - python scripts/build.py build --platform windows-x64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
       - python scripts/build.py package --platform windows-x64 --version "%TAG%" --allow-cross --strict
