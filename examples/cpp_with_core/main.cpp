@@ -28,14 +28,15 @@ bool expect_eq(const char* got, const char* want) {
 int main() {
     std::printf("version: %s\n", kylinmask_version());
 
-    KylinMaskEngine* e = kylinmask_create(nullptr);
+    KylinMaskEngine* e = kylinmask_create(nullptr, 0, nullptr);
     if (!e) {
         std::fprintf(stderr, "error: kylinmask_create failed\n");
         return 1;
     }
 
     // Single-text mask.
-    char* out = kylinmask_mask_text(e, "联系 13812345678 或 13900001111");
+    const char* sample = "联系 13812345678 或 13900001111";
+    char* out = kylinmask_mask_text(e, sample, std::strlen(sample), nullptr);
     if (!out) {
         std::fprintf(stderr, "error: kylinmask_mask_text failed\n");
         kylinmask_destroy(e);
@@ -51,7 +52,7 @@ int main() {
 
     // Batch mask.
     const char* texts[] = {"邮箱 a.b@c.com", "卡号 6217001234567890123"};
-    KylinMaskStringArray arr = kylinmask_mask_batch(e, texts, 2);
+    KylinMaskStringArray arr = kylinmask_mask_batch(e, texts, nullptr, 2, nullptr);
     if (arr.len != 2) {
         std::fprintf(stderr, "error: mask_batch returned %zu results\n", arr.len);
         kylinmask_destroy(e);
