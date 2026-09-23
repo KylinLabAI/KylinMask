@@ -501,6 +501,13 @@ def cmd_build(args):
 
 def cmd_test(args):
     langs = resolve_langs(args.lang)
+    # Every test links/runs against the HOST core lib (cpp links it, python/dart/
+    # conformance dlopen it). A fresh CI workspace has no build/ state, and
+    # `cargo test` does NOT produce the cdylib — so build the host core first
+    # when it is missing (no-op on dev machines with a warm build/).
+    if not lib_path().exists():
+        print("=== test prerequisite: host core lib missing — building (rust) ===")
+        build_rust()
     print(f"\n=== test [{', '.join(langs)}] ===")
     for l in langs:
         print(f"\n=== test [{l}] ===")
