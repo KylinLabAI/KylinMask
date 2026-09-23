@@ -64,10 +64,19 @@ steps:
       # into build/dist/ for the compiler-free hub (Engine §3.1)
       - python scripts/build.py build --lang java --version "%TAG%" --strict
       - dir build\dist
-      # UNC path (no drive letter — works under SYSTEM too; woodpecker-bridge.md §4).
+      # Bridge push. The UNC prefix is assembled from a variable ON PURPOSE: this fork
+      # collapses a literal `\\` pair to a single `\` before the step's .cmd is written
+      # (the YAML parses correctly, but the command that actually runs reads
+      # `\192.168.3.158\artifacts\...`), so a literal UNC is silently resolved as a
+      # DRIVE-RELATIVE path `C:\192.168.3.158\artifacts\<n>\windows\dist` — robocopy
+      # "succeeds", windows/dist never reaches the share and the hub (correctly) refuses
+      # to publish. `%BS%%BS%` rebuilds the UNC at run time and contains no adjacent
+      # backslashes, so no escaping layer can eat it.
       # robocopy exit codes 0-7 are success (1 = files copied); only >= 8 is a real error.
       # ONE line on purpose: the local backend appends `if not %ERRORLEVEL% == 0 exit
       # %ERRORLEVEL%` after EVERY command of a `cmd` step, so a bare robocopy returning 1
       # would abort the step before a separate guard could run. `if errorlevel N` (no `%`)
       # is evaluated at RUN time, so the >= 8 check sees robocopy's real code.
-      - cmd /c "robocopy build\dist \\192.168.3.158\artifacts\%CI_PIPELINE_NUMBER%\windows\dist /e /nfl /ndl & if errorlevel 8 exit /b 1 & exit /b 0"
+      - set "BS=\"
+      - set "UNC=%BS%%BS%192.168.3.158%BS%artifacts%BS%%CI_PIPELINE_NUMBER%%BS%windows%BS%dist"
+      - cmd /c "robocopy build\dist %UNC% /e /nfl /ndl & if errorlevel 8 exit /b 1 & exit /b 0"
