@@ -35,6 +35,11 @@ steps:
     environment:
       PRODUCT: kylinmask
       SCRIPT: scripts/build.py
+      # The local backend repoints HOME/USERPROFILE at a per-workflow temp dir (local.go), so
+      # the engine's `~/dev-tools/ohos-sdk` fallback can NEVER resolve inside a step — it must
+      # be told explicitly. The SDK itself is agent-provisioned (Step 5, dev-tools policy);
+      # this is only the pointer, and the engine consults OHOS_SDK_ROOT first.
+      OHOS_SDK_ROOT: 'C:\Users\kylin\dev-tools\ohos-sdk'
     commands:
       - set "TAG=%RELEASE_TAG%"
       - if "%TAG%"=="" set "TAG=%CI_COMMIT_TAG%"
