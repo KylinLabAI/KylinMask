@@ -51,6 +51,11 @@
 labels: { platform: darwin/amd64 }
 when:
   event: [ tag, manual ]
+  # when-level gate: a pre-release run (manual with RELEASE_TAG=vX.Y.Z-rcN, or that tag)
+  # schedules ONLY the ci-* files — the release-* track is not even listed. Plain expr-lang
+  # over the pipeline variables; a literal dollar-brace sequence anywhere in this file
+  # (comments included) is a FATAL parse error, so don't write one.
+  evaluate: '(RELEASE_TAG + CI_COMMIT_TAG) contains "-rc"'
 steps:
   # ─── macOS agent: test + apple/android native + swift + wasm ─────────────────
   - name: build-macos
