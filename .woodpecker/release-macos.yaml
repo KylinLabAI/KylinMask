@@ -32,6 +32,12 @@ steps:
       SCRIPT: scripts/build.py
     commands:
       - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # Pre-release guard: release-* track is OFFICIAL-only. For -rc pre-releases the
+      # ci-* track handles delivery; skip this workflow (exit 0).
+      - |
+        case "${TAG:-}" in
+          *-rc*) echo "pre-release ${TAG}: release-macos skipped (use the ci-* track)."; exit 0;;
+        esac
       # smoke + conformance for every language this host produces — the same gate the
       # pre-release macOS builder runs (ci-macos.yaml), mirroring release-windows.yaml
       - python3 "$SCRIPT" test --lang rust,cpp,python,go,swift,dart,node,js-lite,kotlin --version "$TAG" --strict

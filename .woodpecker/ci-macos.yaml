@@ -58,15 +58,16 @@ steps:
       SCRIPT: scripts/build.py
     commands:
       - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # build the node package tree (npm + tsc + node-gyp) FIRST — a fresh CI workspace has
+      # no build/dist/, and the node test below links dist/index.js. Staged into
+      # build/dist/kylinmask-node/ for the compiler-free hub (no npm there).
+      - python3 "$SCRIPT" build --lang node --version "$TAG" --strict
       # smoke + conformance for every language this agent hosts
       - python3 "$SCRIPT" test --lang rust,cpp,python,go,swift,dart,node,js-lite,kotlin --version "$TAG" --strict
       # compile the `kotlin` wrapper (its own Gradle module). scripts/local.py stages the
       # jar into build/dist/, so it rides the bridge to the compiler-free hub, which only
       # copies it into kotlin-any — the hub never runs Gradle (Engine §3.1).
       - python3 "$SCRIPT" build --lang kotlin --version "$TAG" --strict
-      # build the node package tree (npm + tsc + node-gyp). scripts/local.py stages it into
-      # build/dist/kylinmask-node/, so the compiler-free hub can assemble ts-any with no npm.
-      - python3 "$SCRIPT" build --lang node --version "$TAG" --strict
       # native core tarballs (cross targets need --allow-cross)
       - python3 "$SCRIPT" build --platform darwin-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform darwin-arm64 --version "$TAG" --allow-cross --strict

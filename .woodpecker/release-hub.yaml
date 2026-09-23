@@ -47,6 +47,12 @@ steps:
         from_secret: GITEE_RELEASE_TOKEN
     commands:
       - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # Pre-release guard: release-* track is OFFICIAL-only. For -rc pre-releases the
+      # ci-* track already published to KylinArtifacts; skip this workflow (exit 0).
+      - |
+        case "${TAG:-}" in
+          *-rc*) echo "pre-release ${TAG}: release-hub skipped (use the ci-* track)."; exit 0;;
+        esac
       # 1) gather every OS's delivery staging from the bridge share (macos/ also carries
       #    the pre-built kotlin jar, windows/ the pre-built java jar)
       - mkdir -p build/dist
