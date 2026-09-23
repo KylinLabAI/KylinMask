@@ -1,0 +1,68 @@
+# .woodpecker/ci-hub.yaml
+#
+# KylinMask SDK — PRE-RELEASE (vX.Y.Z-rcN): the Linux HUB workflow (bundle + publish).
+# Generated per skill app-ci-workflow-creator (references/woodpecker-ci.yaml).
+# Sibling files (one workflow per file — see the notes at the top of ci-macos.yaml):
+#   ci-macos.yaml    darwin/amd64
+#   ci-windows.yaml  windows/amd64
+#   ci-hub.yaml      (this file)  linux/amd64
+#
+# ── Backend notes (this fork: self-hosted agents, LOCAL backend) ────────────────
+# * image: the local backend EXECUTES `image` — it IS the step's shell (`bash` here).
+# * OS routing: the WORKFLOW-level `labels: { platform: linux/amd64 }` map ONLY.
+# * Ordering: the WORKFLOW-level `depends_on:` below lists the other FILES' names (a
+#   workflow is named after its file) — never step names.
+# * Secrets: `from_secret`, per step. The hub needs GH_CI_PUBLIC_TOKEN because kyart
+#   uploads the store's GitHub-mirror release assets; a top-level `secrets: [...]` list is
+#   NOT part of the current schema (it is dropped and the step would run with empty vars).
+#   The secret must also allow the `tag` + `manual` events in the server.
+# * MANUAL-TRIGGER SAFE (Rule 22): `when.event: [tag, manual]`; version from RELEASE_TAG
+#   (manual) / CI_COMMIT_TAG (tag). No `evaluate` clauses anywhere.
+# * The hub NEVER compiles and holds NO compiler / build toolchain (no JDK, no Gradle, no
+#   npm): it gathers the builders' dist/, assembles the compiler-free -any bundles (create
+#   folders + copy + archive) and publishes to KylinArtifacts (internal QA ONLY).
+labels: { platform: linux/amd64 }
+depends_on: [ ci-macos, ci-windows ]
+when:
+  event: [ tag, manual ]
+steps:
+  # ─── Linux HUB — bundle + publish to KylinArtifacts (internal QA only) ───────
+  - name: publish-hub
+    image: bash
+    environment:
+      PRODUCT: kylinmask
+      SCRIPT: scripts/build.py
+      KYLINARTIFACTS_VERSION: master
+      KYLINARTIFACTS_DIR: /tmp/kylinartifacts
+      # kyart's transport reads GITHUB_TOKEN for the store's GitHub-mirror release assets
+      GH_CI_PUBLIC_TOKEN:
+        from_secret: GH_CI_PUBLIC_TOKEN
+    commands:
+      - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # gather every OS's delivery staging from the bridge share (macos/dist holds
+      # apple + android + swift + wasm + the pre-built kotlin jar; windows/dist holds
+      # windows + ohos + linux + the pre-built java jar)
+      - mkdir -p build/dist
+      - cp -r /srv/artifacts/"$CI_PIPELINE_NUMBER"/macos/dist/* build/dist/ 2>/dev/null || true
+      - cp -r /srv/artifacts/"$CI_PIPELINE_NUMBER"/windows/dist/* build/dist/ 2>/dev/null || true
+      - ls -l build/dist/
+      # consolidated compiler-free -any bundles (each embeds every platform's core lib; see
+      # the Rule 0 note). The JVM bundles are assembled HERE from the jars the builders
+      # compiled — the hub itself never runs Gradle/JDK (Engine §3.1).
+      - python3 scripts/package_bindings.py --version "$TAG" --strict --lang python --lang dart --lang node --lang go --lang java --lang kotlin
+      - ls -l build/dist/
+      # drop the transport inputs (the builder-compiled JVM jars + the node package tree):
+      # they are NOT assets — each -any bundle already embeds the jar — and `publish` reads
+      # build/dist/ directly.
+      - rm -rf build/dist/kylinmask-java.jar build/dist/kylinmask-kotlin.jar build/dist/kylinmask-node
+      # KylinArtifacts tooling (kyart.py) — cloned outside the worktree. The script resolves
+      # the CLI from $KYLINARTIFACTS_DIR/scripts/kyart.py and HARD-FAILS when it is absent.
+      # Idempotent: /tmp survives between workflows on the local backend, so a stale checkout
+      # from an earlier run is removed first.
+      - rm -rf "$KYLINARTIFACTS_DIR"
+      - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" https://gitee.com/KylinLab/KylinArtifacts.git "$KYLINARTIFACTS_DIR"
+      # kyart publish needs a GitHub token for the store's mirror-release assets
+      - export GITHUB_TOKEN="$GH_CI_PUBLIC_TOKEN"
+      # thin caller: the script owns publish + release-type (derived from -rcN);
+      # the caller NEVER passes --release-type (Engine §4.4 / PackageConfig §8).
+      - python3 "$SCRIPT" publish --version "$TAG" --strict
