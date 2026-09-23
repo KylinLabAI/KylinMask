@@ -1,0 +1,79 @@
+# .woodpecker/release-macos.yaml
+#
+# KylinMask SDK — PUBLIC RELEASE (vX.Y.Z): the macOS BUILDER workflow.
+# Generated per skill app-ci-workflow-creator (references/woodpecker-release.yaml).
+# Sibling files (one workflow per file — see the notes at the top of release-verify.yaml):
+#   release-verify.yaml   linux/amd64
+#   release-macos.yaml    (this file)  darwin/amd64
+#   release-windows.yaml  windows/amd64
+#   release-hub.yaml      linux/amd64   (depends_on: [ release-macos, release-windows ])
+#
+# ── Backend notes (this fork: self-hosted agents, LOCAL backend) ────────────────
+# * image: the local backend EXECUTES `image` — it IS the step's shell (`bash` here);
+#   a container tag such as `alpine` fails with "exec: alpine: executable file not found".
+# * OS routing: the WORKFLOW-level `labels: { platform: darwin/amd64 }` map ONLY (the Apple
+#   Silicon box runs an amd64 agent binary, so it is darwin/amd64, NOT darwin/arm64).
+# * Ordering: the WORKFLOW-level `depends_on:` below lists the other FILES' names (a
+#   workflow is named after its file) — never step names.
+# * MANUAL-TRIGGER SAFE (Rule 22 — no forge webhook): `when.event: [tag, manual]`;
+#   version from RELEASE_TAG (manual) / CI_COMMIT_TAG (tag). There is NO `evaluate`
+#   clause: this fork evaluates it with an expression engine that rejects `${...}`
+#   (a FATAL parse error → 0 workflows), and the -rc/official split is enforced
+#   in-script instead (see the guard at the top of this step).
+# * Rule 0: every build/test/package step is ONE call to scripts/build.py.
+# * This workflow needs NO secret: it only builds and pushes to the guest Samba share.
+labels: { platform: darwin/amd64 }
+depends_on: [ release-verify ]
+when:
+  event: [ tag, manual ]
+steps:
+  # ─── macOS agent: darwin/ios/android native + swift + wasm + kotlin ──────────
+  - name: build-native-apple
+    image: bash
+    environment:
+      PRODUCT: kylinmask
+      SCRIPT: scripts/build.py
+    commands:
+      - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # Pre-release guard: release-* track is OFFICIAL-only. For -rc pre-releases the
+      # ci-* track handles delivery; skip this workflow (exit 0).
+      - |
+        case "$${RELEASE_TAG}$${CI_COMMIT_TAG}" in
+          *-rc*) echo "pre-release $${RELEASE_TAG}: release-macos skipped (use the ci-* track)."; exit 0;;
+        esac
+      # smoke + conformance for every language this host produces — the same gate the
+      # pre-release macOS builder runs (ci-macos.yaml), mirroring release-windows.yaml
+      - python3 "$SCRIPT" test --lang rust,cpp,python,go,swift,dart,node,js-lite,kotlin --version "$TAG" --strict
+      # compile the `kotlin` wrapper (its own Gradle module); scripts/local.py stages the
+      # jar into build/dist/ for the compiler-free hub (Engine §3.1)
+      - python3 "$SCRIPT" build --lang kotlin --version "$TAG" --strict
+      # build the node package tree (npm + tsc + node-gyp) so the hub can assemble ts-any
+      # without npm; scripts/local.py stages it into build/dist/kylinmask-node/
+      - python3 "$SCRIPT" build --lang node --version "$TAG" --strict
+      - python3 "$SCRIPT" build --platform darwin-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform darwin-arm64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" build --platform darwin-x64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform darwin-x64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" build --platform ios-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform ios-arm64 --version "$TAG" --allow-cross --strict
+      # android-arm64 (NDK) is cross-built here (the linux agent is the hub and never
+      # compiles); linux-x64 is NOT built here — it comes from the Windows agent (WSL2)
+      - python3 "$SCRIPT" build --platform android-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform android-arm64 --version "$TAG" --allow-cross --strict
+      # swift -any XCFramework can ONLY be built on macOS (Xcode)
+      - python3 "$SCRIPT" package --lang swift --platform darwin-x64,darwin-arm64,ios-arm64,android-arm64 --version "$TAG" --allow-cross --strict
+      # wasm32 (js-lite-any) is owned by the macOS agent (Engine §3.1); the wasm
+      # core + wasm-bindgen toolchain are provisioned on the agent, never inline here
+      - python3 "$SCRIPT" package --lang js-lite --version "$TAG" --strict
+      - ls -l build/dist/
+      # push delivery staging to the zero-credential Samba bridge (guest mount).
+      # /tmp survives between workflows on the local backend, so drop a stale mount point
+      # first — otherwise mount_smbfs fails with "already mounted" on a re-run after a
+      # previous run died before its umount.
+      - umount /tmp/km-art 2>/dev/null || true
+      - mkdir -p /tmp/km-art && mount_smbfs //guest@192.168.3.158/artifacts /tmp/km-art
+      # the destination's multi-level parents must exist first: macOS ships rsync 2.6.9
+      # (no --mkpath), which does NOT create them — create them on the mounted share
+      - mkdir -p /tmp/km-art/"$CI_PIPELINE_NUMBER"/macos/dist
+      - rsync -a --prune-empty-dirs build/dist/ /tmp/km-art/"$CI_PIPELINE_NUMBER"/macos/dist/
+      - umount /tmp/km-art || true
