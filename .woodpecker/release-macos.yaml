@@ -59,5 +59,8 @@ steps:
       - ls -l build/dist/
       # push delivery staging to the zero-credential Samba bridge (guest mount)
       - mkdir -p /tmp/km-art && mount_smbfs //guest@192.168.3.158/artifacts /tmp/km-art
+      # the destination's multi-level parents must exist first: macOS ships rsync 2.6.9
+      # (no --mkpath), which does NOT create them — create them on the mounted share
+      - mkdir -p /tmp/km-art/"$CI_PIPELINE_NUMBER"/macos/dist
       - rsync -a --prune-empty-dirs build/dist/ /tmp/km-art/"$CI_PIPELINE_NUMBER"/macos/dist/
       - umount /tmp/km-art || true
