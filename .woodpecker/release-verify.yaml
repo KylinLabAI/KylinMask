@@ -7,8 +7,8 @@
 # ONE workflow (named after the file) and `labels:` is a workflow-level key — so per-OS
 # fan-out means one file per OS:
 #   release-verify.yaml   (this file)  linux/amd64    tag ↔ Cargo.toml gate
-#   release-macos.yaml                 darwin/amd64   native apple/android + kotlin/node/swift/js-lite
-#   release-windows.yaml               windows/amd64  windows + ohos + linux (WSL2) + java
+#   release-macos.yaml                 darwin/amd64   native apple/android + both JVM jars + node/swift/js-lite
+#   release-windows.yaml               windows/amd64  windows + ohos + linux (WSL2)
 #   release-hub.yaml                   linux/amd64    bundle + KylinArtifacts + GitHub + Gitee mirror
 # Their order is enforced by the WORKFLOW-level `depends_on:` (file names): the hub waits
 # for both builders, and each builder waits for this gate.
@@ -16,7 +16,8 @@
 # Official path (AGENTS.md Distribution Policy): KylinArtifacts (internal, official
 # release-type) + `KylinMask-SDK` GitHub release + Gitee mirror. The SOURCE repo never gets
 # a release. A manual trigger of an -rc tag on this workflow stops after the KylinArtifacts
-# publish (the -rc split is enforced INSIDE release-hub.yaml's glue, never via `evaluate`).
+# publish (the -rc split is enforced TWICE: by this file's `evaluate` scheduling gate and by
+# the in-script guards in every step as a second layer).
 #
 # ── Backend notes (this fork: self-hosted agents, LOCAL backend) ────────────────
 # * image: the local backend EXECUTES `image` — it IS the step's shell (`bash` here).
@@ -35,8 +36,12 @@ when:
   event: [ tag, manual ]
   # when-level gate (inverse of the ci-* gate): an OFFICIAL vX.Y.Z run schedules ONLY the
   # release-* files, so a pre-release never lists them at all. Plain expr-lang over the
-  # pipeline variables; a literal dollar-brace sequence anywhere in this file (comments
-  # included) is a FATAL parse error, so don't write one.
+  # pipeline variables. A raw dollar-brace sequence INSIDE `evaluate:` ALWAYS breaks the config (a plain name is
+  # substituted or emptied, and the doubled escape collapses to a literal token expr-lang rejects)
+  # — never write one there. Elsewhere only a MALFORMED sequence (a payload that is not a variable
+  # name) is fatal, anywhere in the file including comments, while a well-formed one is silently
+  # substituted — so the doubled form belongs in prose and the plain form only in the commands
+  # that deliberately resolve at parse time.
   evaluate: 'not ((RELEASE_TAG + CI_COMMIT_TAG) contains "-rc")'
 steps:
   # ─── Version gate (tag minus -rcN must match Cargo.toml) ─────────────────────

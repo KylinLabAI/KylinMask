@@ -30,8 +30,12 @@ when:
   event: [ tag, manual ]
   # when-level gate: a pre-release run (manual with RELEASE_TAG=vX.Y.Z-rcN, or that tag)
   # schedules ONLY the ci-* files — the release-* track is not even listed. Plain expr-lang
-  # over the pipeline variables; a literal dollar-brace sequence anywhere in this file
-  # (comments included) is a FATAL parse error, so don't write one.
+  # over the pipeline variables. A raw dollar-brace sequence INSIDE `evaluate:` ALWAYS breaks the config (a plain name is
+  # substituted or emptied, and the doubled escape collapses to a literal token expr-lang rejects)
+  # — never write one there. Elsewhere only a MALFORMED sequence (a payload that is not a variable
+  # name) is fatal, anywhere in the file including comments, while a well-formed one is silently
+  # substituted — so the doubled form belongs in prose and the plain form only in the commands
+  # that deliberately resolve at parse time.
   evaluate: '(RELEASE_TAG + CI_COMMIT_TAG) contains "-rc"'
 steps:
   # ─── Linux HUB — bundle + publish to KylinArtifacts (internal QA only) ───────
@@ -118,6 +122,26 @@ steps:
       - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" https://gitee.com/KylinLab/KylinArtifacts.git "$KYLINARTIFACTS_DIR"
       # kyart publish needs a GitHub token for the store's mirror-release assets
       - export GITHUB_TOKEN="$GH_CI_PUBLIC_TOKEN"
+      # WORKAROUND for a known store-side defect (KylinArtifacts scripts/publish.py:
+      # rest_create_release): kyart pins the mirrored release to the primary tag's commit
+      # SHA, and this mirror answers that POST with 404, while the same call with a BRANCH
+      # name answers 201 (verified with probe releases). Pre-create the mirror release here
+      # so kyart's find_release matches it by tag and only uploads assets + updates notes.
+      # A LIST scan, not /releases/tags/<tag>: a leftover draft whose tag ref was deleted is
+      # invisible to the by-tag endpoint yet still owns the tag_name, and a duplicate tag
+      # would then be rejected with 422 and abort the step. Drop this once the store tooling
+      # pins a branch (or fixes its sha handling).
+      - |
+        set -e
+        MIRROR_TAG="$PRODUCT-$TAG"
+        if ! curl -s -f -H "Authorization: Bearer $GITHUB_TOKEN" \
+             "https://api.github.com/repos/KylinLabAI/KylinArtifacts/releases?per_page=100" \
+             | grep -qF "\"tag_name\":\"$MIRROR_TAG\""; then
+          curl -s -f -o /dev/null -X POST -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -d "{\"tag_name\":\"$MIRROR_TAG\",\"name\":\"$MIRROR_TAG\",\"target_commitish\":\"master\",\"prerelease\":true}" \
+            "https://api.github.com/repos/KylinLabAI/KylinArtifacts/releases"
+        fi
       # thin caller: the script owns publish + release-type (derived from -rcN);
       # the caller NEVER passes --release-type (Engine §4.4 / PackageConfig §8).
       - python3 "$SCRIPT" publish --version "$TAG" --strict
