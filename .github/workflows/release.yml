@@ -276,8 +276,11 @@ jobs:
               --description "KylinMask SDK Releases (binary distribution)"
           fi
 
-      - name: Clean up stale release from previous runs
-        run: gh release delete "${{ github.ref_name }}" --repo "$SDK_REPO" --yes --cleanup-tag 2>/dev/null || true
+      # No "clean up the stale release" step: `gh release delete --cleanup-tag`
+      # deletes the TAG too, which is forbidden fleet-wide (workflow-design-rules §17
+      # / Engine §14: tags are never deleted, moved or reused). It is also
+      # unnecessary — action-gh-release updates an existing release for the same tag
+      # in place, which is the idempotent re-run behaviour this step was reaching for.
 
       - name: Create Release on KylinMask-SDK
         uses: softprops/action-gh-release@v2
@@ -310,7 +313,10 @@ jobs:
         id: mirror-check
         run: |
           VERSION="${{ github.ref_name }}"
-          RELEASES=$(curl -s "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases?access_token=${GITEE_RELEASE_TOKEN}&per_page=100")
+          # `-sf` + an explicit exit: this block is not under `set -e`, so an HTTP error
+          # would otherwise yield empty output that the JSON check reads as "no release".
+          RELEASES=$(printf 'url = "https://gitee.com/api/v5/repos/%s/%s/releases?access_token=%s&per_page=100"\n' "${GITEE_OWNER}" "${GITEE_REPO}" "${GITEE_RELEASE_TOKEN}" | curl -sf --config -) \
+            || { echo "::error::Could not list Gitee releases (HTTP error from Gitee)."; exit 1; }
           if echo "$RELEASES" | jq -e ".[] | select(.tag_name == \"${VERSION}\")" > /dev/null 2>&1; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "  Gitee release ${VERSION} already exists — nothing to mirror."
@@ -342,15 +348,24 @@ jobs:
             exit 0
           fi
           echo "Creating Gitee repo ${GITEE_OWNER}/${GITEE_REPO}..."
-          RESP=$(curl -s -w "\n%{http_code}" -X POST "https://gitee.com/api/v5/orgs/${GITEE_OWNER}/repos" \
-            -H "Content-Type: application/json" \
-            -d "{\"access_token\":\"${GITEE_RELEASE_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"KylinMask SDK Releases\",\"private\":\"false\"}")
+          # The token reaches curl on STDIN (--data @-), never through argv: an
+          # argument is visible to `ps` for the duration of the call.
+          CREATE_BODY=$(printf '{"access_token":"%s","name":"%s","description":"KylinMask SDK Releases","private":"false"}' \
+            "${GITEE_RELEASE_TOKEN}" "${GITEE_REPO}")
+          RESP=$(printf '%s' "$CREATE_BODY" | curl -s -w "\n%{http_code}" -X POST "https://gitee.com/api/v5/orgs/${GITEE_OWNER}/repos" \
+            -H "Content-Type: application/json" --data @-)
           CODE=$(echo "$RESP" | tail -1)
           if [ "$CODE" != "201" ]; then
             echo "Org endpoint returned ${CODE}, trying user endpoint..."
-            curl -s -w "\n%{http_code}" -X POST "https://gitee.com/api/v5/users/${GITEE_OWNER}/repos" \
-              -H "Content-Type: application/json" \
-              -d "{\"access_token\":\"${GITEE_RELEASE_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"KylinMask SDK Releases\",\"private\":\"false\"}")
+            RESP=$(printf '%s' "$CREATE_BODY" | curl -s -w "\n%{http_code}" -X POST "https://gitee.com/api/v5/users/${GITEE_OWNER}/repos" \
+              -H "Content-Type: application/json" --data @-)
+            CODE=$(echo "$RESP" | tail -1)
+            # Check the fallback's own result: without this the second attempt could
+            # fail silently and surface only as a confusing 404 in the next step.
+            if [ "$CODE" != "201" ]; then
+              echo "::error::Failed to create Gitee repo via the user endpoint (HTTP ${CODE}). Response: ${RESP}"
+              exit 1
+            fi
           fi
 
       - name: Create Gitee release
@@ -358,29 +373,37 @@ jobs:
         if: steps.mirror-check.outputs.skip != 'true'
         run: |
           VERSION="${{ github.ref_name }}"
-          RELEASES=$(curl -s "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases?access_token=${GITEE_RELEASE_TOKEN}&per_page=100")
-          EXISTING_ID=$(echo "$RELEASES" | jq -r ".[] | select(.tag_name == \"${VERSION}\") | .id")
+          # `-sf` + an explicit exit: this block is not under `set -e`, so an HTTP error
+          # would otherwise yield empty output that the JSON check reads as "no release".
+          RELEASES=$(printf 'url = "https://gitee.com/api/v5/repos/%s/%s/releases?access_token=%s&per_page=100"\n' "${GITEE_OWNER}" "${GITEE_REPO}" "${GITEE_RELEASE_TOKEN}" | curl -sf --config -) \
+            || { echo "::error::Could not list Gitee releases (HTTP error from Gitee)."; exit 1; }
+          EXISTING_ID=$(echo "$RELEASES" | jq -r ".[] | select(.tag_name == \"${VERSION}\") | .id" | head -1)
           if [ -n "$EXISTING_ID" ] && [ "$EXISTING_ID" != "null" ]; then
-            curl -s -X DELETE "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${EXISTING_ID}?access_token=${GITEE_RELEASE_TOKEN}" > /dev/null
-          fi
-          # jq -n --rawfile: safe escaping for CJK / emoji / quotes (Rule 9).
-          jq -n \
-            --arg access_token "$GITEE_RELEASE_TOKEN" \
-            --arg tag_name "$VERSION" \
-            --arg name "$VERSION" \
-            --rawfile body /tmp/gitee-mirror/release-notes.md \
-            --arg target_commitish "master" \
-            '{access_token: $access_token, tag_name: $tag_name, name: $name, body: $body, target_commitish: $target_commitish}' \
-            > /tmp/gitee-release-body.json
-          RESPONSE=$(curl -s -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases" \
-            -H "Content-Type: application/json" -d @/tmp/gitee-release-body.json)
-          RELEASE_ID=$(echo "$RESPONSE" | jq -r '.id')
-          if [ -z "$RELEASE_ID" ] || [ "$RELEASE_ID" = "null" ]; then
-            echo "::error::Failed to create Gitee release. Response: $RESPONSE"
-            exit 1
+            # NEVER delete a release that owns a tag (workflow-design-rules §11 /
+            # Engine §14). Reuse it: the upload below re-attaches the assets.
+            RELEASE_ID="$EXISTING_ID"
+            echo "Gitee release for ${VERSION} already exists (id=${RELEASE_ID}) — reusing it."
+          else
+            # jq -n --rawfile: safe escaping for CJK / emoji / quotes (Rule 9).
+            # The token is read from the ENVIRONMENT by jq itself ($ENV), so it never
+            # becomes part of jq's argv, and the body goes to curl on stdin — nothing is
+            # written to disk and nothing shows up in `ps`.
+            RESPONSE=$(jq -n \
+              --arg tag_name "$VERSION" \
+              --arg name "$VERSION" \
+              --rawfile body /tmp/gitee-mirror/release-notes.md \
+              --arg target_commitish "master" \
+              '{access_token: $ENV.GITEE_RELEASE_TOKEN, tag_name: $tag_name, name: $name, body: $body, target_commitish: $target_commitish}' \
+              | curl -s -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases" \
+                -H "Content-Type: application/json" --data @-)
+            RELEASE_ID=$(echo "$RESPONSE" | jq -r '.id')
+            if [ -z "$RELEASE_ID" ] || [ "$RELEASE_ID" = "null" ]; then
+              echo "::error::Failed to create Gitee release. Response: $RESPONSE"
+              exit 1
+            fi
           fi
           echo "release_id=${RELEASE_ID}" >> "$GITHUB_OUTPUT"
-          echo "OK Gitee release created (id=${RELEASE_ID})."
+          echo "OK Gitee release ready (id=${RELEASE_ID})."
 
       - name: Upload assets to Gitee release
         if: steps.mirror-check.outputs.skip != 'true'
@@ -396,9 +419,13 @@ jobs:
               exit 1
             fi
             echo "  Uploading ${NAME}"
-            curl -s -X POST \
-              "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${{ steps.gitee_release.outputs.release_id }}/attach_files" \
-              -F "access_token=${GITEE_RELEASE_TOKEN}" -F "file=@${asset}" > /dev/null
+            # -f plus an explicit failure: without both, a 4xx/5xx left the loop
+            # running and the step still announced "All assets uploaded", so a
+            # partially mirrored release reported green.
+            printf 'url = "https://gitee.com/api/v5/repos/%s/%s/releases/%s/attach_files"\nform = "access_token=%s"\nform = "file=@%s"\n' \
+              "${GITEE_OWNER}" "${GITEE_REPO}" "${{ steps.gitee_release.outputs.release_id }}" "${GITEE_RELEASE_TOKEN}" "${asset}" \
+              | curl -sf -X POST --config - > /dev/null \
+              || { echo "::error::Failed to attach ${NAME} to the Gitee release."; exit 1; }
           done
           echo "All assets uploaded."
 

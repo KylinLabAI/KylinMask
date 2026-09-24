@@ -122,26 +122,11 @@ steps:
       - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" https://gitee.com/KylinLab/KylinArtifacts.git "$KYLINARTIFACTS_DIR"
       # kyart publish needs a GitHub token for the store's mirror-release assets
       - export GITHUB_TOKEN="$GH_CI_PUBLIC_TOKEN"
-      # WORKAROUND for a known store-side defect (KylinArtifacts scripts/publish.py:
-      # rest_create_release): kyart pins the mirrored release to the primary tag's commit
-      # SHA, and this mirror answers that POST with 404, while the same call with a BRANCH
-      # name answers 201 (verified with probe releases). Pre-create the mirror release here
-      # so kyart's find_release matches it by tag and only uploads assets + updates notes.
-      # A LIST scan, not /releases/tags/<tag>: a leftover draft whose tag ref was deleted is
-      # invisible to the by-tag endpoint yet still owns the tag_name, and a duplicate tag
-      # would then be rejected with 422 and abort the step. Drop this once the store tooling
-      # pins a branch (or fixes its sha handling).
-      - |
-        set -e
-        MIRROR_TAG="$PRODUCT-$TAG"
-        if ! curl -s -f -H "Authorization: Bearer $GITHUB_TOKEN" \
-             "https://api.github.com/repos/KylinLabAI/KylinArtifacts/releases?per_page=100" \
-             | grep -qF "\"tag_name\":\"$MIRROR_TAG\""; then
-          curl -s -f -o /dev/null -X POST -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            -d "{\"tag_name\":\"$MIRROR_TAG\",\"name\":\"$MIRROR_TAG\",\"target_commitish\":\"master\",\"prerelease\":true}" \
-            "https://api.github.com/repos/KylinLabAI/KylinArtifacts/releases"
-        fi
+      # NOTE: a pre-create probe used to sit here, working around the store tooling
+      # pinning a release to a commit sha (which this mirror answers with 404). That is
+      # fixed at the source (KylinArtifacts/scripts/publish.py), so kyart creates the
+      # release itself. Removed deliberately: leaving it would mask a regression, and it
+      # minted the release against a branch tip.
       # thin caller: the script owns publish + release-type (derived from -rcN);
       # the caller NEVER passes --release-type (Engine §4.4 / PackageConfig §8).
       - python3 "$SCRIPT" publish --version "$TAG" --strict
