@@ -140,10 +140,15 @@ business logic of its own.
 Notes:
 
 - `--lang` defaults to `all`, which means **native-only** for `package` — the
-  language bindings are a per-host subset (swift and `kotlin` need macOS; `java` needs
-  a JDK), so CI passes them explicitly from its matrix. Engine §3.1 splits the two JVM
-  wrappers across hosts: **`java` is compiled on the Windows agent, `kotlin` on the
-  macOS agent** — each has its own Gradle module.
+  language bindings are a per-host subset (a host can only build a wrapper whose
+  toolchain it has), so CI passes them explicitly from its matrix. **In the private-network
+  Woodpecker fleet both JVM wrappers (`java` and `kotlin`) are compiled on the macOS agent**
+  — it is the only host with a Gradle launcher, and a JVM jar is platform-independent, so
+  one host suffices. A JVM wrapper cannot be built on the Windows agent (a JDK but no
+  `gradle` on PATH, and this repo ships no `gradlew`). The GitHub track has no macOS JVM
+  step: it installs a JDK on one packaging runner and produces the `java` / `kotlin`
+  bindings there with `package_bindings.py`. Either way each wrapper keeps its own Gradle
+  module under `wrappers/`.
 - **The JVM jars are transport for the compiler-free hub.** `build --lang java|kotlin`
   copies the compiled jar to `build/dist/<product>-<lang>.jar`; that name is deliberately
   *not* the asset contract, so neither `publish`'s `<product>-<version>-` glob nor the

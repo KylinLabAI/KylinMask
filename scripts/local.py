@@ -98,9 +98,10 @@ SWIFT_HEADER = (REPO_ROOT / "wrappers" / "swift" / "Sources" /
                 "CKylinMask" / "include" / "kylinmask.h")
 
 # The language set. `java` and `kotlin` are SEPARATE Gradle modules
-# (wrappers/java, wrappers/kotlin), so each can be compiled on its own host
-# (Engine §3.1: java -> the Windows agent, kotlin -> the macOS agent); the kotlin
-# module additionally re-uses the java sources via sourceSets, so it stays
+# (wrappers/java, wrappers/kotlin), so each needs a builder host with a Gradle
+# launcher (Engine §3.1: on the woodpecker fleet BOTH are compiled on the macOS
+# agent — the Windows agent has a JDK but no gradle and no committed gradlew); the
+# kotlin module additionally re-uses the java sources via sourceSets, so it stays
 # self-contained for Android.
 ALL_LANGS = ["rust", "cpp", "python", "go", "swift", "dart",
              "node", "js-lite", "java", "kotlin"]

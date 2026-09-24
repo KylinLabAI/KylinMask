@@ -40,10 +40,11 @@ LANGS = ("rust", "cpp", "python", "go", "swift", "dart", "node", "js-lite", "jav
 # an error with no business meaning.
 # The JVM bindings ship as TWO assets: `java` (server, pure-Java JNA module in
 # wrappers/java) and `kotlin` (Android, Kotlin facade over the Java binding in
-# wrappers/kotlin). Each is a BUILD language with its OWN gradle module, so each can
-# be compiled on its own host (Engine §3.1: java -> the Windows agent, kotlin -> the
-# macOS agent); both are also BINDING languages (`package --lang java|kotlin` ships
-# the jar).
+# wrappers/kotlin). Each is a BUILD language with its OWN gradle module, so each needs a
+# builder host with a Gradle launcher (Engine §3.1: on the woodpecker fleet BOTH are
+# compiled on the macOS agent — the Windows agent has a JDK but no `gradle` on PATH and
+# the repo commits no `gradlew`); both are also BINDING languages (`package --lang
+# java|kotlin` ships the jar).
 BINDING_LANGS = ("python", "dart", "node", "js-lite", "java", "kotlin", "go", "swift")
 
 # OutputFolder §3.1: full set of platform slugs

@@ -53,7 +53,8 @@ KylinMask is a **high-performance, low-resource, high-throughput** general-purpo
 | `build/` | The only artifact root: `scripts/package.py` stages libs and headers to `build/<platform>/<config>/stage/{lib,include}`, and `package` writes delivery tarballs to `build/dist/` (not committed) |
 | `scripts/` | Engineering / packaging / release scripts (`package.py` / `publish.py`) |
 | `docs/` | `references.md` pointer + `engineering` / `production` symlinks (to central repo `kylin_app`) |
-| `.github/workflows/` | `ci.yml` / `release.yml` / `cleanup.yml` (GitHub Actions CI/CD) |
+| `.woodpecker/` | Woodpecker CI for the private-network fleet: `ci-{macos,windows,hub}.yaml` (pre-release) + `release-{verify,macos,windows,hub}.yaml` (public release), one workflow per file |
+| `.github/workflows/` | `ci.yml` / `release.yml` / `cleanup.yml` (GitHub Actions CI/CD — the GitHub-mirror track) |
 
 ## Quick Start (Rust)
 
@@ -111,8 +112,8 @@ Rules:
   ```
 - **Binaries do not enter git**; they exist only as Release Assets; the release repo itself holds no source.
 - The single source of truth for the version is the `[workspace.package] version` in `Cargo.toml`; the release tag is `v<ver>`, and each language wrapper version aligns with it.
-- Release entry point (canonical): `python3 scripts/build.py publish` (the single build-script contract; it delegates internally to `scripts/package.py` and `scripts/publish.py`, and to `kyart.py` for KylinArtifacts). `build.py` is the ONLY accepted entry point for local dev and CI. `package.py` / `publish.py` are internal implementation helpers invoked by `build.py` — they are not a second, independent release path.
-- **CI**: pushing a `v*` tag triggers `.github/workflows/release.yml`; each of the 3 platforms builds `kylinmask-<version>-<platform>.tar.gz` and then ships via two routes — `publish-kylinartifacts` (via `kyart.py publish`) and `publish-sdk-repo` + `mirror-gitee` (dual-platform Release for the `KylinMask-SDK` repo). The source repo itself **does not create a Release**.
+- Release entry point (canonical): `python3 scripts/build.py publish` (the single build-script contract; it delegates build/test to `scripts/local.py`, packaging to `scripts/local.py package` / `scripts/package_bindings.py`, and the push to `kyart.py`). `build.py` is the ONLY accepted entry point for local dev and CI. `scripts/package.py` / `scripts/publish.py` / `scripts/local.py` are internal implementation helpers, not a second, independent release path — note that `--dry-run` / `--skip-build` belong to `publish.py`, which `build.py publish` does not expose.
+- **CI**: two tracks, the same per-platform artifacts. `.woodpecker/*.yaml` runs on the private-network fleet — the authoritative path there, and it has **no forge webhook**, so a release run is started by a manual trigger carrying the version; `.github/workflows/release.yml` runs on GitHub, triggered by pushing a `v*` tag. Each track builds `kylinmask-<version>-<platform>.tar.gz` and then ships via the same two routes — **internal** KylinArtifacts (`publish-kylinartifacts`, via `kyart.py publish`) and **external** `publish-sdk-repo` + `mirror-gitee` (dual-platform Release for the `KylinMask-SDK` repo); on the Woodpecker track those three steps are the `publish-hub` step of `release-hub.yaml`. The source repo itself **does not create a Release**.
 
 > KylinArtifacts is dual-hosted: code / `manifest.json` live in the Gitee primary repo; binary assets are on GitHub Releases only, with sha256 verification; `kylinmask` is a target artifact directory registered in its `design.md`.
 > See `KylinLab.OPC/KylinAgents/knowledges/full-stack-software-engineer/ReleaseAndDistribution/unified-build-publish-engine.md` for the full release process.
@@ -182,7 +183,7 @@ npm-package artifacts (`wrappers/node/build/`, `wrappers/node/dist/`,
 
 ## Contributing
 
-1. Cut a feature branch from `master`; Gitee is the daily-development `origin`, and `git push origin master` auto-mirrors to GitHub (GitHub Actions runs CI).
+1. Cut a feature branch from `master`; Gitee is the daily-development `origin`, and `git push origin master` auto-mirrors to GitHub — where GitHub Actions covers the `v*-rc*` tag builds (and manual dispatch), not branch pushes. The private-network fleet runs the same pipelines through Woodpecker (`.woodpecker/*.yaml`).
 2. Changes must be accompanied by tests: `python3 scripts/build.py test` and the corresponding language smoke tests must be fully green before commit.
 3. For architecture / interface changes, first read `solution.md` / `core_module_design.md` in `docs/references.md`; do not change the C‑FFI contract arbitrarily.
 4. Commit messages should explain "why" and stay surgical; after a PR is merged, `task-implementer` applies the `pr-reviewed` label.

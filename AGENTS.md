@@ -58,14 +58,22 @@ KylinMask 是商业闭源 SDK，分发目的地**只有两个**，且**不发布
 
 1. **KylinArtifacts**（产品名 `kylinmask`，原生 `libkylinmask` + `kylinmask.h`，按 `os-arch` 分平台）
    —— Kylin **内部**应用从这里拉。**发布入口（唯一）：`python3 scripts/build.py publish`**
-   （`build.py` 是公开契约；它内部委托 `scripts/package.py` 与 `scripts/publish.py` 完成构建/打包/推送，详见 `scripts/README.md`；`--dry-run` / `--skip-build`）。
+   （`build.py` 是公开契约：build/test 委托给 `scripts/local.py`，打包走 `scripts/local.py package` /
+   `scripts/package_bindings.py`，推送直接调 `kyart.py`，详见 `scripts/README.md`。`--dry-run` / `--skip-build`
+   是 `scripts/publish.py` 的开关，**不是** `build.py` 子命令的参数）。
 2. **`KylinMask-SDK` 仓库 Releases**（GitHub `KylinLabAI/KylinMask-SDK`，Gitee `KylinLab/KylinMask-SDK` 为镜像）
    —— 面向**外部 / 授权方**的二进制资产。
 
-CI（推 `v*` tag → `.github/workflows/release.yml`）按平台构建 `kylinmask-<version>-<platform>.tar.gz`，
-再由 `publish-kylinartifacts`（内部）与 `publish-sdk-repo` + `mirror-gitee`（外部）两个分支分别发出。
-**源码仓不建 Release**（release 仓库只放资产与文档，不放源码）；本地发版走 `scripts/build.py publish`，
-CI 直接调 `kyart.py publish`，因为矩阵已预先产出制品。
+CI 有两条轨，产物一致：**内网 Woodpecker 集群**（`.woodpecker/*.yaml`，7 个 workflow = 预发布 `ci-*` 3 个 +
+正式发布 `release-*` 4 个；私网/内网侧的权威路径，制品经 LAN Samba 桥汇总）与 **GitHub Actions**
+（`.github/workflows/release.yml`，GitHub 镜像侧）。两者都按平台构建 `kylinmask-<version>-<platform>.tar.gz`，
+再分别发出**内部**（KylinArtifacts）与**外部**（`KylinMask-SDK` Release + Gitee 镜像）两个分支：GitHub 轨为
+`publish-kylinartifacts` / `publish-sdk-repo` / `mirror-gitee` 三个 job，Woodpecker 轨由 `release-hub` 的
+`publish-hub` 完成同样三步。
+触发方式不同：GitHub 侧推 `v*` tag 即可；内网 Woodpecker **无 forge webhook**，只能**手动触发**并携带版本号
+（push tag 不会自动构建）。
+**源码仓不建 Release**（release 仓库只放资产与文档，不放源码）；本地发版与 CI 都走
+`scripts/build.py publish`（推送经 `kyart.py`），因为矩阵已预先产出制品。
 
 红线（违反即视为破坏发布契约）：
 
@@ -112,9 +120,10 @@ node wrappers/node/test/kylinmask.test.js   # after npm run build
 # Cross-language conformance (byte-identical golden fixtures)
 python3 test/runners/conformance.py --lang python --lang node
 # Stage distributable libs + headers into build/<platform>/<config>/stage/{lib,include}
-python3 scripts/build.py package --platform <os-arch>   # thin contract over scripts/package.py
+python3 scripts/build.py package --platform <os-arch>   # thin contract over local.py package (→ package.py)
 # Publish native artifacts to KylinArtifacts (see "Distribution Policy")
-python3 scripts/build.py publish --dry-run              # thin contract over scripts/publish.py
+python3 scripts/build.py publish                        # thin contract over local.py / kyart.py
+# preview without uploading (pack + print the publish command): python3 scripts/publish.py --dry-run
 ```
 
 > **One artifact root.** Every output of `build` / `test` / `package` lands in
