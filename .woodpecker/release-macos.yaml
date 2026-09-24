@@ -47,11 +47,17 @@ steps:
           *-rc*) echo "pre-release $${RELEASE_TAG}: release-macos skipped (use the ci-* track)."; exit 0;;
         esac
       # smoke + conformance for every language this host produces — the same gate the
-      # pre-release macOS builder runs (ci-macos.yaml), mirroring release-windows.yaml
-      - python3 "$SCRIPT" test --lang rust,cpp,python,go,swift,dart,node,js-lite,kotlin --version "$TAG" --strict
-      # compile the `kotlin` wrapper (its own Gradle module); scripts/local.py stages the
-      # jar into build/dist/ for the compiler-free hub (Engine §3.1)
+      # pre-release macOS builder runs (ci-macos.yaml), whose JVM half is here too
+      - python3 "$SCRIPT" test --lang rust,cpp,python,go,swift,dart,node,js-lite,kotlin,java --version "$TAG" --strict
+      # compile BOTH JVM wrappers (kotlin + java — each its own Gradle module) on THIS agent:
+      # it is the only builder that can. scripts/local.py resolves a wrapper through
+      # wrappers/<module>/gradlew first and otherwise falls back to a `gradle` on PATH, and
+      # that launcher is absent on the Windows agent (it has JDK 21 but no Gradle) while the
+      # repo ships no gradlew. The jars are platform-independent, so ONE builder host is
+      # enough; they ride the bridge to the compiler-free hub, which only copies them into
+      # kotlin-any / java-any and never runs Gradle (Engine §3.1).
       - python3 "$SCRIPT" build --lang kotlin --version "$TAG" --strict
+      - python3 "$SCRIPT" build --lang java --version "$TAG" --strict
       # build the node package tree (npm + tsc + node-gyp) so the hub can assemble ts-any
       # without npm; scripts/local.py stages it into build/dist/kylinmask-node/
       - python3 "$SCRIPT" build --lang node --version "$TAG" --strict

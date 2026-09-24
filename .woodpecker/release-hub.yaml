@@ -74,7 +74,8 @@ steps:
           *-rc*) echo "pre-release $${RELEASE_TAG}: release-hub skipped (use the ci-* track)."; exit 0;;
         esac
       # 1) gather every OS's delivery staging from the bridge share (macos/ also carries
-      #    the pre-built kotlin jar, windows/ the pre-built java jar).
+      #    BOTH pre-built JVM jars (java + kotlin — built on macOS); windows/ carries the
+      #    native tarballs only).
       #    The hub runs ON the share host, so it reads the Samba share's SERVER path
       #    directly — this is NOT /srv/artifacts (that path does not exist on this host).
       - set -e

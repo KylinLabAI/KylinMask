@@ -84,7 +84,8 @@ steps:
       # so ONE builder host is enough (the skill's own rule) and they ride the bridge to the
       # compiler-free hub, which only copies them into kotlin-any / java-any — the hub never runs
       # Gradle. (The fleet's §3.1 note suggested `java` on the Windows agent; that host has no
-      # Gradle and cannot fetch it from services.gradle.org, so the jar is built here instead.)
+      # `gradle` on PATH (JDK 21, no Gradle launcher) and the repo ships no gradlew, so the
+      # jars are built here instead.)
       - python3 "$SCRIPT" build --lang kotlin --version "$TAG" --strict
       - python3 "$SCRIPT" build --lang java --version "$TAG" --strict
       # native core tarballs (cross targets need --allow-cross)
