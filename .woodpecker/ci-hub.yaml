@@ -102,7 +102,7 @@ steps:
           norm="$(tr -d '\r' < "$meta")"
           for kv in "repo=$CI_REPO" "number=$CI_PIPELINE_NUMBER" "sha=$CI_COMMIT_SHA"; do
             if ! printf '%s\n' "$norm" | grep -qxF "$kv"; then
-              echo "ERROR: $BRIDGE does not belong to this run (expected '$kv'):"
+              echo "ERROR: $meta does not belong to this run (expected '$kv'):"
               sed 's/^/    /' "$meta"
               exit 1
             fi
