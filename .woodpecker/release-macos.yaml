@@ -28,7 +28,7 @@ when:
   event: [ tag, manual ]
   # when-level gate (inverse of the ci-* gate): an OFFICIAL vX.Y.Z run schedules ONLY the
   # release-* files, so a pre-release never lists them at all. Plain expr-lang over the
-  # pipeline variables. A raw dollar-brace sequence INSIDE `evaluate:` ALWAYS breaks the config (a plain name is
+  # pipeline variables. A raw dollar-brace sequence INSIDE `evaluate:` breaks the config — there is no safe form (a plain name is
   # substituted or emptied, and the doubled escape collapses to a literal token expr-lang rejects)
   # — never write one there. Elsewhere only a MALFORMED sequence (a payload that is not a variable
   # name) is fatal, anywhere in the file including comments, while a well-formed one is silently
