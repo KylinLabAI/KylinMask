@@ -7,7 +7,7 @@
 # exactly ONE workflow (named after the file) and `labels:` is a workflow-level key — so
 # per-OS fan-out means one file per OS:
 #   ci-macos.yaml   (this file)  darwin/amd64   test + apple/android native + kotlin/node
-#   ci-windows.yaml              windows/amd64  windows + ohos + linux (WSL2) + java
+#   ci-windows.yaml              windows/amd64  windows + ohos + linux (WSL2)
 #   ci-hub.yaml                  linux/amd64    assembles the -any bundles + publishes
 # Their order is enforced by the WORKFLOW-level `depends_on:` in ci-hub.yaml (file names).
 # Official releases (non-rc `v*`) live in release-verify/-macos/-windows/-hub.yaml.
@@ -30,17 +30,17 @@
 #       the swift-any XCFramework + wasm (js-lite-any), and the `kotlin` wrapper
 #       (its own Gradle module).
 #     - windows agent (windows/amd64): windows-x64, ohos-arm64 (DevEco OHOS SDK),
-#       linux-x64 (built through WSL2 — a native Linux env), and the `java` wrapper
-#       jar (its own Gradle module).
+#       linux-x64 (built through WSL2 — a native Linux env). Both JVM wrappers (`java`
+#       and `kotlin`) are built on the macOS agent — that host has Gradle; this one does not.
 #     - linux agent (linux/amd64): HUB ONLY — never compiles and holds NO compiler /
 #       build toolchain (no JDK, no Gradle, no npm); it pulls dist from the zero-credential
 #       Samba bridge and only assembles the compiler-free -any bundles (create folders
 #       + copy + archive), then publishes.
 # * MANUAL-TRIGGER SAFE (Rule 22 — no forge webhook): `when.event: [tag, manual]`;
-#   version from RELEASE_TAG (manual) / CI_COMMIT_TAG (tag). There is NO `evaluate`
-#   clause: this fork hands it to an expression engine with NO variable interpolation
-#   (a FATAL parse error → 0 workflows), and the -rc/official split is enforced
-#   in-script instead (see the guard at the top of this step).
+#   version from RELEASE_TAG (manual) / CI_COMMIT_TAG (tag). The -rc/official split is
+#   enforced TWICE: by the scheduling `when.evaluate` gate above (plain expr-lang over the
+#   pipeline variable NAMES — see the note there) and by the in-script guard at the top of
+#   this step, so the track stays correct even if the gate is ever bypassed.
 # * Rule 0: every build/test/package/publish step is ONE call to scripts/build.py.
 #   The ONLY exception is the consolidated -any bundle assembly on the hub, which
 #   calls scripts/package_bindings.py directly (no --platform → auto-collect every
