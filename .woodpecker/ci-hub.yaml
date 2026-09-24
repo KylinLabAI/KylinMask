@@ -86,7 +86,28 @@ steps:
       # The hub runs ON the share host, so it reads the Samba share's SERVER path
       # directly — this is NOT /srv/artifacts (that path does not exist on this host).
       - set -e
-      - BRIDGE="/home/kylinlab/woodpecker/artifacts/$CI_PIPELINE_NUMBER"
+      # the SAME repo-scoped run key the builders used — the hub derives it from its own env
+      - BRIDGE="/home/kylinlab/woodpecker/artifacts/$CI_REPO_OWNER-$CI_REPO_NAME/$CI_PIPELINE_NUMBER"
+      # PROVENANCE FIRST: another repo (or a stale run) can leave a full, non-empty
+      # `<os>/dist` behind for THIS number, which the missing/EMPTY test below cannot see —
+      # without this check the hub would copy a foreign repo's files and publish them.
+      - |
+        for d in macos windows; do
+          meta="$BRIDGE/_meta/$d.txt"
+          if [ ! -f "$meta" ]; then
+            echo "ERROR: missing $meta - the $d builder did not stamp this run"
+            exit 1
+          fi
+          # the Windows builder's `echo` writes CRLF: normalize before comparing
+          norm="$(tr -d '\r' < "$meta")"
+          for kv in "repo=$CI_REPO" "number=$CI_PIPELINE_NUMBER" "sha=$CI_COMMIT_SHA"; do
+            if ! printf '%s\n' "$norm" | grep -qxF "$kv"; then
+              echo "ERROR: $BRIDGE does not belong to this run (expected '$kv'):"
+              sed 's/^/    /' "$meta"
+              exit 1
+            fi
+          done
+        done
       # fail loudly instead of silently publishing an incomplete asset set
       - |
         # fail loudly on a missing OR EMPTY builder dir: an empty dist would otherwise
