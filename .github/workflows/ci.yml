@@ -377,7 +377,16 @@ jobs:
       GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
       GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
     steps:
+      # `fetch-tags: true`: `publish` reads the release note from the ANNOTATED tag
+      # message of the version (`git tag --list --format=%(contents)`), which is what
+      # becomes the KylinArtifacts release body. If this clone has no tag object the
+      # note falls back to kyart's per-platform string — `build.py` does log a
+      # WARNING for it, but the job still ends green, so the tag is fetched
+      # explicitly rather than assumed. It cannot affect the assets: they all come
+      # from `download-artifact`.
       - uses: actions/checkout@v4
+        with:
+          fetch-tags: true
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:

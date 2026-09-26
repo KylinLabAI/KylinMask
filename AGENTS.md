@@ -124,7 +124,9 @@ python3 test/runners/conformance.py --lang python --lang node
 # (`package` only collects — build must run first, ScriptContract §2.4)
 python3 scripts/build.py build --platform <os-arch> --lang rust,cpp,python --allow-cross --strict
 python3 scripts/build.py package --platform <os-arch> --allow-cross --strict   # thin contract over local.py package (→ package.py)
-# Publish native artifacts to KylinArtifacts (see "Distribution Policy")
+# Publish native artifacts to KylinArtifacts (see "Distribution Policy").
+# The release body of the KylinArtifacts release IS the annotated tag message of the
+# version (overridable with --notes-file <path>) — attached by publish itself.
 python3 scripts/build.py publish                        # thin contract over local.py / kyart.py
 # preview without uploading (build + pack, print the derived publish command):
 python3 scripts/build.py publish --dry-run

@@ -71,10 +71,27 @@ python3 scripts/build.py publish --version v0.1.0-rc2 --strict            # real
 python3 scripts/build.py publish --version v0.1.0-rc2 --strict --dry-run  # build + pack, print the command, no upload
 ```
 
-`--dry-run` still builds and packages (so the printed command is the real one) and skips only
-the upload. `--skip-build` is gone on purpose: it was a second way to say "use what is already
-staged", and `publish` already detects this version's assets in `build/dist/` and skips the
-rebuild itself.
+`--dry-run` still builds and packages (so the printed command is the real one — only the
+release-note text is elided, see below, and with no store checkout resolved the store path and
+CLI are printed as `<KYLINARTIFACTS_DIR>` placeholders) and skips only the upload. `--skip-build` is gone on
+purpose: it was a second way to say "use what is already staged", and `publish` already detects
+this version's assets in `build/dist/` and skips the rebuild itself.
+
+**The store release body comes from the annotated tag message.** Each `kyart publish` call
+carries `--notes <the annotated tag message of <version>>`, which is the note
+`app-release-note-creator` authored (Stage ③) — the same text the reference release workflow
+feeds to a release-creation step (`--notes "$(git tag -l --format='%(contents)' "$TAG")"`).
+Attaching it here keeps **one** authoring path (nothing to drift) and fixes a real defect: with
+no `--notes`, `kyart` sets `"<product> <version> for <platform>"` — the *first* published
+asset's platform — when it has to create the release, and then never refreshes the body, so a
+15-asset release page advertised `for android-arm64` and showed no changelog.
+
+A lightweight tag (no message of its own) is rejected rather than smuggling the commit message
+in. When nothing resolves, `publish` logs a loud `WARNING` and **continues** — the note is the
+release *description*, and it must not be able to block the artifacts themselves. `--notes-file
+<path>` overrides the derived source; it is an explicit operator input, so a wrong path or an
+empty file hard-fails (same loud semantics as the rest of `publish`) **before** anything is
+uploaded. The note is summarized — never dumped — in the log and in `--dry-run` output.
 
 **Recorded decision — the `c++` token has no store slot.** The store's slot grammar is
 `any` or `[a-z0-9]+(-[a-z0-9]+)*`, which cannot express `c++` (the `+`). The header-only C++

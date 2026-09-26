@@ -234,8 +234,13 @@ def rmtree(path):
         log("  removed " + str(path))
 
 
-def run(cmd, cwd=None, check=True):
-    """Execute a command and stream its output. Command strings are written only in this script; YAML never inlines them."""
+def run(cmd, cwd=None, check=True, display=None):
+    """Execute a command and stream its output. Command strings are written only in this script; YAML never inlines them.
+
+    `display` is the LOG-ONLY form of `cmd`: used when an argument is bulk text
+    (the release note) that must not be pasted into the log verbatim on every call.
+    It never changes what is executed.
+    """
     argv = list(cmd)
     # Resolve the executable (Windows: npm/npx are .cmd wrappers; subprocess
     # won't append the extension without a shell). An unresolvable token is a
@@ -246,10 +251,11 @@ def run(cmd, cwd=None, check=True):
         fail("toolchain executable '%s' not found on PATH (ScriptContract §3.4); "
              "the first token of every command must be resolvable" % argv[0])
     argv[0] = exe
-    log("  $ " + " ".join(argv))
+    log("  $ " + " ".join(display if display is not None else argv))
     result = subprocess.run(argv, cwd=str(cwd) if cwd else None, check=False)
     if check and result.returncode != 0:
-        fail("command failed with exit code %d: %s" % (result.returncode, " ".join(cmd)))
+        fail("command failed with exit code %d: %s"
+             % (result.returncode, " ".join(display if display is not None else cmd)))
     return result.returncode
 
 
@@ -840,6 +846,69 @@ def kyart_cli():
     return None, None
 
 
+def read_release_notes(version, notes_file=""):
+    """Release-note text for the store release body, plus a description of its source.
+
+    The note is authored ONCE, by `app-release-note-creator` (Stage ③), as the
+    **annotated tag message** of `<version>` — and that is exactly what the fleet's
+    reference release workflow feeds to a release-creation step
+    (`--notes "$(git tag -l --format='%(contents)' "$TAG")"`). Reading it back here
+    keeps ONE authoring path: no second copy that can drift from the note the tag
+    (and the app's `ReleaseNotes.md`) carries.
+
+    Why it matters: without it the store's `kyart publish` falls back to
+    `"<product> <version> for <platform>"` — the FIRST published asset's platform,
+    which then sticks for the whole release (the tooling refreshes the body only
+    when the caller supplies notes), so the store release page would advertise one
+    platform out of fifteen and show no changelog at all.
+
+    A lightweight tag carries no message of its own (`cat-file -t` ⇒ `commit`), so
+    it is rejected rather than smuggling the commit message in. `--notes-file`
+    overrides the derived text for a repo that authors the note elsewhere.
+
+    Returns `(text, source)`; `text == ""` means nothing was found (never guessed).
+    """
+    if notes_file:
+        path = Path(notes_file)
+        if not path.is_file():
+            fail("--notes-file '%s' is not a readable regular file" % notes_file)
+        try:
+            # errors="replace": a note is prose (the template is bilingual), so a
+            # byte that does not decode must never turn into a traceback here.
+            text = path.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError as exc:
+            fail("--notes-file '%s' could not be read (%s)" % (notes_file, exc))
+        if not text:
+            fail("--notes-file '%s' is empty" % notes_file)
+        return text, "--notes-file %s" % path
+    if shutil.which("git") is None:
+        return "", "git is not on PATH"
+    try:
+        # `encoding`/`errors` are pinned: `text=True` alone decodes with the LOCALE
+        # codec (strict), and the note is bilingual UTF-8 — on an LC_ALL=C box or a
+        # cp936 host that would raise UnicodeDecodeError inside the one path whose
+        # whole job is to carry that text.
+        kind = subprocess.run(["git", "-C", str(REPO_ROOT), "cat-file", "-t", version],
+                              capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", check=False)
+        if (kind.stdout or "").strip() != "tag":
+            return "", "%s is not an annotated tag in this checkout" % version
+        out = subprocess.run(["git", "-C", str(REPO_ROOT), "tag", "--list",
+                              "--format=%(contents)", version],
+                             capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", check=False)
+    except OSError:
+        return "", "git could not be run"
+    if out.returncode != 0:
+        # A read failure is NOT "the tag has no message": the two have different
+        # remedies, and the fleet rule forbids re-creating a published tag.
+        return "", "git could not read the tag message of %s" % version
+    text = (out.stdout or "").strip()
+    if not text:
+        return "", "the annotated tag %s carries an empty message" % version
+    return text, "annotated tag message of %s" % version
+
+
 def cmd_publish(args):
     """ScriptContract §2.5: build + package → artifact CLI publish (the only step that necessarily touches the network)."""
     assert_engine_config(args.config)
@@ -901,6 +970,27 @@ def cmd_publish(args):
     ka_arg = str(ka_dir) if ka_dir else "<KYLINARTIFACTS_DIR>"
     cli_arg = str(kyart) if kyart else "<KYLINARTIFACTS_DIR>/scripts/kyart.py"
 
+    # The note goes to the store as `--notes`, i.e. the release body on the store's
+    # release page. It is attached HERE (never by the caller) for the same reason
+    # --release-type is: exactly one derivation, and a workflow has no note text to
+    # pass. Absent note ⇒ loud warning, NOT a failure: the tag may legitimately be
+    # missing from a shallow CI checkout, and a release must not be blocked by the
+    # wording of its description.
+    notes, notes_src = read_release_notes(version, getattr(args, "notes_file", ""))
+    # BYTES, not characters: the note is bilingual with emoji, so `len()` would
+    # under-report by ~40%.
+    notes_bytes = len(notes.encode("utf-8"))
+    if notes:
+        log("  release notes: %s (%d bytes — becomes the store release body)"
+            % (notes_src, notes_bytes))
+    else:
+        log("  WARNING: no release note found (%s) — publishing without --notes. kyart "
+            "will then leave the store release body as it is, or set its per-platform "
+            "fallback ('%s %s for <platform>') if it has to create the release, so "
+            "that page would show no changelog. Author the note into the annotated tag "
+            "(app-release-note-creator) or pass --notes-file."
+            % (notes_src, PRODUCT, version))
+
     # Recorded decision (PackageConfig §2.2 / §4): the store's slot grammar
     # (`any` | `[a-z0-9]+(-[a-z0-9]+)*`) cannot express the `c++` asset token, so the
     # C++ wrapper ships INSIDE the native core tarball (`include/kylinmask.hpp`) and
@@ -926,11 +1016,23 @@ def cmd_publish(args):
                "--platform", platform_slug,
                "--file", str(asset),
                "--release-type", release_type]
+        if notes:
+            # Same note on every asset: the store's release is per product+version,
+            # not per asset, and it refreshes the body from `--notes` on re-publish.
+            cmd += ["--notes", notes]
+        # Never paste the whole note into the log — neither in the preview nor on the
+        # real path (15 assets × a multi-line note would bury the run) — so the argv
+        # echoed here carries a summary in its place. This is LOG-ONLY: `run()` still
+        # executes `cmd` itself.
+        shown = list(cmd)
+        if notes:
+            shown[shown.index("--notes") + 1] = \
+                "<%d-byte release note from %s>" % (notes_bytes, notes_src)
         if dry_run:
-            log("  would run: " + " ".join(cmd))
+            log("  would run: " + " ".join(shown))
             continue
         log("::group::%s (%s)" % (asset.name, platform_slug))
-        run(cmd)
+        run(cmd, display=shown)
         log("::endgroup::")
     if dry_run:
         log("  dry-run complete: %d asset(s), no upload performed" % len(assets))
@@ -979,7 +1081,14 @@ def main():
     # release-type derivation stays in exactly one place (ScriptContract §6.4).
     p_publish.add_argument("--dry-run", action="store_true",
                            help="build + package, then print the derived KylinArtifacts "
-                                "publish command(s) WITHOUT uploading")
+                                "publish command(s) WITHOUT uploading (the release-note "
+                                "text is summarized in place, not printed in full)")
+    # The store release body. Default source is the annotated tag message of
+    # <version> (the note app-release-note-creator authored); this is the override for
+    # a repo that keeps the note elsewhere.
+    p_publish.add_argument("--notes-file", default="",
+                           help="file holding the release-note text for the store release "
+                                "body (default: the annotated tag message of <version>)")
 
     args = parser.parse_args()
     if not args.command:
