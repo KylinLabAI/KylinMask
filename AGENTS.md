@@ -59,8 +59,9 @@ KylinMask 是商业闭源 SDK，分发目的地**只有两个**，且**不发布
 1. **KylinArtifacts**（产品名 `kylinmask`，原生 `libkylinmask` + `kylinmask.h`，按 `os-arch` 分平台）
    —— Kylin **内部**应用从这里拉。**发布入口（唯一）：`python3 scripts/build.py publish`**
    （`build.py` 是公开契约：build/test 委托给 `scripts/local.py`，打包走 `scripts/local.py package` /
-   `scripts/package_bindings.py`，推送直接调 `kyart.py`，详见 `scripts/README.md`。`--dry-run` / `--skip-build`
-   是 `scripts/publish.py` 的开关，**不是** `build.py` 子命令的参数）。
+   `scripts/package_bindings.py`，推送直接调 `kyart.py`，详见 `scripts/README.md`。预览用
+   `publish --dry-run`——它是 **publish 子命令的选项**；私有的 `scripts/publish.py` 预览脚本已删除，
+   release-type 的推导只允许存在一处，`local.py publish` 转发也已移除）。
 2. **`KylinMask-SDK` 仓库 Releases**（GitHub `KylinLabAI/KylinMask-SDK`，Gitee `KylinLab/KylinMask-SDK` 为镜像）
    —— 面向**外部 / 授权方**的二进制资产。
 
@@ -125,7 +126,8 @@ python3 scripts/build.py build --platform <os-arch> --lang rust,cpp,python --all
 python3 scripts/build.py package --platform <os-arch> --allow-cross --strict   # thin contract over local.py package (→ package.py)
 # Publish native artifacts to KylinArtifacts (see "Distribution Policy")
 python3 scripts/build.py publish                        # thin contract over local.py / kyart.py
-# preview without uploading (pack + print the publish command): python3 scripts/publish.py --dry-run
+# preview without uploading (build + pack, print the derived publish command):
+python3 scripts/build.py publish --dry-run
 ```
 
 > **One artifact root.** Every output of `build` / `test` / `package` lands in

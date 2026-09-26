@@ -145,7 +145,7 @@ jobs:
         run: |
           python3 "$SCRIPT" build --platform linux-x64 \
             --lang cpp,python,go,dart,node,js-lite,java,kotlin \
-            --version "${{ github.ref_name }}" --strict
+            --version "${{ github.ref_name }}" --allow-cross --strict
       - name: Language smoke + conformance (script-owned)
         run: |
           python3 "$SCRIPT" test --platform linux-x64 \
@@ -262,7 +262,7 @@ jobs:
       - name: Build Node and JVM transport inputs on the builder
         if: runner.os == 'macOS'
         run: |
-          python3 "$SCRIPT" build --lang node,java,kotlin --version "$TAG" --strict
+          python3 "$SCRIPT" build --lang node,java,kotlin --version "$TAG" --allow-cross --strict
       # swift can ONLY compile on macOS (Xcode), so this is where the Swift
       # wrapper's build + test gate lives. Without it the XCFramework below is
       # linked from prebuilt tarballs and a wrappers/swift compile error would
@@ -270,14 +270,17 @@ jobs:
       - name: Build + test the Swift wrapper (script-owned)
         if: runner.os == 'macOS'
         run: |
-          python3 "$SCRIPT" build --lang swift --version "$TAG" --strict
+          python3 "$SCRIPT" build --lang swift --version "$TAG" --allow-cross --strict
           python3 "$SCRIPT" test --lang swift --version "$TAG" --strict
       - name: Debug list artifacts
         shell: bash
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.PRODUCT }}-native-${{ matrix.host }}
+          # <version> belongs in the artifact name: without it two versions' runs
+          # overwrite each other's bundles, and the downloads below could not be
+          # scoped to THIS run (Rule 1.4 / template).
+          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-native-${{ matrix.host }}
           path: build/dist/
           retention-days: 1
           if-no-files-found: error
@@ -300,6 +303,7 @@ jobs:
       - name: Download all native tarballs
         uses: actions/download-artifact@v4
         with:
+          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-native-*
           merge-multiple: true
           path: build/dist/
       # JVM jars and the Node package tree are pre-built on the macOS builder and
@@ -317,8 +321,10 @@ jobs:
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.PRODUCT }}-bindings-any
-          path: build/dist/${{ env.PRODUCT }}-*-any.*
+          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-bindings-any
+          # the WHOLE delivery staging root — never a `<product>`-prefix glob, which
+          # would silently drop a sibling product staged by the same `package` run
+          path: build/dist/*
           retention-days: 1
           if-no-files-found: error
 
@@ -338,6 +344,7 @@ jobs:
       - name: Download native tarballs (Apple slices)
         uses: actions/download-artifact@v4
         with:
+          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-native-*
           merge-multiple: true
           path: build/dist/
       - name: Package swift-any (XCFramework; needs xcodebuild / lipo)
@@ -348,8 +355,9 @@ jobs:
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.PRODUCT }}-bindings-apple
-          path: build/dist/${{ env.PRODUCT }}-*-swift-any.*
+          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-bindings-apple
+          # the WHOLE delivery staging root (never a `<product>`-prefix glob)
+          path: build/dist/*
           retention-days: 1
           if-no-files-found: error
 
@@ -373,6 +381,7 @@ jobs:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-*
           merge-multiple: true
           path: build/dist/
       - name: Drop builder-only transport inputs
@@ -388,16 +397,41 @@ jobs:
       # `kyart` is NOT a package-manager install: it ships inside the
       # central-store checkout, which `publish` resolves via KYLINARTIFACTS_DIR
       # (Engine term mapping table).
-      - name: Provision KylinArtifacts tooling
+      #
+      # The KylinArtifacts remotes are PRIVATE and the publish path is plain `git`:
+      # the tooling is cloned, and `kyart` pushes the `<product>-v<version>` tag plus
+      # `manifest.json`/`checksums.txt` to the Gitee primary. A GitHub runner has no
+      # system git credential store, so git needs explicit credentials — supplied
+      # through git's env-config (the same shape the Woodpecker hub uses), so they
+      # never land in a checkout's .git/config and never reach a command line. Without
+      # this the clone/push fails with "could not read Username for 'https://…'".
+      - name: Authenticate git for the private KylinArtifacts remotes
+        env:
+          GH_CI_PUBLIC_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+          GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          {
+            printf 'GIT_CONFIG_COUNT=2\n'
+            printf 'GIT_CONFIG_KEY_0=url.https://x-access-token:%s@github.com/.insteadOf\n' "$GH_CI_PUBLIC_TOKEN"
+            printf 'GIT_CONFIG_VALUE_0=https://github.com/\n'
+            printf 'GIT_CONFIG_KEY_1=url.https://oauth2:%s@gitee.com/.insteadOf\n' "$GITEE_RELEASE_TOKEN"
+            printf 'GIT_CONFIG_VALUE_1=https://gitee.com/\n'
+          } >> "$GITHUB_ENV"
+      - name: Provision KylinArtifacts tooling (kyart CLI)
+        # Neither the version pin nor the store repo is hard-coded: both are repo
+        # variables (Rule 18), defaulting to the GitHub mirror of the central store.
+        env:
+          KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
         run: |
           set -euo pipefail
           KA_DIR="$RUNNER_TEMP/kylinartifacts"
           echo "KYLINARTIFACTS_DIR=$KA_DIR" >> "$GITHUB_ENV"
-          REF="${{ vars.KYLINARTIFACTS_VERSION || 'master' }}"
-          if [ "$REF" = "master" ]; then
-            echo "::warning::KYLINARTIFACTS_VERSION unset — cloning default branch."
+          if [ "$KYLINARTIFACTS_VERSION" = "master" ]; then
+            echo "::warning::KYLINARTIFACTS_VERSION unset — cloning the default branch."
           fi
-          git clone --depth 1 --branch "$REF" \
-            https://gitee.com/KylinLab/KylinArtifacts.git "$KA_DIR"
+          git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" \
+            "https://github.com/${KYLINARTIFACTS_REPO}.git" "$KA_DIR"
       - name: Publish to KylinArtifacts (internal QA channel)
         run: python3 "$SCRIPT" publish --version "${{ github.ref_name }}" --strict

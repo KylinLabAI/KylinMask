@@ -63,7 +63,11 @@ jobs:
 
   # ─── Version gate ─────────────────────────────────────────────────────────
   verify-version:
-    if: github.ref_type == 'tag'
+    # The `-rc` half of the guard is NOT redundant with the tag filter above: a
+    # `workflow_dispatch` on an existing `-rc` tag (or a re-run) would otherwise
+    # walk the whole OFFICIAL path — KylinMask-SDK release + Gitee mirror — with a
+    # pre-release version. Pre-releases belong to the KylinArtifacts-only ci track.
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -99,7 +103,7 @@ jobs:
   # SDK itself.
   build-libs:
     name: Build native (${{ matrix.host }})
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
     needs: verify-version
     runs-on: ${{ matrix.os }}
     strategy:
@@ -187,7 +191,7 @@ jobs:
       - name: Build Node and JVM transport inputs on the builder
         if: runner.os == 'macOS'
         run: |
-          python3 "$SCRIPT" build --lang node,java,kotlin --version "$TAG" --strict
+          python3 "$SCRIPT" build --lang node,java,kotlin --version "$TAG" --allow-cross --strict
       # swift can ONLY compile on macOS (Xcode), so this is where the Swift
       # wrapper's build + test gate lives. Without it the XCFramework below is
       # linked from prebuilt tarballs and a wrappers/swift compile error would
@@ -195,14 +199,16 @@ jobs:
       - name: Build + test the Swift wrapper (script-owned)
         if: runner.os == 'macOS'
         run: |
-          python3 "$SCRIPT" build --lang swift --version "$TAG" --strict
+          python3 "$SCRIPT" build --lang swift --version "$TAG" --allow-cross --strict
           python3 "$SCRIPT" test --lang swift --version "$TAG" --strict
       - name: Debug list artifacts
         shell: bash
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.PRODUCT }}-native-${{ matrix.host }}
+          # <version> belongs in the artifact name (two versions must not overwrite
+          # each other's bundles, and downloads are scoped to THIS run).
+          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-native-${{ matrix.host }}
           path: build/dist/
           retention-days: 1
           if-no-files-found: error
@@ -215,7 +221,7 @@ jobs:
   # user gets one package per language that works everywhere.
   package-bindings:
     name: Package language bindings (any)
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
     needs: build-libs
     runs-on: ubuntu-latest
     env:
@@ -226,6 +232,7 @@ jobs:
       - name: Download all native tarballs
         uses: actions/download-artifact@v4
         with:
+          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-native-*
           merge-multiple: true
           path: build/dist/
       # JVM jars and the Node package tree are pre-built on the macOS builder and
@@ -243,15 +250,17 @@ jobs:
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.PRODUCT }}-bindings-any
-          path: build/dist/${{ env.PRODUCT }}-*-any.*
+          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-bindings-any
+          # the WHOLE delivery staging root — never a `<product>`-prefix glob, which
+          # would silently drop a sibling product staged by the same `package` run
+          path: build/dist/*
           retention-days: 1
           if-no-files-found: error
 
   # ─── Phase 2b: package swift-any on macOS (XCFramework needs xcodebuild) ───
   package-apple:
     name: Package Swift (apple)
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
     needs: build-libs
     runs-on: macos-latest
     env:
@@ -262,6 +271,7 @@ jobs:
       - name: Download native tarballs (Apple slices)
         uses: actions/download-artifact@v4
         with:
+          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-native-*
           merge-multiple: true
           path: build/dist/
       - name: Package swift-any (XCFramework; needs xcodebuild / lipo)
@@ -272,15 +282,16 @@ jobs:
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.PRODUCT }}-bindings-apple
-          path: build/dist/${{ env.PRODUCT }}-*-swift-any.*
+          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-bindings-apple
+          # the WHOLE delivery staging root (never a `<product>`-prefix glob)
+          path: build/dist/*
           retention-days: 1
           if-no-files-found: error
 
   # ─── Destination 1: KylinArtifacts (Kylin internal) ───────────────────────
   publish-kylinartifacts:
     name: Publish to KylinArtifacts
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
     needs: [build-libs, package-bindings, package-apple]
     runs-on: ubuntu-latest
     env:
@@ -292,40 +303,78 @@ jobs:
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-*
           merge-multiple: true
           path: build/dist/
       - name: Drop builder-only transport inputs
         run: rm -rf build/dist/kylinmask-java.jar build/dist/kylinmask-kotlin.jar build/dist/kylinmask-node
       # `kyart` is NOT a package-manager install: it ships inside the
       # central-store checkout, which `publish` resolves via KYLINARTIFACTS_DIR
-      # (Engine term mapping table). No wait_for_mirror loop here — publish.py
-      # owns the tag-ownership gate, and only on release creation.
-      - name: Provision KylinArtifacts tooling
+      # (Engine term mapping table). No wait_for_mirror loop here — the STORE's
+      # `KylinArtifacts/scripts/publish.py` owns the tag-ownership gate, and only on
+      # release creation.
+      #
+      # The KylinArtifacts remotes are PRIVATE and the publish path is plain `git`:
+      # the tooling is cloned, and `kyart` pushes the `<product>-v<version>` tag plus
+      # `manifest.json`/`checksums.txt` to the Gitee primary. A GitHub runner has no
+      # system git credential store, so git needs explicit credentials — supplied
+      # through git's env-config (same shape as the Woodpecker hub), so they never
+      # land in a checkout's .git/config and never reach a command line.
+      - name: Authenticate git for the private KylinArtifacts remotes
+        env:
+          GH_CI_PUBLIC_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+          GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          {
+            printf 'GIT_CONFIG_COUNT=2\n'
+            printf 'GIT_CONFIG_KEY_0=url.https://x-access-token:%s@github.com/.insteadOf\n' "$GH_CI_PUBLIC_TOKEN"
+            printf 'GIT_CONFIG_VALUE_0=https://github.com/\n'
+            printf 'GIT_CONFIG_KEY_1=url.https://oauth2:%s@gitee.com/.insteadOf\n' "$GITEE_RELEASE_TOKEN"
+            printf 'GIT_CONFIG_VALUE_1=https://gitee.com/\n'
+          } >> "$GITHUB_ENV"
+      - name: Provision KylinArtifacts tooling (kyart CLI)
+        # Neither the version pin nor the store repo is hard-coded: both are repo
+        # variables (Rule 18), defaulting to the GitHub mirror of the central store.
+        env:
+          KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
         run: |
           set -euo pipefail
           KA_DIR="$RUNNER_TEMP/kylinartifacts"
           echo "KYLINARTIFACTS_DIR=$KA_DIR" >> "$GITHUB_ENV"
-          REF="${{ vars.KYLINARTIFACTS_VERSION || 'master' }}"
-          if [ "$REF" = "master" ]; then
+          if [ "$KYLINARTIFACTS_VERSION" = "master" ]; then
             echo "::warning::KYLINARTIFACTS_VERSION repo variable is unset — cloning the default branch."
           fi
-          git clone --depth 1 --branch "$REF" \
-            https://gitee.com/KylinLab/KylinArtifacts.git "$KA_DIR"
+          git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" \
+            "https://github.com/${KYLINARTIFACTS_REPO}.git" "$KA_DIR"
       - name: Publish every platform
         run: python3 "$SCRIPT" publish --version "${{ github.ref_name }}" --strict
 
   # ─── Destination 2: KylinMask-SDK Releases (external) ─────────────────────
   publish-sdk-repo:
     name: Release on KylinMask-SDK
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
     needs: [build-libs, package-bindings, package-apple]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
       SDK_REPO: KylinLabAI/KylinMask-SDK
     steps:
+      # Job-level assertion at the point of no return: the `if:` above already
+      # excludes `-rc`, and this makes a future edit of it fail LOUDLY here instead
+      # of creating an official KylinMask-SDK release from a pre-release tag.
+      - name: Refuse a pre-release tag (no official release for an -rcN)
+        run: |
+          case "${{ github.ref_name }}" in
+            *-rc[0-9]*)
+              echo "::error::tag ${{ github.ref_name }} is a pre-release — the ci track owns it (KylinArtifacts only); no KylinMask-SDK release is created."
+              exit 1;;
+          esac
+          echo "OK official tag ${{ github.ref_name }}"
       - uses: actions/download-artifact@v4
         with:
+          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-*
           merge-multiple: true
           path: build/dist/
       - name: Drop builder-only transport inputs
@@ -374,7 +423,7 @@ jobs:
   # ─── Mirror the SDK release to Gitee ──────────────────────────────────────
   mirror-gitee:
     name: Mirror to Gitee (KylinMask-SDK)
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
     needs: publish-sdk-repo
     runs-on: ubuntu-latest
     env:
@@ -384,6 +433,14 @@ jobs:
       GITEE_REPO: KylinMask-SDK
       GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
     steps:
+      - name: Refuse a pre-release tag (no Gitee mirror for an -rcN)
+        run: |
+          case "${{ github.ref_name }}" in
+            *-rc[0-9]*)
+              echo "::error::tag ${{ github.ref_name }} is a pre-release — the ci track owns it (KylinArtifacts only); nothing is mirrored to Gitee."
+              exit 1;;
+          esac
+          echo "OK official tag ${{ github.ref_name }}"
       - name: Check if the Gitee release already exists
         id: mirror-check
         run: |

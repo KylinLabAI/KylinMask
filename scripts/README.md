@@ -28,10 +28,18 @@ Recommended path: `scripts/build.py` (the ONLY accepted filename — Engine §2 
 
 #### `--version` manifest resolution (ScriptContract §3.3)
 
-With `--version` omitted the script probes the repo's **own** package manifests in this order and
-takes the first compliant, `v`-normalized hit — `kylinartifacts.json`, `package.json`, `Cargo.toml`,
-`pyproject.toml`, `pubspec.yaml`, `build.gradle(.kts)`, `pom.xml`, `*.csproj`. None available →
-**hard failure** (never a silent `dev`).
+With `--version` omitted the script probes, in order and taking the first compliant,
+`v`-normalized hit:
+
+1. the repo's **own package manifests** — `kylinartifacts.json`, `package.json`, `Cargo.toml`,
+   `pyproject.toml`, `pubspec.yaml`, `build.gradle(.kts)`, `pom.xml`, `*.csproj` (this repo:
+   `Cargo.toml` → `0.1.0`);
+2. the repo's **plain version files** — `VERSION`, `version.txt`, `kylinmask.version`,
+   `kylinmask_*.version`;
+3. the repo's **own newest `v*` git tag** (`git tag --list 'v*' --sort=-v:refname`) — a last
+   resort for a language that ships no version manifest at all (a Go CLI has no version field).
+
+None available → **hard failure** (never a silent `dev`).
 
 #### Lock files (reproducible installs)
 
@@ -52,6 +60,29 @@ itself (`-rcN` ⇒ `non-official`) so callers never pass it (Engine §4.4). It p
 KylinArtifacts CLI is resolved from env `KYLINARTIFACTS_DIR`, else `$KYLIN_OPC_DIR/KylinArtifacts`
 — it is **not** a package-manager install. Missing CLI or missing assets ⇒ **hard failure**
 (an unfilled publish must never report green).
+
+`build.py publish` is the **single** publish entry point (ScriptContract §6.4: the
+release-type derivation exists in exactly one place). The retired private previewer
+`scripts/publish.py` and the `local.py publish` forwarder were removed for that reason;
+their only unique capability is now an option **of this subcommand**:
+
+```bash
+python3 scripts/build.py publish --version v0.1.0-rc2 --strict            # real publish
+python3 scripts/build.py publish --version v0.1.0-rc2 --strict --dry-run  # build + pack, print the command, no upload
+```
+
+`--dry-run` still builds and packages (so the printed command is the real one) and skips only
+the upload. `--skip-build` is gone on purpose: it was a second way to say "use what is already
+staged", and `publish` already detects this version's assets in `build/dist/` and skips the
+rebuild itself.
+
+**Recorded decision — the `c++` token has no store slot.** The store's slot grammar is
+`any` or `[a-z0-9]+(-[a-z0-9]+)*`, which cannot express `c++` (the `+`). The header-only C++
+wrapper therefore ships **inside the native core tarballs** (`include/kylinmask.hpp`) and is
+never published as a `-c++-any` asset; `publish` says so loudly at run time, and no synonym
+slot (`cpp-any`) is ever invented. (`arkts` is likewise absent from `LANGS`: this repo ships no
+ArkTS wrapper — ArkTS is not TS and needs its own NAPI core — so it is an explicit
+out-of-scope decision, not a silent omission.)
 
 ### `--strict` two-tier semantics (ScriptContract §3.4)
 

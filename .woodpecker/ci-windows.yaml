@@ -68,14 +68,16 @@ steps:
       # there into the hub's build/dist/, which publish reads). The child shell keeps the
       # appended per-command guard from aborting on rmdir's exit code.
       - cmd /c "if exist build\dist rmdir /s /q build\dist & exit /b 0"
-      # smoke + conformance for every language this agent hosts
-      - python scripts/build.py test --lang rust,cpp,python --version "%TAG%" --strict
-      - python scripts/build.py build --platform windows-x64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
-      - python scripts/build.py package --platform windows-x64 --version "%TAG%" --allow-cross --strict
+      # smoke + conformance for the toolchains this agent's Windows-side matrix needs
+      # (rust/cpp/python). The other wrappers are host-bound: `go`/`dart`/`node` are
+      # exercised on the macOS builder, and both JVM modules there too (see below).
+      - python %SCRIPT% test --lang rust,cpp,python --version "%TAG%" --strict
+      - python %SCRIPT% build --platform windows-x64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
+      - python %SCRIPT% package --platform windows-x64 --version "%TAG%" --allow-cross --strict
       # OHOS (arm64) is cross-built on the windows agent (DevEco OHOS SDK; the
       # rust aarch64-unknown-linux-ohos target is provisioned on the agent)
-      - python scripts/build.py build --platform ohos-arm64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
-      - python scripts/build.py package --platform ohos-arm64 --version "%TAG%" --allow-cross --strict
+      - python %SCRIPT% build --platform ohos-arm64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
+      - python %SCRIPT% package --platform ohos-arm64 --version "%TAG%" --allow-cross --strict
       # Linux (x64) is built HERE, inside WSL2 — a real Linux environment, so it is a NATIVE
       # build (no cross linker). Two agent-side facts make it work:
       #   1) the distro must carry the toolchain — this Ubuntu originally had only python3 (no
@@ -86,11 +88,11 @@ steps:
       #      reaches it through /mnt/c. Pointing CARGO_HOME at it makes the Linux build need no
       #      downloads at all (verified: `cargo fetch --locked` finds nothing to fetch).
       # `wsl --cd "%CD%"` pins WSL's cwd to the Windows checkout (no hardcoded /mnt path); %TAG%
-      # is expanded by cmd before WSL sees it. --lang is mandatory: build.py defaults to `all`,
-      # and --strict would fail on probes missing inside WSL.
-      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 scripts/build.py test --lang rust,cpp,python --version %TAG% --strict"
-      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 scripts/build.py build --platform linux-x64 --lang rust,cpp,python --version %TAG% --allow-cross --strict"
-      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 scripts/build.py package --platform linux-x64 --version %TAG% --allow-cross --strict"
+      # and %SCRIPT% are expanded by cmd before WSL sees them. --lang is mandatory: build.py
+      # defaults to `all`, and --strict would fail on probes missing inside WSL.
+      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% test --lang rust,cpp,python --version %TAG% --strict"
+      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% build --platform linux-x64 --lang rust,cpp,python --version %TAG% --allow-cross --strict"
+      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% package --platform linux-x64 --version %TAG% --allow-cross --strict"
       # NOTE: the `java` / `kotlin` JVM wrappers are NOT built here — this host has no `gradle`
       # launcher on PATH and the repo ships no `gradlew`, so scripts/local.py cannot resolve one
       # (it checks wrappers/<module>/gradlew first, then PATH). They are platform-independent
@@ -107,8 +109,10 @@ steps:
       # backslash, which cmd resolves as DRIVE-RELATIVE: robocopy "succeeds" into
       # `C:\192.168.3.158\artifacts\<owner>-<repo>\<n>\windows\dist`, windows/dist never
       # reaches the share and the hub (correctly) refuses to publish. `%BS%%BS%` contains no
-      # backslash characters in the source at all, so nothing can eat it. (`$$` -> `$` is the
-      # same rule, which is why `$${...}` is the working escape elsewhere in these files.)
+      # backslash characters in the source at all, so nothing can eat it. The same pass
+      # collapses a DOUBLED DOLLAR SIGN to one (never write the bare pair in prose: it is
+      # rewritten before YAML parsing, so the sentence would contradict itself), which is
+      # why the doubled form inside a plain name is the working escape elsewhere here.
       # robocopy exit codes 0-7 are success (1 = files copied); only >= 8 is a real error.
       # Every tolerated line is wrapped in a child shell: the local backend appends
       # `if not %ERRORLEVEL% == 0 exit %ERRORLEVEL%` after EVERY command of a `cmd` step, so a

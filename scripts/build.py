@@ -167,6 +167,10 @@ MANIFEST_VERSION_FILES = (
     "pubspec.yaml", "build.gradle", "build.gradle.kts", "pom.xml",
 )
 
+# ScriptContract §3.3, second tier: a repo may ship its version in a plain one-line
+# file instead of a language manifest. Probed after the manifests, before the git tag.
+PLAIN_VERSION_FILES = ("VERSION", "version.txt", PRODUCT + ".version")
+
 # Per-manifest extraction patterns, tried in order (the first match wins).
 VERSION_PATTERNS = (
     (re.compile(r'"(?:version|VERSION)"\s*:\s*"([^"]+)"'), 1),         # json: package.json / kylinartifacts.json
@@ -376,18 +380,89 @@ def read_manifest_version():
     return ""
 
 
+def normalize_version(value):
+    """`v`-normalize a raw manifest / version-file string, or '' when non-compliant."""
+    value = (value or "").strip()
+    if not value:
+        return ""
+    if not value.startswith("v"):
+        value = "v" + value
+    return value if VERSION_RE.match(value) else ""
+
+
+def read_plain_version_file():
+    """ScriptContract §3.3, second tier: the repo's own plain version files.
+
+    A language that ships no version manifest at all (e.g. a Go CLI — `go.mod` has
+    no version field) still needs a resolvable version, so the one-line version
+    files are probed after the manifests. Returns '' when none is usable.
+    """
+    candidates = list(PLAIN_VERSION_FILES) + sorted(
+        path.name for path in REPO_ROOT.glob(PRODUCT + "_*.version"))
+    for name in candidates:
+        path = REPO_ROOT / name
+        if not path.is_file():
+            continue
+        try:
+            raw = path.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        # a one-line file: first non-empty line, then the first token of it — so
+        # `1.2.3`, `1.2.3  # bumped`, `version = 1.2.3` and `VERSION: v1.2.3` all work
+        raw = next((line.strip() for line in raw.splitlines() if line.strip()), "")
+        for sep in ("=", ":"):
+            if sep in raw:
+                raw = raw.split(sep, 1)[1]
+        raw = raw.split("#", 1)[0].strip()
+        value = normalize_version(raw.split()[0] if raw.split() else "")
+        if value:
+            log("  version %s (from %s)" % (value, name))
+            return value
+    return ""
+
+
+def read_git_version_tag():
+    """ScriptContract §3.3, third tier: the repo's own newest `v*` git tag.
+
+    Only a last resort — it exists because some languages ship no version manifest
+    at all, not as a convenience. Returns '' when git is unavailable, the tree is
+    not a checkout, or no compliant tag exists (the caller still fails loudly).
+    """
+    if shutil.which("git") is None:
+        return ""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "tag", "--list", "v*", "--sort=-v:refname"],
+            capture_output=True, text=True, check=False)
+    except OSError:
+        return ""
+    for line in (out.stdout or "").splitlines():
+        value = normalize_version(line)
+        if value:
+            log("  version %s (from `git tag`)" % value)
+            return value
+    return ""
+
+
 def resolve_version(version_arg):
-    """ScriptContract §2.4 / §3.3: when omitted, read the repo package manifest; the fallback must never return 'dev'."""
+    """ScriptContract §2.4 / §3.3: `--version` -> repo package manifest -> plain
+    version file -> the repo's own newest `v*` tag -> loud failure.
+
+    The chain must never dead-end on a missing manifest and must never fall back
+    to a silent `dev`.
+    """
     if version_arg:
         if not VERSION_RE.match(version_arg):
             fail(r"invalid --version '%s' (must be v\d+(\.\d+)*(-rc\d+)?; see Engine quick-reference)" % version_arg)
         return version_arg
-    value = read_manifest_version()
+    value = read_manifest_version() or read_plain_version_file() or read_git_version_tag()
     if value:
         return value
-    fail("--version, when omitted, must be resolvable from the repo package manifest "
-         "(ScriptContract §3.3; a 'dev' fallback is an anti-pattern). Probed: "
-         + ", ".join(MANIFEST_VERSION_FILES) + ", *.csproj")
+    fail("--version, when omitted, must be resolvable from the repo (ScriptContract "
+         "§3.3; a 'dev' fallback is an anti-pattern). Probed: "
+         + ", ".join(MANIFEST_VERSION_FILES) + ", *.csproj, "
+         + ", ".join(PLAIN_VERSION_FILES) + ", " + PRODUCT + "_*.version, "
+         "then the repo's own `v*` git tags")
 
 
 def build_dir(platform_slug, config):
@@ -811,12 +886,31 @@ def cmd_publish(args):
 
     # A publish that cannot reach the store MUST fail loudly. An unfilled
     # placeholder that exits 0 would publish nothing while CI reports green.
+    # `--dry-run` is a pure PREVIEW, so it is the one case that must still work on a
+    # machine with no store checkout at all: the derived command is printed against a
+    # placeholder instead of hard-failing (the retired scripts/publish.py previewer
+    # had the same property).
+    dry_run = getattr(args, "dry_run", False)
     ka_dir, kyart = kyart_cli()
     if kyart is None:
-        fail("KylinArtifacts CLI (scripts/kyart.py) not found — set KYLINARTIFACTS_DIR "
-             "(or KYLIN_OPC_DIR) to the central-store checkout. `kyart` is not a "
-             "package-manager install (Engine term mapping table).")
+        if not dry_run:
+            fail("KylinArtifacts CLI (scripts/kyart.py) not found — set KYLINARTIFACTS_DIR "
+                 "(or KYLIN_OPC_DIR) to the central-store checkout. `kyart` is not a "
+                 "package-manager install (Engine term mapping table).")
+        log("  note: no KylinArtifacts checkout resolved — --dry-run previews the command anyway")
+    ka_arg = str(ka_dir) if ka_dir else "<KYLINARTIFACTS_DIR>"
+    cli_arg = str(kyart) if kyart else "<KYLINARTIFACTS_DIR>/scripts/kyart.py"
 
+    # Recorded decision (PackageConfig §2.2 / §4): the store's slot grammar
+    # (`any` | `[a-z0-9]+(-[a-z0-9]+)*`) cannot express the `c++` asset token, so the
+    # C++ wrapper ships INSIDE the native core tarball (`include/kylinmask.hpp`) and
+    # has no `-c++-any` slot. A synonym slot (`cpp-any`) is never invented, and the
+    # gap is stated loudly here instead of being silently skipped.
+    log("  note: no `c++` binding asset — the header-only C++ wrapper ships inside the "
+        "native core tarballs (the store slot grammar cannot express `c++`; see "
+        "scripts/README.md)")
+    if dry_run:
+        log("  dry-run: nothing is uploaded; the publish commands are printed below")
     for asset in assets:
         # <product>-<version>-<platform>.<ext> → strip the product/version prefix
         # and the (compound) extension to recover the platform slug; the store
@@ -824,16 +918,22 @@ def cmd_publish(args):
         platform_slug = split_ext(asset.name)[0][len(prefix):]
         if not platform_slug:
             fail("cannot derive --platform from '%s' (expected <product>-<version>-<platform>.<ext>)" % asset.name)
-        log("::group::%s (%s)" % (asset.name, platform_slug))
         # --release-type is attached HERE, never by the caller (Engine §4.4).
-        run([sys.executable, str(kyart), "publish",
-             "--kylinartifacts-dir", str(ka_dir),
-             "--product", PRODUCT,
-             "--version", version,
-             "--platform", platform_slug,
-             "--file", str(asset),
-             "--release-type", release_type])
+        cmd = [sys.executable, cli_arg, "publish",
+               "--kylinartifacts-dir", ka_arg,
+               "--product", PRODUCT,
+               "--version", version,
+               "--platform", platform_slug,
+               "--file", str(asset),
+               "--release-type", release_type]
+        if dry_run:
+            log("  would run: " + " ".join(cmd))
+            continue
+        log("::group::%s (%s)" % (asset.name, platform_slug))
+        run(cmd)
         log("::endgroup::")
+    if dry_run:
+        log("  dry-run complete: %d asset(s), no upload performed" % len(assets))
     return 0
 
 
@@ -873,6 +973,13 @@ def main():
     add_common(p_package)
     p_publish = subparsers.add_parser("publish", help="build + publish (ScriptContract §2.5)")
     add_common(p_publish)
+    # An option OF the publish subcommand (never a new top-level flag): preview the
+    # derived publish commands on the single release-type/kyart code path without
+    # uploading. Replaces the retired private `scripts/publish.py` previewer, so the
+    # release-type derivation stays in exactly one place (ScriptContract §6.4).
+    p_publish.add_argument("--dry-run", action="store_true",
+                           help="build + package, then print the derived KylinArtifacts "
+                                "publish command(s) WITHOUT uploading")
 
     args = parser.parse_args()
     if not args.command:

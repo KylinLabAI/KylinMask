@@ -63,13 +63,13 @@ steps:
       # there into the hub's build/dist/, which the public Release upload globs). The child
       # shell keeps the appended per-command guard from aborting on rmdir's exit code.
       - cmd /c "if exist build\dist rmdir /s /q build\dist & exit /b 0"
-      - python scripts/build.py test --lang rust,cpp,python --version "%TAG%" --strict
-      - python scripts/build.py build --platform windows-x64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
-      - python scripts/build.py package --platform windows-x64 --version "%TAG%" --allow-cross --strict
+      - python %SCRIPT% test --lang rust,cpp,python --version "%TAG%" --strict
+      - python %SCRIPT% build --platform windows-x64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
+      - python %SCRIPT% package --platform windows-x64 --version "%TAG%" --allow-cross --strict
       # OHOS (arm64) is cross-built on the windows agent (DevEco OHOS SDK; the
       # rust aarch64-unknown-linux-ohos target is provisioned on the agent)
-      - python scripts/build.py build --platform ohos-arm64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
-      - python scripts/build.py package --platform ohos-arm64 --version "%TAG%" --allow-cross --strict
+      - python %SCRIPT% build --platform ohos-arm64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
+      - python %SCRIPT% package --platform ohos-arm64 --version "%TAG%" --allow-cross --strict
       # Linux (x64) is built on THIS Windows agent THROUGH WSL2 (a native Linux
       # environment — no cross linker). `wsl --cd "%CD%"` pins WSL's working directory to
       # the Windows checkout (so no /mnt path has to be hardcoded); %TAG% is expanded by
@@ -80,9 +80,9 @@ steps:
       # is already populated by the steps above and WSL reaches it through /mnt/c — pointing
       # CARGO_HOME at it makes the Linux build need no downloads at all (verified once with
       # `cargo fetch --locked` finding nothing to fetch).
-      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 scripts/build.py test --lang rust,cpp,python --version %TAG% --strict"
-      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 scripts/build.py build --platform linux-x64 --lang rust,cpp,python --version %TAG% --allow-cross --strict"
-      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 scripts/build.py package --platform linux-x64 --version %TAG% --allow-cross --strict"
+      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% test --lang rust,cpp,python --version %TAG% --strict"
+      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% build --platform linux-x64 --lang rust,cpp,python --version %TAG% --allow-cross --strict"
+      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% package --platform linux-x64 --version %TAG% --allow-cross --strict"
       # NO JVM wrapper is built here: `java` and `kotlin` are both Gradle modules and this
       # agent has no `gradle` on PATH (JDK 21 only) while the repo ships no gradlew, so
       # scripts/local.py cannot resolve a wrapper launcher. release-macos.yaml builds both
@@ -98,8 +98,10 @@ steps:
       # backslash, which cmd resolves as DRIVE-RELATIVE: robocopy "succeeds" into
       # `C:\192.168.3.158\artifacts\<owner>-<repo>\<n>\windows\dist`, windows/dist never
       # reaches the share and the hub (correctly) refuses to publish. `%BS%%BS%` contains no
-      # backslash characters in the source at all, so nothing can eat it. (`$$` -> `$` is the
-      # same rule, which is why `$${...}` is the working escape elsewhere in these files.)
+      # backslash characters in the source at all, so nothing can eat it. The same pass
+      # collapses a DOUBLED DOLLAR SIGN to one (never write the bare pair in prose: it is
+      # rewritten before YAML parsing, so the sentence would contradict itself), which is
+      # why the doubled form inside a plain name is the working escape elsewhere here.
       # robocopy exit codes 0-7 are success (1 = files copied); only >= 8 is a real error.
       # Every tolerated line is wrapped in a child shell: the local backend appends
       # `if not %ERRORLEVEL% == 0 exit %ERRORLEVEL%` after EVERY command of a `cmd` step, so a

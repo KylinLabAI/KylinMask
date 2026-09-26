@@ -7,7 +7,6 @@ ONE wrapper for ALL platforms × ALL languages. Used by BOTH:
         python scripts/local.py build            # host platform, core + 9 wrappers
         python scripts/local.py test             # per-language smoke + conformance
         python scripts/local.py clean            # wipe build/<p>/<c>/stage + build/dist (keep cargo cache)
-        python scripts/local.py publish          # forward to scripts/publish.py
 
   * CI (ci.yml `bindings`, release.yml `build-libs`) — the workflow YAML is a thin
     orchestrator that DELEGATES the actual per-language build to this script, so
@@ -626,11 +625,6 @@ def cmd_package(args):
     print(f"==> packaged {tgz.name} (in {OUT_DIR})")
 
 
-def cmd_publish(extra):
-    print("==> publish -> scripts/publish.py (native kylinmask to KylinArtifacts)")
-    run([sys.executable, str(REPO_ROOT / "scripts" / "publish.py"), *extra])
-
-
 def main():
     p = argparse.ArgumentParser(
         description="KylinMask shared build/test/package engine (all platforms × all languages).")
@@ -664,10 +658,6 @@ def main():
                          "in CI (e.g. v0.1.0-rc1); default: v<Cargo.toml version>")
     pp.set_defaults(func=cmd_package)
 
-    pu = sub.add_parser("publish", help="forward to scripts/publish.py (KylinArtifacts)")
-    pu.add_argument("rest", nargs=argparse.REMAINDER,
-                    help="extra args forwarded to scripts/publish.py")
-    pu.set_defaults(func=lambda a: cmd_publish(a.rest))
 
     args = p.parse_args()
     args.func(args)

@@ -466,10 +466,20 @@ class Packer:
         packed = OUT / f"kylinlab-kylinmask-{read_version()}.tgz"
         if not packed.is_file():
             # npm flattens the scope: @kylinlab/kylinmask -> kylinlab-kylinmask;
-            # fall back to a glob in case the naming differs.
-            cands = sorted(OUT.glob("kylinlab-*kylinmask-*.tgz"))
+            # fall back to a glob in case the naming differs. The glob is SCOPED to
+            # THIS version's number on purpose: build/dist/ survives every clean tier
+            # below `clean:all`, so an unscoped match could silently adopt a stale
+            # tarball left by an earlier version and rename it to THIS version's asset.
+            # Both the manifest version (which names the npm tarball) and the tag's
+            # numeric core (the version this run publishes) are accepted, so a policy
+            # drift between Cargo.toml and wrappers/node/package.json still resolves.
+            wanted = {read_version(), self.version.lstrip("v"),
+                      self.version.lstrip("v").split("-")[0]}
+            cands = sorted(p for p in OUT.glob("kylinlab-*kylinmask-*.tgz")
+                           if any(v and v in p.name for v in wanted))
             if not cands:
-                return self.skip("node", "npm pack produced no tarball")
+                return self.skip("node", "npm pack produced no tarball for "
+                                         f"version {read_version()}")
             packed = cands[0]
         dest = self.asset_path("ts-any")
         shutil.move(str(packed), str(dest))
