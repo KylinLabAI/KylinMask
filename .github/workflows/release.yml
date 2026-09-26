@@ -85,13 +85,18 @@ jobs:
 
   # ─── Phase 1: build native libs per host (native assets only) ──────────────
   # Per-host policy (Engine §3.1 · github-ci): macOS builds the Apple set +
-  # android-arm64 via rustup cross targets; Ubuntu builds linux-x64 (the
-  # js-lite-any/wasm deliverable is assembled by package_bindings on the same
-  # runner — not a native tarball, so no wasm toolchain is needed here); Windows
-  # builds windows-x64 + ohos-arm64 (the script auto-installs the OHOS SDK).
+  # android-arm64; Ubuntu builds linux-x64 (the wasm deliverable — asset token `wasm-any` — is
+  # assembled by package_bindings on the same runner — not a native tarball, so
+  # no wasm toolchain is needed here); Windows builds windows-x64 + ohos-arm64.
   # Each host emits kylinmask-<tag>-<platform>.tar.gz (the native core asset).
   # Language-binding `-any` packages are assembled by dedicated packaging runners
   # in phase 2 so link-time bindings (go / swift) can bundle ALL platforms.
+  #
+  # The cross toolchains are PROVISIONED here, never assumed: the Android NDK and
+  # the OpenHarmony SDK are installed by dedicated steps and handed to the engine
+  # as ANDROID_NDK_ROOT / OHOS_SDK_ROOT. scripts/package.py resolves those anchors
+  # and hard-errors when a cross target has no toolchain — it never downloads an
+  # SDK itself.
   build-libs:
     name: Build native (${{ matrix.host }})
     if: github.ref_type == 'tag'
@@ -115,22 +120,90 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        if: runner.os == 'macOS'
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: wrappers/node/package-lock.json
+      - uses: actions/setup-java@v4
+        if: runner.os == 'macOS'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        if: runner.os == 'macOS'
+        with:
+          gradle-version: '8.10.1'
       - name: Add Apple cross targets (macOS host builds the whole Apple set)
         if: runner.os == 'macOS'
         run: rustup target add x86_64-apple-darwin aarch64-apple-darwin aarch64-apple-ios
-      - name: Package native assets (kylinmask-tag-<platform>.tar.gz)
+      # android-arm64 (macOS host): the tier-2 rustup target plus the NDK clang
+      # that scripts/package.py links with once ANDROID_NDK_ROOT is exported.
+      - name: Add the Android cross target (macOS host builds android-arm64)
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-linux-android
+      - name: Provision the Android NDK (macOS host)
+        if: runner.os == 'macOS'
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r27d
+          add-to-path: false
+      - name: Export the Android NDK anchor
+        if: runner.os == 'macOS'
+        shell: bash
+        run: echo "ANDROID_NDK_ROOT=${{ steps.setup-ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
+      # ohos-arm64 (Windows host): the tier-2 rustup target plus the OpenHarmony
+      # SDK. scripts/package.py hard-errors without OHOS_SDK_ROOT — it never
+      # downloads the SDK — so the SDK must be installed on the runner first.
+      - name: Add the OpenHarmony cross target (Windows host builds ohos-arm64)
+        if: runner.os == 'Windows'
+        run: rustup target add aarch64-unknown-linux-ohos
+      - name: Provision the OpenHarmony SDK (Windows host)
+        if: runner.os == 'Windows'
+        uses: openharmony-rs/setup-ohos-sdk@v1.0.0
+        id: setup-ohos
+        with:
+          version: "5.0.0"
+      - name: Export the OpenHarmony SDK anchor
+        if: runner.os == 'Windows'
+        shell: bash
+        # The action emits its path from a bash step; normalize it to a form
+        # Python's pathlib resolves on Windows (cygpath handles /d/a/..., D:\a\...
+        # and D:/a/... alike). scripts/package.py accepts either the SDK root or
+        # its `native/` subdirectory as OHOS_SDK_ROOT.
+        run: |
+          SDK="${{ steps.setup-ohos.outputs.ohos_sdk_native }}"
+          if command -v cygpath >/dev/null 2>&1; then SDK="$(cygpath -m "$SDK")"; fi
+          echo "OHOS_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+      - name: Build and package native assets (kylinmask-tag-<platform>.tar.gz)
         shell: bash
         run: |
           for p in ${{ matrix.platforms }}; do
+            python3 "$SCRIPT" build --platform "$p" --lang rust,cpp,python --version "$TAG" --allow-cross --strict
             python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross --strict
           done
+      - name: Build Node and JVM transport inputs on the builder
+        if: runner.os == 'macOS'
+        run: |
+          python3 "$SCRIPT" build --lang node,java,kotlin --version "$TAG" --strict
+      # swift can ONLY compile on macOS (Xcode), so this is where the Swift
+      # wrapper's build + test gate lives. Without it the XCFramework below is
+      # linked from prebuilt tarballs and a wrappers/swift compile error would
+      # still ship green.
+      - name: Build + test the Swift wrapper (script-owned)
+        if: runner.os == 'macOS'
+        run: |
+          python3 "$SCRIPT" build --lang swift --version "$TAG" --strict
+          python3 "$SCRIPT" test --lang swift --version "$TAG" --strict
       - name: Debug list artifacts
         shell: bash
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PRODUCT }}-native-${{ matrix.host }}
-          path: build/dist/${{ env.PRODUCT }}-*-*.tar.gz
+          path: build/dist/
           retention-days: 1
           if-no-files-found: error
 
@@ -155,11 +228,9 @@ jobs:
         with:
           merge-multiple: true
           path: build/dist/
-      - name: Install JDK for the java/kotlin jar packaging
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+      # JVM jars and the Node package tree are pre-built on the macOS builder and
+      # downloaded above. This aggregation job only copies/archives them; it does
+      # not install Gradle or compile those wrappers.
       - name: Install wasm toolchain (js-lite -> WASM over Rust core)
         run: |
           rustup target add wasm32-unknown-unknown
@@ -202,7 +273,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PRODUCT }}-bindings-apple
-          path: build/dist/${{ env.PRODUCT }}-swift-any.*
+          path: build/dist/${{ env.PRODUCT }}-*-swift-any.*
           retention-days: 1
           if-no-files-found: error
 
@@ -223,6 +294,8 @@ jobs:
         with:
           merge-multiple: true
           path: build/dist/
+      - name: Drop builder-only transport inputs
+        run: rm -rf build/dist/kylinmask-java.jar build/dist/kylinmask-kotlin.jar build/dist/kylinmask-node
       # `kyart` is NOT a package-manager install: it ships inside the
       # central-store checkout, which `publish` resolves via KYLINARTIFACTS_DIR
       # (Engine term mapping table). No wait_for_mirror loop here — publish.py
@@ -255,6 +328,8 @@ jobs:
         with:
           merge-multiple: true
           path: build/dist/
+      - name: Drop builder-only transport inputs
+        run: rm -rf build/dist/kylinmask-java.jar build/dist/kylinmask-kotlin.jar build/dist/kylinmask-node
 
       - name: Extract annotated tag message as release notes
         run: |

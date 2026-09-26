@@ -47,11 +47,21 @@ LANGS = ("rust", "cpp", "python", "go", "swift", "dart", "node", "js-lite", "jav
 # java|kotlin` ships the jar).
 BINDING_LANGS = ("python", "dart", "node", "js-lite", "java", "kotlin", "go", "swift")
 
-# OutputFolder §3.1: full set of platform slugs
+# Languages a CROSS-target `build` can produce: the native Rust core plus the two
+# wrappers that are pure source for the consumer (cpp = header-only, python =
+# ctypes). Every other wrapper compiles against the BUILD host's toolchain, so it
+# is host-bound and is built without `--platform` on its own host (Engine §3).
+CROSS_TARGET_LANGS = ("rust", "cpp", "python")
+
+# OutputFolder §3.1: full set of platform slugs — the whole addressable set, i.e.
+# the Engine §3 capability envelope plus the platform-independent label (`any`)
+# and the build-time-only slugs. `windows-arm64` is listed even though
+# POLICY_DISABLED refuses it, so that refusal is reported as a policy decision
+# rather than as an unknown slug.
 PLATFORM_SLUGS = (
     "any",
     "darwin-x64", "darwin-arm64",
-    "windows-x64",
+    "windows-x64", "windows-arm64",
     "linux-x64", "linux-arm64",
     "ios-arm64", "ios-sim-x64", "ios-sim-arm64",
     "android-arm64",
@@ -60,6 +70,11 @@ PLATFORM_SLUGS = (
 
 # Engine §3 "build-time vs publish-time": these slugs are used only for directories and the matrix, never in asset names
 BUILD_STAGE_ONLY = ("wasm32", "ios-sim-x64", "ios-sim-arm64")
+
+# Engine §3.1: technically inside the capability envelope, but DISABLED by org
+# policy — no environment policy ships them and the engine has no toolchain
+# wiring for them, so they are refused at ARGUMENT time (never selected).
+POLICY_DISABLED = ("linux-arm64", "windows-arm64")
 
 # Engine §3 — HOST CAPABILITY matrix (the technical envelope: what this build
 # host CAN cross-compile in principle). This is the *capability* envelope only.
@@ -97,11 +112,11 @@ HOST_MATRIX = {
 
 # Engine §3.1 — local dev policy. Optional config that narrows the build/package
 # scope during development. CI workflows encode their own policy in the matrix;
-# locally a developer opts in via this file so `package` / `publish` without an
-# explicit `--platform` use the policy subset for the current host instead of
-# only the host-native slug. The capability envelope (HOST_MATRIX) still gates
-# every slug. The file is gitignored; an example is committed as
-# configs/build.local.example.json.
+# locally a developer opts in via this file so `build` / `package` / `publish`
+# without an explicit `--platform` use the policy subset for the current host
+# instead of only the host-native slug. The capability envelope (HOST_MATRIX) and
+# the policy-disabled set (POLICY_DISABLED) still gate every slug. The file is
+# gitignored; an example is committed as configs/build.local.example.json.
 LOCAL_POLICY_PATH = REPO_ROOT / "configs" / "build.local.json"
 
 
@@ -127,6 +142,8 @@ CONFIGS = ("debug", "release", "relwithdebinfo", "minsizerel")
 WRAPPER_CACHES = (
     "wrappers/node/build",
     "wrappers/node/dist",
+    "wrappers/node/lib",
+    "wrappers/node/include",
     "wrappers/js-lite/lib/wasm",
     "wrappers/java/build",
     "wrappers/java/.gradle",
@@ -158,7 +175,10 @@ VERSION_PATTERNS = (
     (re.compile(r'<(?:Version|PackageVersion|version)>([^<]+)</'), 1),  # xml: pom.xml / *.csproj
 )
 
-# Executable names of each language's standard tools -- used only for "toolchain readiness" probing (ScriptContract §3.4)
+# Executable names of each language's standard tools -- used only for "toolchain readiness" probing (ScriptContract §3.4).
+# `node` / `js-lite` (node AND npm) and `java` / `kotlin` (a Gradle launcher) are
+# checked by their real requirement in toolchain_present(); a JDK alone cannot
+# build either JVM module, so `javac`/`kotlinc` must never satisfy those probes.
 LANG_TOOL_PROBES = {
     "rust": ("cargo",),
     "cpp": ("g++", "clang++", "cl"),
@@ -166,10 +186,6 @@ LANG_TOOL_PROBES = {
     "go": ("go",),
     "swift": ("swift",),
     "dart": ("dart", "flutter"),
-    "node": ("node", "npm"),
-    "js-lite": ("node", "npm"),
-    "java": ("gradle", "gradlew", "javac", "mvn"),
-    "kotlin": ("gradle", "gradlew", "kotlinc"),
 }
 
 ENVVAR = PRODUCT.upper().replace("-", "_") + "_LIB"
@@ -194,14 +210,14 @@ def host_key():
 
 
 def host_native():
-    """Host native target. arch is explicitly pinned, never inferred from the runner (ScriptContract §6.2)."""
-    key = host_key()
-    if key == "darwin":
-        arch = "arm64" if platform_mod.machine().lower() in ("arm64", "aarch64") else "x64"
-        return "darwin-" + arch
-    if key == "windows":
-        return "windows-x64"
-    return "linux-x64"
+    """Host native target. arch is explicitly pinned, never inferred from the runner (ScriptContract §6.2).
+
+    MUST stay identical to scripts/local.py:_host_platform(); the slug this
+    returns is forwarded there as `--platform`, so a divergence (e.g. this side
+    hardcoding x64 on an arm64 Linux host) would be refused as non-host-native.
+    """
+    arch = "arm64" if platform_mod.machine().lower() in ("arm64", "aarch64") else "x64"
+    return host_key() + "-" + arch
 
 
 def rmtree(path):
@@ -234,6 +250,11 @@ def run(cmd, cwd=None, check=True):
 
 
 def toolchain_present(lang):
+    if lang in ("node", "js-lite"):
+        return shutil.which("node") is not None and shutil.which("npm") is not None
+    if lang in ("java", "kotlin"):
+        module = REPO_ROOT / "wrappers" / lang
+        return (module / "gradlew").is_file() or shutil.which("gradle") is not None
     probes = LANG_TOOL_PROBES.get(lang, ())
     return any(shutil.which(tool) for tool in probes)
 
@@ -271,6 +292,15 @@ def resolve_platform(platform_arg, allow_cross):
     if platform_arg not in allowed:
         fail("host '%s' cannot build '%s' (matrix: Engine §3; --allow-cross also does not open targets outside the set)"
              % (host, platform_arg))
+    if platform_arg in POLICY_DISABLED and platform_arg != host_native():
+        # The capability envelope lists them, but no environment policy ships
+        # them and the engine has no toolchain wiring for them, so validate here
+        # at ARGUMENT time instead of failing deep inside a build. The host's own
+        # slug is exempt: on an arm64 Linux/Windows box that IS the native target,
+        # and refusing the explicitly pinned form while the implicit form works
+        # would be an inconsistency, not a policy.
+        fail("'%s' is disabled by org policy (Engine §3.1: it appears in no "
+             "environment policy and must not be selected)" % platform_arg)
     if platform_arg != host_native() and platform_arg not in BUILD_STAGE_ONLY:
         if not allow_cross:
             fail("'%s' is not a host-native target; must explicitly add --allow-cross (ScriptContract §3.2)" % platform_arg)
@@ -391,24 +421,25 @@ def assert_engine_config(config):
              "(OutputFolder §3.3)" % (config, config))
 
 
-def run_step(lang, phase):
-    """Per-language build/test — delegated to scripts/local.py.
+def run_step(langs, phase, platform_slug=None, allow_cross=False):
+    """Run one build/test phase through the repository's shared engine.
 
     All masking compute lives in core/; every wrapper is thin glue, so the
     per-language toolchain calls already implemented by local.py are reused
-    rather than re-authored here.
-
-    --platform / --config are deliberately NOT forwarded: local.py pins
-    CONFIG="release" and builds the host it runs on. Forwarding --platform would
-    make local.py reject exactly the --allow-cross targets this script approves
-    (Engine §3), so the contract is enforced up front by assert_engine_config()
-    instead of being silently ignored downstream.
+    rather than re-authored here. Build receives the validated target platform;
+    test intentionally exercises the host artifacts.
     """
-    if lang not in LANGS:
-        fail("unsupported --lang '%s' (declared: %s)" % (lang, ", ".join(LANGS)))
+    for lang in langs:
+        if lang not in LANGS:
+            fail("unsupported --lang '%s' (declared: %s)" % (lang, ", ".join(LANGS)))
     if phase not in ("build", "test"):
         fail("unknown phase '%s'" % phase)
-    run([sys.executable, str(ENGINE), phase, "--lang", lang], cwd=REPO_ROOT)
+    cmd = [sys.executable, str(ENGINE), phase, "--lang", *langs]
+    if phase == "build" and platform_slug:
+        cmd += ["--platform", platform_slug]
+        if allow_cross:
+            cmd.append("--allow-cross")
+    run(cmd, cwd=REPO_ROOT)
 
 
 # Compound extensions that must survive renaming (PackageConfig §2). Path.suffix
@@ -443,17 +474,104 @@ def assert_publishable_name(name, version):
                  "(Engine §3 'build-time vs publish-time')" % (name, slug))
 
 
+def target_platforms(args, allow_explicit_any=False):
+    """The native platform list for this invocation, resolved and authorized.
+
+    `package` and `build` MUST agree here — `package` only collects what `build`
+    produced (ScriptContract §2.4) — so both go through this ONE validator, and
+    a slug that names no native target is rejected identically by both. An
+    explicit `--platform` list and the local dev policy (configs/build.local.json)
+    are both honoured; the returned slugs are already within the host matrix and
+    already past the `--allow-cross` gate (resolve_platform is the only gate, and
+    a policy slug implies the cross switch per Engine §3.1), which is why the
+    engine is told `--allow-cross` for them instead of re-deriving the decision.
+
+    `allow_explicit_any` exists for `package` alone: `--platform any` there means
+    "do not package native tarballs, only assemble the bindings from whatever is
+    already staged", which is a legitimate instruction rather than a typo.
+    """
+    explicit = args.platform not in (None, "", "auto")
+    slugs = []
+    for slug in resolve_platforms(args.platform, args.allow_cross):
+        if slug == "any":
+            # `any` is a platform-independent label, never a build target
+            # (PackageConfig §2). An explicit request is a caller error for
+            # `build`; the dev policy may legitimately list it.
+            if explicit and not allow_explicit_any:
+                fail("--platform any is not a native build target for KylinMask "
+                     "(PackageConfig §2: `any` labels platform-independent assets)")
+            continue
+        if slug in BUILD_STAGE_ONLY:
+            # wasm32 / ios-sim-* have no native tarball (Engine §3 "build-time vs
+            # publish-time"): the js-lite / simulator deliverables come from
+            # package_bindings.py, so no native build/package step may be asked
+            # for them. An explicit request is a loud error, the policy-listed
+            # form is skipped (the committed example lists wasm32).
+            if explicit:
+                fail("'%s' is a build-time-only slug — it has no native target; "
+                     "build its deliverable with `scripts/package_bindings.py "
+                     "--lang js-lite`" % slug)
+            log("  skip build-time-only slug '%s' "
+                "(no native target; built by package_bindings.py)" % slug)
+            continue
+        slugs.append(slug)
+    return slugs
+
+
 def cmd_build(args):
     """ScriptContract §2.1: by default build only the host platform; artifacts land in build/<p>/<c>/."""
     assert_engine_config(args.config)
     langs = select_langs(args.lang, args.strict)
-    platform_slug = resolve_platform(args.platform, args.allow_cross)
-    root = ensure_layout(platform_slug, args.config)
-    log("build %s %s (%s)" % (PRODUCT, platform_slug, args.config))
-    for lang in langs:
-        run_step(lang, "build")
-    # after build, must print the local direct-connect environment variable hint (ScriptContract §2.1 / Consumption §3)
-    log("%s=%s" % (ENVVAR, root / "stage" / "lib"))
+    platforms = target_platforms(args)
+    if not platforms:
+        fail("nothing to build for --platform '%s' (Engine §3 matrix)" % args.platform)
+    if not langs:
+        # Every requested language was skipped by the toolchain probe. Outside CI
+        # that is the documented best-effort outcome (ScriptContract §3.4) — log
+        # it and stop, rather than reporting a failure CI would never see.
+        log("  nothing to build: every requested --lang was skipped (no toolchain)")
+        return 0
+    # `package` never skips an EXPLICIT `--platform`, so `build` must not either:
+    # the same argument would otherwise build "successfully" here and then fail in
+    # the immediately following `package` step.
+    explicit = args.platform not in (None, "", "auto")
+    built = False
+    for platform_slug in platforms:
+        root = ensure_layout(platform_slug, args.config)
+        cross = platform_slug != host_native()
+        # A cross target produces only the native core and the source-only cpp /
+        # python wrappers (Engine §3: every other wrapper is host-bound), so a
+        # host-bound language is dropped here instead of failing in the engine.
+        selected = [l for l in langs if not cross or l in CROSS_TARGET_LANGS]
+        dropped = [l for l in langs if cross and l not in CROSS_TARGET_LANGS]
+        if not selected:
+            if explicit:
+                fail("none of --lang %s can be produced for the cross target %s "
+                     "(only %s are; build the others on their own host without "
+                     "--platform)" % (",".join(langs), platform_slug,
+                                      ",".join(CROSS_TARGET_LANGS)))
+            # A local dev policy lists cross targets the caller may not care about
+            # (e.g. `--lang node`), so skip THIS platform loudly. The run still
+            # fails below when no platform produced anything, so a no-op can never
+            # look green.
+            log("  skip %s: none of --lang %s is producible for a cross target "
+                "(only %s are)" % (platform_slug, ",".join(dropped),
+                                   ",".join(CROSS_TARGET_LANGS)))
+            continue
+        log("build %s %s (%s)" % (PRODUCT, platform_slug, args.config))
+        if dropped:
+            log("  note: skipping the host-bound %s for the cross target %s "
+                "(build them on their own host with `build --lang %s` and no "
+                "--platform)" % (", ".join(dropped), platform_slug, ",".join(dropped)))
+        run_step(selected, "build", platform_slug, True)
+        # after build, must print the local direct-connect environment variable hint (ScriptContract §2.1 / Consumption §3)
+        log("%s=%s" % (ENVVAR, root / "stage" / "lib"))
+        built = True
+    if not built:
+        fail("nothing was built: none of --lang %s can be produced for %s "
+             "(a cross target only produces %s — build the others on their own "
+             "host without --platform)"
+             % (",".join(langs), ", ".join(platforms), ",".join(CROSS_TARGET_LANGS)))
     return 0
 
 
@@ -461,16 +579,26 @@ def cmd_test(args):
     """ScriptContract §2.2: per-language smoke + cross-language conformance (mandatory CI gate)."""
     assert_engine_config(args.config)
     langs = select_langs(args.lang, args.strict)
-    platform_slug = resolve_platform(args.platform, args.allow_cross)
-    ensure_layout(platform_slug, args.config)
-    log("test %s %s (%s)" % (PRODUCT, platform_slug, args.config))
-    for lang in langs:
-        run_step(lang, "test")
+    # Validate `--platform` through the SAME validator `build`/`package` use, so an
+    # explicit `any` / build-time-only slug is rejected identically instead of
+    # silently creating a bogus build/<slug>/ directory. Tests themselves always
+    # exercise the HOST artifacts (a wrapper can only load the lib it was built
+    # against), so the layout is the host's.
+    platforms = target_platforms(args)
+    if not platforms:
+        fail("nothing to test for --platform '%s' (Engine §3 matrix)" % args.platform)
+    host = host_native()
+    ensure_layout(host, args.config)
+    log("test %s on %s (%s; --platform resolved to %s)"
+        % (PRODUCT, host, args.config, ", ".join(platforms)))
+    if langs:
+        run_step(langs, "test")
     return 0
 
 
 def cmd_clean(args):
     """OutputFolder §6.2: graded; default / artifact / obj must never delete build/.cache."""
+    assert_engine_config(args.config)
     level = args.level or "default"
     if level not in ("default", "artifact", "obj", "cache", "all"):
         fail("unknown clean level '%s' (gradient: OutputFolder §6.2)" % level)
@@ -521,32 +649,40 @@ def cmd_package(args):
     contract staging root `build/dist/`, keeping the
     `<product>-<version>-[<language>-]<platform>.<ext>` naming intact.
     """
-    platform_slugs = resolve_platforms(args.platform, args.allow_cross)
+    assert_engine_config(args.config)
+    # ONE validator for `build` and `package` (see target_platforms): an explicit
+    # `any` is tolerated here because it means "assemble the bindings only".
+    platform_slugs = target_platforms(args, allow_explicit_any=True)
     version = resolve_version(args.version)
     DIST_ROOT.mkdir(parents=True, exist_ok=True)
-    log("package %s %s %s" % (PRODUCT, version, ", ".join(platform_slugs)))
+    log("package %s %s %s" % (PRODUCT, version, ", ".join(platform_slugs) or "(no native platform)"))
 
+    # A CROSS platform in the local dev policy is a "try this too", so it follows
+    # the SAME rule as `build`: one whose `build` produced nothing (a cross target
+    # with no producible language, e.g. the policy list plus `--lang node`) is
+    # skipped here too, instead of failing a run whose `build` already succeeded.
+    # The host-native platform is never skipped and an EXPLICIT `--platform` is
+    # never skipped: `build` cannot skip either, so a missing stage there is a real
+    # failure (the engine reports "run scripts/build.py build first") and skipping
+    # it would let `package` exit 0 with that platform's asset missing.
+    explicit = args.platform not in (None, "", "auto")
+    packaged = []
     for platform_slug in platform_slugs:
-        if platform_slug == "any":
-            # `any` is a platform-INDEPENDENT label (PackageConfig §2), not a
-            # build target — there is no native tarball to produce for it.
-            continue
-        if platform_slug in BUILD_STAGE_ONLY:
-            # `wasm32` / `ios-sim-*` are BUILD-TIME-ONLY slugs: they have no native
-            # tarball asset (the contract forbids them in asset names), and their
-            # deliverable (js-lite-any / simulator slices) is produced by
-            # `package_bindings.py`, never by the native `local.py package` step.
-            # A dev who lists them in configs/build.local.json is routed here and
-            # skipped rather than failing the whole `package`/`publish`.
-            log("  skip build-time-only slug '%s' "
-                "(no native tarball; build js-lite-any via "
-                "package_bindings.py --lang js-lite)" % platform_slug)
+        header = build_dir(platform_slug, args.config) / "stage" / "include" / "kylinmask.h"
+        if not explicit and platform_slug != host_native() and not header.is_file():
+            log("  skip %s: no staged build output (its `build` produced nothing)"
+                % platform_slug)
             continue
         cmd = [sys.executable, str(ENGINE), "package",
                "--platform", platform_slug, "--version", version]
-        if args.allow_cross:
+        # resolve_platforms() already gate-checked this slug against the host
+        # matrix, and a local-policy slug implies --allow-cross (Engine §3.1), so
+        # reaching here with a non-host-native slug means the cross switch is
+        # authorized — forward it, or the engine's own host check would refuse it.
+        if args.allow_cross or platform_slug != host_native():
             cmd.append("--allow-cross")
         run(cmd, cwd=REPO_ROOT)
+        packaged.append(platform_slug)
 
     # Language bindings are a per-host subset (swift needs macOS, java/kotlin
     # needs a JDK). CI passes them from its matrix; with the default `--lang
@@ -557,7 +693,10 @@ def cmd_package(args):
             if lang not in BINDING_LANGS:
                 fail("unknown binding --lang '%s' (languages with a binding "
                      "asset: %s)" % (lang, ", ".join(BINDING_LANGS)))
-        concrete = [p for p in platform_slugs if p != "any"]
+        # target_platforms() has already dropped `any` / build-time-only slugs, and
+        # the loop above dropped any policy slug that produced no build output, so
+        # every remaining slug is concrete AND has a native tarball behind it.
+        concrete = list(packaged)
         # go / swift are LINK-TIME: they embed a per-platform native lib, so they
         # need a concrete slug. Historically `package_bindings.py` fell back to a
         # hard-coded platform set; it now AUTO-DISCOVERS every native tarball
@@ -628,18 +767,34 @@ def kyart_cli():
 
 def cmd_publish(args):
     """ScriptContract §2.5: build + package → artifact CLI publish (the only step that necessarily touches the network)."""
+    assert_engine_config(args.config)
     if any(token.startswith("--release-type") for token in sys.argv[1:]):
         fail("--release-type is mechanically derived from -rcN and then appended by this script; callers never pass it (Engine §4.4)")
-    # When assets are already staged in build/dist/ (e.g. downloaded from a build
-    # matrix by the CI workflow), publish them directly and do NOT rebuild: a
-    # rebuild would target the host platform and ignore the staged multi-platform
-    # assets (ScriptContract §2.5 / app-ci-workflow-creator B.4b publish pattern).
-    if DIST_ROOT.is_dir() and any(DIST_ROOT.iterdir()):
-        log("  build/dist already populated — publishing staged assets (no rebuild)")
+    version = resolve_version(args.version)
+    prefix = PRODUCT + "-" + version + "-"
+    # When this version's assets are already staged in build/dist/ (e.g. downloaded
+    # from a build matrix by CI), publish them directly and do not rebuild. Assets
+    # from another version must not suppress the required build/package path.
+    staged = (DIST_ROOT.is_dir() and any(
+        item.is_file() and item.name.startswith(prefix)
+        and not item.name.endswith(".sha256")
+        for item in DIST_ROOT.iterdir()))
+    if staged:
+        log("  build/dist already holds this version — publishing staged assets (no rebuild)")
     else:
         cmd_build(args)
-        cmd_package(args)
-    version = resolve_version(args.version)
+        # `--lang` means "which languages to BUILD" (any of ScriptContract §3.1),
+        # while `package`'s `--lang` means "which BINDING assets to assemble" — a
+        # build-only language (rust/cpp) has no binding asset, so translate instead
+        # of forwarding the raw value (which package would reject as unknown).
+        pkg_args = argparse.Namespace(**vars(args))
+        if args.lang not in (None, "", "all"):
+            wanted = [item.strip() for item in args.lang.split(",") if item.strip()]
+            bindings = [l for l in wanted if l in BINDING_LANGS]
+            # an empty intersection = native tarballs only, which is exactly what
+            # package's `all` selects (it never adds a binding implicitly)
+            pkg_args.lang = ",".join(bindings) if bindings else "all"
+        cmd_package(pkg_args)
     # PackageConfig §8: this exact derivation is the single implementation — it
     # must not be a `"-rc" in version` substring check, and the caller never
     # passes --release-type itself (Engine §4.4).
@@ -647,7 +802,6 @@ def cmd_publish(args):
     log("publish %s %s -> KylinArtifacts (release-type=%s, mechanically derived from the version suffix)"
         % (PRODUCT, version, release_type))
 
-    prefix = PRODUCT + "-" + version + "-"
     assets = sorted(
         item for item in DIST_ROOT.iterdir()
         if item.is_file() and item.name.startswith(prefix) and not item.name.endswith(".sha256"))
@@ -688,7 +842,9 @@ def add_common(parser):
     parser.add_argument("--lang", default="all",
                         help="language subset (full value set: ScriptContract §3.1), default all")
     parser.add_argument("--platform", default="auto",
-                        help="target platform slug; default host-native (Engine §3 matrix)")
+                        help="target platform slug, or a comma-separated list for "
+                             "build/package; default host-native, or the local dev "
+                             "policy in configs/build.local.json (Engine §3 matrix)")
     parser.add_argument("--version", default="",
                         help="exact v-prefixed version, strictly consistent with the source tag; when omitted, read the package manifest")
     parser.add_argument("--strict", action="store_true",

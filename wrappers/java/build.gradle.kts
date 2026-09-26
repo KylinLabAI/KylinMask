@@ -1,3 +1,5 @@
+import org.gradle.api.artifacts.dsl.LockMode
+
 // KylinMask — Java SDK build (server integration).
 //
 // Pure-Java JNA binding over the C-ABI core (wrappers/java/src/main/java). No
@@ -14,6 +16,11 @@ plugins {
 
 repositories {
     mavenCentral()
+}
+
+dependencyLocking {
+    lockAllConfigurations()
+    lockMode.set(LockMode.STRICT)
 }
 
 dependencies {

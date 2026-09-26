@@ -175,8 +175,9 @@ Artifacts are in `build/<platform>/release/` — `libkylinmask.{so,dylib,dll}`,
 root; a repo-root `target/` is a forbidden second artifact root. Output outside
 `build/` is limited to gitignored toolchain directories that `clean` removes:
 npm-package artifacts (`wrappers/node/build/`, `wrappers/node/dist/`,
-`wrappers/js-lite/lib/wasm/`) and tool metadata
-(`wrappers/kotlin/{build,.gradle,.kotlin,bin}`, `wrappers/swift/.build`,
+`wrappers/node/lib/`, `wrappers/node/include/`, `wrappers/js-lite/lib/wasm/`) and
+tool metadata (`wrappers/java/{build,.gradle}`,
+`wrappers/kotlin/{build,.gradle,.kotlin,bin}`, `wrappers/swift/.build`,
 `wrappers/dart/{.dart_tool,pubspec.lock}`).
 
 ---

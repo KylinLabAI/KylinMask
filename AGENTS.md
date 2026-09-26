@@ -119,8 +119,10 @@ go test ./wrappers/go/kylinmask
 node wrappers/node/test/kylinmask.test.js   # after npm run build
 # Cross-language conformance (byte-identical golden fixtures)
 python3 test/runners/conformance.py --lang python --lang node
-# Stage distributable libs + headers into build/<platform>/<config>/stage/{lib,include}
-python3 scripts/build.py package --platform <os-arch>   # thin contract over local.py package (→ package.py)
+# Build a target, then archive its stage/ into build/dist/kylinmask-<ver>-<os-arch>.tar.gz
+# (`package` only collects — build must run first, ScriptContract §2.4)
+python3 scripts/build.py build --platform <os-arch> --lang rust,cpp,python --allow-cross --strict
+python3 scripts/build.py package --platform <os-arch> --allow-cross --strict   # thin contract over local.py package (→ package.py)
 # Publish native artifacts to KylinArtifacts (see "Distribution Policy")
 python3 scripts/build.py publish                        # thin contract over local.py / kyart.py
 # preview without uploading (pack + print the publish command): python3 scripts/publish.py --dry-run
@@ -134,7 +136,8 @@ python3 scripts/build.py publish                        # thin contract over loc
 > Two kinds of output legitimately sit outside `build/` — both gitignored and
 > both cleared by `clean`. (1) in-package artifacts shipped inside an npm
 > tarball: `wrappers/node/build/` (node-gyp), `wrappers/node/dist/` (tsc),
-> `wrappers/js-lite/lib/wasm/` (wasm-bindgen glue). (2) toolchain metadata its
-> own tool insists on: `wrappers/java/{build,.gradle}`,
+> `wrappers/node/lib/` + `wrappers/node/include/` (the per-platform core libs
+> bundled at pack time), `wrappers/js-lite/lib/wasm/` (wasm-bindgen glue).
+> (2) toolchain metadata its own tool insists on: `wrappers/java/{build,.gradle}`,
 > `wrappers/kotlin/{build,.gradle,.kotlin,bin}`,
 > `wrappers/swift/.build`, `wrappers/dart/{.dart_tool,pubspec.lock}`.

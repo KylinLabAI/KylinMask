@@ -119,6 +119,12 @@ steps:
             exit 1
           fi
         done
+      # wipe FIRST: build/ is never cleaned automatically and the workspace survives
+      # between workflows on the local backend, so a merge would keep every earlier
+      # run's assets in build/dist/ — and this directory is uploaded to the public
+      # SDK Release below with a bare `build/dist/*` glob (a previous version's
+      # assets would be attached to this release).
+      - rm -rf build/dist
       - mkdir -p build/dist
       - cp -r "$BRIDGE/macos/dist/." build/dist/
       - cp -r "$BRIDGE/windows/dist/." build/dist/
@@ -164,8 +170,8 @@ steps:
           exit 0
         fi
         # -f keeps an HTTP error body out of the JSON check below, and the explicit exit
-        # makes the failure itself loud: this block is not under `set -e`, so a failed
-        # list would otherwise yield empty RELEASES, which reads as "no release yet".
+        # names the Gitee API as the cause — `set -e` (issued earlier in this step) would
+        # otherwise abort on the assignment alone, with nothing pointing at what failed.
         RELEASES=$(printf 'url = "https://gitee.com/api/v5/repos/%s/%s/releases?access_token=%s&per_page=100"\n' "$${GITEE_OWNER}" "$${GITEE_REPO}" "$${GITEE_RELEASE_TOKEN}" | curl -sf --config -) \
           || { echo "error: could not list Gitee releases (HTTP error from Gitee)."; exit 1; }
         if echo "$RELEASES" | python3 -c "

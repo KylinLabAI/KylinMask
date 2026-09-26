@@ -1,3 +1,5 @@
+import org.gradle.api.artifacts.dsl.LockMode
+
 // KylinMask — Kotlin SDK build.
 //
 // Compiles the Java/JNA binding (wrappers/java) together with the Kotlin
@@ -14,6 +16,11 @@ plugins {
 
 repositories {
     mavenCentral()
+}
+
+dependencyLocking {
+    lockAllConfigurations()
+    lockMode.set(LockMode.STRICT)
 }
 
 dependencies {

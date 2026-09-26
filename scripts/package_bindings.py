@@ -426,9 +426,12 @@ class Packer:
         src = WRAPPERS / "node"
         if not (src / "package.json").is_file():
             return self.skip("node", f"{src}/package.json missing")
+        prepared = OUT / f"{PRODUCT}-node"
+        if prepared.is_dir():
+            # Consolidated CI packaging is copy/archive only. Prefer the tree
+            # compiled by a builder even when npm happens to exist on this host.
+            return self._pack_node_prebuilt()
         if not have("npm"):
-            # The compiler-free hub (Engine §3.1) has no npm — and `npm run build` would
-            # even trigger a node-gyp compile. Assemble from the tree a builder staged.
             return self._pack_node_prebuilt()
         # The native lib is staged under build/<platform>/release/stage/lib
         # (OutputFolder §0); node-gyp must find the import lib there, not under a
@@ -441,13 +444,19 @@ class Packer:
         node_env["KYLINMASK_LIB_DIR"] = str(staged_lib)
         if sys.platform.startswith("win"):
             node_env["PATH"] = str(staged_lib) + os.pathsep + node_env.get("PATH", "")
-        run(["npm", "install"], cwd=src, env=node_env, check=self.strict)
+        run(["npm", "ci"], cwd=src, env=node_env, check=self.strict)
         run(["npm", "run", "build"], cwd=src, env=node_env, check=self.strict)
         # Bundle every platform's core lib into the package (lib/<platform>/ +
         # include/) so the published npm tarball is universal; the NAPI addon is
         # compiled from these at the consumer's `npm install` (package.json
         # `install` script + binding.gyp bundled-lib fallback). These dirs are
         # gitignored in wrappers/node — they are pack-time artifacts.
+        # bundle_native_libs MERGES (copytree dirs_exist_ok=True), and unlike the
+        # prebuilt path this one writes into the repo tree: a platform whose
+        # tarball is absent this run would leave a previous run's lib/<platform>
+        # in the tarball. Start empty so the bundle is exactly build/dist/.
+        for sub in ("lib", "include"):
+            shutil.rmtree(src / sub, ignore_errors=True)
         if bundle_native_libs(src, self.platforms, self.version) == 0:
             return self.fail("node",
                              "no native core tarball available for any platform "
@@ -526,7 +535,7 @@ class Packer:
             return self.skip("js-lite", "wasm build failed (cargo/wasm-bindgen missing)")
         if not have("npm"):
             return self.skip("js-lite", "npm not on PATH")
-        run(["npm", "install"], cwd=src, check=self.strict)
+        run(["npm", "ci"], cwd=src, check=self.strict)
         run(["npm", "pack", "--pack-destination", str(OUT)], cwd=src,
             check=self.strict)
         cands = sorted(OUT.glob("kylinlab-*kylinmask-lite-*.tgz"))

@@ -27,7 +27,7 @@
 #   schema — it is dropped, which would leave the workflow with no selector at all.
 # * Build-host topology (Engine §3.1 woodpecker-ci policy, derived from the fleet):
 #     - macOS agent (darwin/amd64): darwin-arm64/x64, ios-arm64, android-arm64 (NDK),
-#       the swift-any XCFramework + wasm (js-lite-any), and BOTH JVM wrappers (`java` +
+#       the swift-any XCFramework + the wasm binding (`wasm-any`), and BOTH JVM wrappers (`java` +
 #       `kotlin` — each its own Gradle module).
 #     - windows agent (windows/amd64): windows-x64, ohos-arm64 (DevEco OHOS SDK),
 #       linux-x64 (built through WSL2 — a native Linux env). Both JVM wrappers (`java`
@@ -77,6 +77,11 @@ steps:
           *-rc*) :;;
           *) echo "official tag $${RELEASE_TAG}$${CI_COMMIT_TAG}: ci-macos skipped (use the release-* track)."; exit 0;;
         esac
+      # wipe the delivery staging root FIRST. build/ is never cleaned automatically and
+      # the workspace survives between workflows on the local backend, so without this the
+      # push below would carry every earlier run's assets to the bridge (and from there
+      # into the hub's `build/dist/`, which `publish` reads).
+      - rm -rf build/dist
       # build the node package tree (npm + tsc + node-gyp) FIRST — a fresh CI workspace has
       # no build/dist/, and the node test below links dist/index.js. Staged into
       # build/dist/kylinmask-node/ for the compiler-free hub (no npm there).
@@ -106,7 +111,7 @@ steps:
       # (see ci-windows.yaml). Do not build it on BOTH hosts (that duplicates the tarball).
       # swift -any XCFramework can ONLY be built on macOS (Xcode) — lands in build/dist/
       - python3 "$SCRIPT" package --lang swift --platform darwin-x64,darwin-arm64,ios-arm64,android-arm64 --version "$TAG" --allow-cross --strict
-      # wasm32 (js-lite-any) is owned by the macOS agent (Engine §3.1); the wasm
+      # wasm32 (the `wasm-any` binding) is owned by the macOS agent (Engine §3.1); the wasm
       # core + wasm-bindgen toolchain are provisioned on the agent, never inline here
       - python3 "$SCRIPT" package --lang js-lite --version "$TAG" --strict
       - ls -l build/dist/

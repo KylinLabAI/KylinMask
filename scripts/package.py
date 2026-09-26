@@ -109,6 +109,60 @@ def ohos_linker_env(target: str) -> dict[str, str]:
         env["CXX_" + target.replace("-", "_")] = str(cxx)
     return env
 
+
+# ── Android NDK wiring (android-arm64 cross builds) ─────────────────────────
+# The aarch64-linux-android tier-2 target needs the NDK's clang wrapper as the
+# linker driver. The NDK is anchored by ANDROID_NDK_ROOT (accepted aliases:
+# ANDROID_NDK_HOME / ANDROID_NDK) and ANDROID_NDK_API picks the wrapper's API
+# level (default 21 — the aarch64 floor).
+#
+# Deliberately a no-op when no NDK is anchored, or when the caller already
+# exports CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: a self-hosted agent that
+# wires its own cross toolchain keeps that wiring untouched, and only a runner
+# that exports ANDROID_NDK_ROOT (the GitHub macOS builder) is wired from here.
+ANDROID_TRIPLE = PLATFORM_TARGETS["android-arm64"]
+
+
+def android_linker_env(target: str) -> dict[str, str]:
+    """Cargo/cc env pointing the cross build at the NDK's clang wrappers."""
+    prefix = "CARGO_TARGET_" + target.upper().replace("-", "_")
+    if os.environ.get(prefix + "_LINKER"):
+        return {}
+    ndk = None
+    for key in ("ANDROID_NDK_ROOT", "ANDROID_NDK_HOME", "ANDROID_NDK"):
+        val = os.environ.get(key, "").strip()
+        if val and Path(val).is_dir():
+            ndk = Path(val)
+            break
+    if ndk is None:
+        return {}
+    hosts = sorted((ndk / "toolchains" / "llvm" / "prebuilt").glob("*/bin"))
+    if not hosts:
+        sys.exit(f"error: no toolchains/llvm/prebuilt/<host>/bin under "
+                 f"Android NDK {ndk}")
+    llvm = hosts[0]
+    api = os.environ.get("ANDROID_NDK_API", "21").strip() or "21"
+    exe = ".exe" if sys.platform.startswith("win") else ""
+    linker = None
+    for name in (f"{target}{api}-clang", f"{target}{api}-clang.cmd"):
+        if (llvm / name).exists():
+            linker = llvm / name
+            break
+    if linker is None:
+        sys.exit(f"error: Android linker not found under NDK {llvm} — expected "
+                 f"{target}{api}-clang (set ANDROID_NDK_API to a level the NDK ships)")
+    env = {f"{prefix}_LINKER": str(linker)}
+    ar = llvm / f"llvm-ar{exe}"
+    if ar.exists():
+        env[f"{prefix}_AR"] = str(ar)
+    env["CC_" + target.replace("-", "_")] = str(linker)
+    for name in (f"{target}{api}-clang++", f"{target}{api}-clang++.cmd"):
+        if (llvm / name).exists():
+            env["CXX_" + target.replace("-", "_")] = str(llvm / name)
+            break
+    return env
+
+
 # Library artifacts cargo may produce on various platforms.
 LIB_NAMES = (
     "libkylinmask.so",   # Linux shared
@@ -159,7 +213,7 @@ def build(platform_slug: str, target: str | None) -> None:
     log(f"Building core (cargo build --release"
         f"{'' if target is None else ' --target ' + target}) -> "
         f"{BUILD_ROOT / platform_slug}")
-    cmd = ["cargo", "build", "--release",
+    cmd = ["cargo", "build", "--release", "--locked",
            "--manifest-path", str(REPO_ROOT / "Cargo.toml")]
     if target:
         cmd += ["--target", target]
@@ -168,6 +222,8 @@ def build(platform_slug: str, target: str | None) -> None:
     env["CARGO_TARGET_DIR"] = str(BUILD_ROOT / platform_slug)
     if target == OHOS_TRIPLE:
         env.update(ohos_linker_env(target))
+    elif target == ANDROID_TRIPLE:
+        env.update(android_linker_env(target))
     subprocess.run(cmd, check=True, env=env)
 
 

@@ -2,7 +2,9 @@
 /build/
 
 # ---- dependencies (not products) ----
-Cargo.lock
+# Cargo.lock is intentionally NOT listed: the Rust lock file is committed so every
+# build resolves an identical dependency set (locked-install rule; `--locked` in
+# scripts/package.py). The same holds for the committed package-lock.json files.
 wrappers/node/node_modules
 node_modules/
 

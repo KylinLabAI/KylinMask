@@ -20,7 +20,7 @@ Recommended path: `scripts/build.py` (the ONLY accepted filename — Engine §2 
 | Parameter | Rule | Anchor |
 |-----------|------|--------|
 | `--lang` | language subset; full value set: ScriptContract §3.1; the value → asset-token mapping in this section is the sole authority (copy: `app-release-build-script-creator/references/lang-token-map.md`). `package` accepts only languages that ship a **binding asset** (`python dart node js-lite java go swift kotlin`) — `rust` / `cpp` are build languages whose deliverables ship inside the native tarball. `java` and `kotlin` are each a BUILD language with its **own Gradle module** (`wrappers/java`, `wrappers/kotlin`) | §3.1 |
-| `--platform` | `any` or `<os>-<arch>`; `package` also accepts a comma-separated list (one CI matrix row); **must be explicitly pinned**; anything outside the set errors directly, no silent downgrade. `any` is a platform-independent label, not a build target: it produces no native tarball, and the link-time bindings (`go`, `swift`) reject it | §3.2 |
+| `--platform` | `any` or `<os>-<arch>`; `build` / `package` also accept a comma-separated list (one CI matrix row); **must be explicitly pinned**; anything outside the set errors directly, no silent downgrade. `any` is a platform-independent label, not a build target: it produces no native tarball, the link-time bindings (`go`, `swift`) reject it, `build` rejects it, and `package` accepts it only as "do not package native tarballs". A build-time-only slug (`wasm32` / `ios-sim-*`) or an org-policy-disabled slug (`linux-arm64` / `windows-arm64`) is refused at argument time when asked for explicitly — except when that slug IS the host's own native one, which is always legal | §3.2 |
 | `--config` | **top-level** parameter: it must precede the subcommand (`build.py --config <c> build …`), not follow it. Only `release` is implemented — the engine (`scripts/local.py`) pins `CONFIG="release"`, so any other value fails loudly instead of emitting release artifacts under a differently named directory | §3.3 |
 | `--version` | CI passes an exact v-prefixed version, strictly consistent with the source tag; when omitted, read the repo package manifest (a `dev` fallback is an anti-pattern) | §3.3 |
 | `--strict` | **required for CI**: missing toolchain = fatal; local best-effort (prints `skip [lang]`). `package` forwards it to `scripts/package_bindings.py` | §3.4 |
@@ -32,6 +32,17 @@ With `--version` omitted the script probes the repo's **own** package manifests 
 takes the first compliant, `v`-normalized hit — `kylinartifacts.json`, `package.json`, `Cargo.toml`,
 `pyproject.toml`, `pubspec.yaml`, `build.gradle(.kts)`, `pom.xml`, `*.csproj`. None available →
 **hard failure** (never a silent `dev`).
+
+#### Lock files (reproducible installs)
+
+`Cargo.lock`, both committed `package-lock.json` files and the two
+`wrappers/{java,kotlin}/gradle.lockfile` files are **never gitignored**: the install path is
+always the locked form (`cargo build --locked`, `npm ci`, Gradle `LockMode.STRICT`), so every
+build resolves an identical dependency set. The single sanctioned exception is
+`wrappers/dart/pubspec.lock` — `dart pub get` does write it into the tree, so it is ignored
+deliberately by `wrappers/dart/.gitignore` (repo `AGENTS.md` → "toolchain metadata"; `clean`
+removes it). The Dart lock is resolved through the `pub.flutter-io.cn` mirror, so a host
+that runs `dart pub get` must export the same `PUB_HOSTED_URL` the lock was written with.
 
 #### `publish` environment (ScriptContract §2.5)
 
@@ -89,16 +100,20 @@ scope via `configs/build.local.json` (see below). The script never bakes a selec
 
 > **Policy-disabled:** `linux-arm64` / `windows-arm64` are capable but disabled by org
 > policy — they never appear in any environment policy (Engine §3.1) and must not be
-> selected. `android-x64` is removed from the envelope entirely.
+> selected. They are listed in this capability table, but `scripts/build.py` carries them
+> in `POLICY_DISABLED` and refuses them at **argument** time (a one-line error, not a
+> mid-build failure) — unless the slug is the host's own native target, which is legal by
+> definition (so an arm64 Linux box may still build `linux-arm64`).
+> `android-x64` is removed from the envelope entirely.
 
 `wasm32` / `ios-sim-*` are **build-time** slugs only, and **never enter asset names** (Engine §3 "build-time vs publish-time").
 
 ### Local dev scope (`configs/build.local.json`)
 
-Without an explicit `--platform`, `package` / `publish` default to the **host-native**
-slug. During development you usually want a wider (or narrower) subset — e.g. a macOS dev
-who also builds `android-arm64`, or a Windows dev who also builds `linux-x64` via WSL2.
-Create `configs/build.local.json` (gitignored; copy
+Without an explicit `--platform`, `build` / `package` / `publish` default to the
+**host-native** slug. During development you usually want a wider (or narrower) subset —
+e.g. a macOS dev who also builds `android-arm64`, or a Windows dev who also builds
+`linux-x64` via WSL2. Create `configs/build.local.json` (gitignored; copy
 `configs/build.local.example.json`) and list the platforms for your host:
 
 ```json
@@ -106,15 +121,32 @@ Create `configs/build.local.json` (gitignored; copy
 ```
 
 `build.py` then uses that list whenever `--platform` is omitted — **`--allow-cross` is
-implied** for the listed cross targets. Every slug is still validated against the
-capability envelope, so a policy-disabled slug (`linux-arm64`) is rejected.
+implied** for the listed cross targets (and is forwarded to the engine by both `build` and
+`package`, because `resolve_platform()` is the only gate). Every slug is still validated at
+argument time against the capability envelope (`HOST_MATRIX`) **and** the org policy
+(`POLICY_DISABLED`), so a policy-disabled slug (`linux-arm64` / `windows-arm64`) is
+rejected before any toolchain is touched (unless it is the host's own native target).
+`build` accepts the same list (an explicit comma-separated `--platform` too) and produces
+**every** listed platform, so `build` + `package` always agree — a platform that produces
+no build output (a cross target with no producible language) is skipped by both with a log
+line, and `package` collects exactly what `build` produced.
 
 > **`wasm32` in the local list:** `wasm32` is part of the local macOS policy
 > (Engine §3.1 · local), so listing it on `darwin` is correct. It is a build-time-only
-> slug (no native tarball): the native `package` loop **skips** it (with a log line) and
-> the js-lite deliverable (`js-lite-any`) is produced separately by
-> `scripts/package_bindings.py --lang js-lite` on your macOS. So the `darwin` list may
-> include `wasm32`; the wasm deliverable is built on demand by `package_bindings`.
+> slug (no native tarball): both `build` and `package` **skip** it (with a log line) and
+> the js-lite deliverable (`wasm-any` — the `--lang js-lite` → `wasm` asset token)
+> is produced separately by
+> `scripts/package_bindings.py --lang js-lite` on your macOS. Asking for it **explicitly**
+> (`build --platform wasm32` / `package --platform wasm32`) is a loud error instead — it
+> names no native target. So the `darwin` list may include `wasm32`; the wasm deliverable
+> is built on demand by `package_bindings`.
+
+> **Cross targets build only `rust,cpp,python`.** Every other wrapper compiles against the
+> build host's own toolchain, so `build --platform <cross>` drops them with a log line
+> naming them. If the requested `--lang` set contains **nothing** producible for that
+> cross target, the run fails instead of succeeding with zero work. Run
+> `build --lang node,java,kotlin,…` without `--platform` on the host that owns that
+> toolchain — that is what the CI builders do.
 
 ## KylinMask specifics
 
@@ -132,32 +164,52 @@ business logic of its own.
 
 | Subcommand | Implemented by | Result |
 |---|---|---|
-| `build [--lang l,…]` | `build.py` → drives `local.py build --lang <l>` | core + wrappers for the host |
-| `test [--lang l,…]` | `build.py` → drives `local.py test --lang <l>` | per-language smoke + conformance |
+| `build [--lang l,…] [--platform p[,p…]] [--allow-cross]` | `build.py` → drives `local.py build --lang <l> --platform <p>` | core + wrappers for the selected platform(s) |
+| `test [--lang l,…]` | `build.py` → drives `local.py test --lang <l>` | per-language smoke + conformance (host artifacts) |
 | `package --platform <p> --version <v> [--allow-cross] [--lang l,…]` | `build.py` → drives `local.py package` (+ `package_bindings.py` when `--lang` is explicit) | `build/dist/kylinmask-<version>-[<language>-]<platform>.<ext>` |
 | `publish` | `build.py` (KylinArtifacts CLI `kyart.py`) | `--release-type` derived from `-rcN` |
 
 Notes:
 
+- **`build` compiles, `package` only collects (ScriptContract §2.4).** `build --platform <p>`
+  forwards the validated slug and `--allow-cross` to the engine, which cross-compiles the
+  native core (plus the source-only `cpp` / `python` wrappers) into
+  `build/<p>/<release>/{...}`. The native archive step of `package` then only tars that
+  prefix into `build/dist/kylinmask-<version>-<platform>.tar.gz` and fails loudly when the
+  platform's `build` output is missing — that step never recompiles. The one exception is a
+  CROSS platform reached via the local dev policy (no explicit `--platform`): if its `build`
+  produced nothing it is skipped with a log, mirroring `build`, so a policy run of
+  host-bound-only languages cannot end in a spurious failure. The host-native platform and
+  an explicit `--platform` are never skipped. (The separate binding
+  step of `package`, reached only with an explicit `--lang`, *does* compile when the
+  delivery form needs it: `--lang js-lite` builds the wasm, `--lang swift` runs
+  `xcodebuild`/`lipo`, and `--lang node|java|kotlin` falls back to npm/Gradle when no
+  pre-built transport input was staged.) For a cross target only `rust,cpp,python` can be
+  produced, so any other requested language is dropped with a log line (it is host-bound);
+  build it on its own host with `--lang node,java,kotlin,…` and no `--platform`, as the CI
+  builders do.
 - `--lang` defaults to `all`, which means **native-only** for `package` — the
   language bindings are a per-host subset (a host can only build a wrapper whose
   toolchain it has), so CI passes them explicitly from its matrix. **In the private-network
   Woodpecker fleet both JVM wrappers (`java` and `kotlin`) are compiled on the macOS agent**
   — it is the only host with a Gradle launcher, and a JVM jar is platform-independent, so
   one host suffices. A JVM wrapper cannot be built on the Windows agent (a JDK but no
-  `gradle` on PATH, and this repo ships no `gradlew`). The GitHub track has no macOS JVM
-  step: it installs a JDK on one packaging runner and produces the `java` / `kotlin`
-  bindings there with `package_bindings.py`. Either way each wrapper keeps its own Gradle
-  module under `wrappers/`.
-- **The JVM jars are transport for the compiler-free hub.** `build --lang java|kotlin`
-  copies the compiled jar to `build/dist/<product>-<lang>.jar`; that name is deliberately
-  *not* the asset contract, so neither `publish`'s `<product>-<version>-` glob nor the
-  native-tarball scan picks it up. A builder host ships it over the bridge, and the hub
-  assembles `java-any` / `kotlin-any` from it **without a JDK** (`package_bindings.py`
-  prefers `wrappers/<lang>/build/libs/*.jar`, then that staged jar, and only then runs
-  Gradle — so the hub never needs one).
-- `ios-arm64` / `darwin-x64` / `darwin-arm64` are cross-built from a macOS host and
-  require `--allow-cross` (plus `rustup target add …`).
+  `gradle` on PATH, and this repo ships no `gradlew`). The GitHub track builds both jars on
+  its macOS `build-libs` row and ships them to the Linux packaging runner in the same
+  artifact bundle. Either way each wrapper keeps its own Gradle module under `wrappers/`.
+- **The Node tree and the JVM jars are transport for the compiler-free hub.**
+  `build --lang node` stages `build/dist/<product>-node/`, and `build --lang java|kotlin`
+  copies the compiled jar to `build/dist/<product>-<lang>.jar`; neither name is the asset
+  contract, so `publish`'s `<product>-<version>-` glob and the native-tarball scan both
+  ignore them. A builder host ships them over the bridge, and the hub assembles `ts-any` /
+  `java-any` / `kotlin-any` **without npm or a JDK** (`package_bindings.py` prefers the
+  pre-built tree / `wrappers/<lang>/build/libs/*.jar`, then the staged transport input, and
+  only then compiles — so the hub never needs one). A caller must delete these transport
+  inputs from `build/dist/` before publishing.
+- `ios-arm64` / `android-arm64` are cross-built from a macOS host and require
+  `--allow-cross` (plus `rustup target add …`); of the two Darwin slugs, whichever is not
+  the host's own (`darwin-x64` on an Intel Mac, `darwin-arm64` on Apple Silicon) is the
+  cross one and needs `--allow-cross` too.
 - `publish` resolves the KylinArtifacts CLI from env `KYLINARTIFACTS_DIR`, else
   `$KYLIN_OPC_DIR/KylinArtifacts` (it is not a package-manager install), and derives
   `--platform` from the asset filename.
@@ -165,8 +217,13 @@ Notes:
 ## CI wiring (Engine §4.1 / §6.1)
 
 The workflow YAML only does thin orchestration: triggers, matrix→script-parameter mapping, secrets, publish glue.
-Every build/test step is a single line `build <cmd>` and **must carry `--strict`**; the full YAML text
-should yield **0 hits** when searching for `g++` / `npm run` / `cargo build` / `gradle` / `swift build`.
+Every build/test step is a single line `build <cmd>` and **must carry `--strict`**. No `run:` / `commands:`
+line may contain an inline **build command** — `npm run` / `cargo build` / `gradle assemble` / `swift build`
+— so the acceptance check is scoped to those command lines and yields **0 hits** (prose in the file
+header comments may legitimately name a command it is forbidding). Toolchain **provisioning**
+(`rustup target add`, `apt-get install g++`, `actions/setup-*`, `gradle/actions/setup-gradle`) is not a
+build command and belongs in the workflow, not in the script — which is also why a bare `grep gradle`
+matches those provisioning actions.
 
 ## Implementation status
 
@@ -176,9 +233,10 @@ writes into `build/<p>/<c>/{gen,obj,lib,bin,stage,test,pkg}`. To add a language,
 register it in `local.py`'s `BUILD` / `TEST` tables — never inline a tool call in
 YAML.
 
-Note: `local.py` pins `CONFIG="release"` and builds the host it runs on, so
-`build.py` accepts only `--config release` (fails loudly otherwise) and does not
-forward `--platform` to the engine.
+Note: `local.py` pins `CONFIG="release"`, so `build.py` accepts only `--config release` —
+every subcommand calls `assert_engine_config()` and fails loudly otherwise. `--platform`
+(and `--allow-cross`) is forwarded by `build` and `package`; `test` always runs the engine
+against host artifacts. The workflow matrix puts the right host under each row.
 
 `build` / `test` / `clean` / `package` / `publish` themselves are fully implemented by the scaffold —
 `package` keeps compound extensions intact (`.tar.gz` never collapses to `.gz`) and `publish` already

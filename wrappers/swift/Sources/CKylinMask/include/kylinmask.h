@@ -12,9 +12,6 @@
  * - **Errors** carry both a numeric code (via the nullable `err` out-parameter)
  *   and a human-readable message (`kylinmask_last_error`). Returned strings are
  *   still NUL-terminated UTF-8 — safe for masked text, which never contains NUL.
- *
- * NOTE: this file is a mirror of `core/include/kylinmask.h` (the canonical
- * header). Keep the two in sync.
  */
 #ifndef KYLINMASK_H
 #define KYLINMASK_H

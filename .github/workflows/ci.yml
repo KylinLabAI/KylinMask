@@ -121,6 +121,13 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      # The repo ships no gradlew, so both JVM modules need a `gradle` on PATH.
+      # Pinned to the same version the Woodpecker macOS builder runs (8.10.1);
+      # without it build_java/test_java print `skip [java]` and CI stays green
+      # with no jar ever produced.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.1"
       - name: Install g++ (cpp wrapper compile)
         run: sudo apt-get update && sudo apt-get install -y g++
 
@@ -131,34 +138,39 @@ jobs:
 
       # --strict is mandatory in CI (SC §3.4) and makes a MISSING toolchain
       # fatal, so --lang must list exactly what this runner provisions:
-      # g++ (cpp), go, dart, node (node/js-lite); python is always present.
-      # `swift` is macOS-only and therefore not listed here.
+      # g++ (cpp), go, dart, node (node/js-lite), gradle+jdk (java/kotlin);
+      # python is always present. `swift` is macOS-only and therefore not listed
+      # here — it is built and tested on the macOS row of `build-libs`.
       - name: Build all language wrappers (script-owned)
         run: |
           python3 "$SCRIPT" build --platform linux-x64 \
-            --lang cpp,python,go,dart,node,js-lite \
+            --lang cpp,python,go,dart,node,js-lite,java,kotlin \
             --version "${{ github.ref_name }}" --strict
       - name: Language smoke + conformance (script-owned)
         run: |
           python3 "$SCRIPT" test --platform linux-x64 \
-            --lang cpp,python,go,dart,node,js-lite \
+            --lang cpp,python,go,dart,node,js-lite,java,kotlin \
             --version "${{ github.ref_name }}" --strict
 
   # ------------------------------------------------------------------
-  # Test packages — release-shaped native libs per platform + language-binding
-  # assets, using the EXACT same command as release.yml's build-libs.
+  # Phase 1: test packages — release-shaped native libs per host (native assets
+  # only) plus the language-binding assets, using the EXACT same command as
+  # release.yml's build-libs. Each host emits
+  # kylinmask-<tag>-<platform>.tar.gz, uploaded as an artifact; phase 2 (below)
+  # gathers ALL of them before packaging the language `-any` bundles. SDK rule:
+  # ONE `-any` per language bundling every platform's core lib — never package
+  # bindings per-host.
   # Per-host policy (Engine §3.1 · github-ci): a macOS host builds the Apple
   # set + android-arm64; Windows builds windows-x64 + ohos-arm64; Linux builds
-  # linux-x64 (the js-lite-any/wasm deliverable is assembled by package_bindings
+  # linux-x64 (the wasm deliverable — asset token `wasm-any` — is assembled by package_bindings
   # on the same runner — never a native tarball). CI passes `--allow-cross` for
   # non-host-native slugs.
-  # ------------------------------------------------------------------
-  # ------------------------------------------------------------------
-  # Phase 1: build native core libs per host (native assets only). Each host
-  # emits kylinmask-<tag>-<platform>.tar.gz (the native core asset), uploaded as
-  # an artifact. Phase 2 (below) gathers ALL of them before packaging the
-  # language `-any` bundles. SDK rule: ONE `-any` per language bundling every
-  # platform's core lib — never package bindings per-host.
+  #
+  # The cross toolchains are PROVISIONED here, never assumed: the Android NDK and
+  # the OpenHarmony SDK are installed by dedicated steps and handed to the engine
+  # as ANDROID_NDK_ROOT / OHOS_SDK_ROOT. scripts/package.py resolves those anchors
+  # and hard-errors when a cross target has no toolchain — it never downloads an
+  # SDK itself.
   # ------------------------------------------------------------------
   build-libs:
     name: Build native (${{ matrix.host }})
@@ -183,22 +195,90 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        if: runner.os == 'macOS'
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: wrappers/node/package-lock.json
+      - uses: actions/setup-java@v4
+        if: runner.os == 'macOS'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        if: runner.os == 'macOS'
+        with:
+          gradle-version: '8.10.1'
       - name: Add Apple cross targets (macOS host builds the whole Apple set)
         if: runner.os == 'macOS'
         run: rustup target add x86_64-apple-darwin aarch64-apple-darwin aarch64-apple-ios
-      - name: Package native assets (kylinmask-tag-<platform>.tar.gz)
+      # android-arm64 (macOS host): the tier-2 rustup target plus the NDK clang
+      # that scripts/package.py links with once ANDROID_NDK_ROOT is exported.
+      - name: Add the Android cross target (macOS host builds android-arm64)
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-linux-android
+      - name: Provision the Android NDK (macOS host)
+        if: runner.os == 'macOS'
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r27d
+          add-to-path: false
+      - name: Export the Android NDK anchor
+        if: runner.os == 'macOS'
+        shell: bash
+        run: echo "ANDROID_NDK_ROOT=${{ steps.setup-ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
+      # ohos-arm64 (Windows host): the tier-2 rustup target plus the OpenHarmony
+      # SDK. scripts/package.py hard-errors without OHOS_SDK_ROOT — it never
+      # downloads the SDK — so the SDK must be installed on the runner first.
+      - name: Add the OpenHarmony cross target (Windows host builds ohos-arm64)
+        if: runner.os == 'Windows'
+        run: rustup target add aarch64-unknown-linux-ohos
+      - name: Provision the OpenHarmony SDK (Windows host)
+        if: runner.os == 'Windows'
+        uses: openharmony-rs/setup-ohos-sdk@v1.0.0
+        id: setup-ohos
+        with:
+          version: "5.0.0"
+      - name: Export the OpenHarmony SDK anchor
+        if: runner.os == 'Windows'
+        shell: bash
+        # The action emits its path from a bash step; normalize it to a form
+        # Python's pathlib resolves on Windows (cygpath handles /d/a/..., D:\a\...
+        # and D:/a/... alike). scripts/package.py accepts either the SDK root or
+        # its `native/` subdirectory as OHOS_SDK_ROOT.
+        run: |
+          SDK="${{ steps.setup-ohos.outputs.ohos_sdk_native }}"
+          if command -v cygpath >/dev/null 2>&1; then SDK="$(cygpath -m "$SDK")"; fi
+          echo "OHOS_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+      - name: Build and package native assets (kylinmask-tag-<platform>.tar.gz)
         shell: bash
         run: |
           for p in ${{ matrix.platforms }}; do
+            python3 "$SCRIPT" build --platform "$p" --lang rust,cpp,python --version "$TAG" --allow-cross --strict
             python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross --strict
           done
+      - name: Build Node and JVM transport inputs on the builder
+        if: runner.os == 'macOS'
+        run: |
+          python3 "$SCRIPT" build --lang node,java,kotlin --version "$TAG" --strict
+      # swift can ONLY compile on macOS (Xcode), so this is where the Swift
+      # wrapper's build + test gate lives. Without it the XCFramework below is
+      # linked from prebuilt tarballs and a wrappers/swift compile error would
+      # still ship green.
+      - name: Build + test the Swift wrapper (script-owned)
+        if: runner.os == 'macOS'
+        run: |
+          python3 "$SCRIPT" build --lang swift --version "$TAG" --strict
+          python3 "$SCRIPT" test --lang swift --version "$TAG" --strict
       - name: Debug list artifacts
         shell: bash
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PRODUCT }}-native-${{ matrix.host }}
-          path: build/dist/${{ env.PRODUCT }}-*-*.tar.gz
+          path: build/dist/
           retention-days: 1
           if-no-files-found: error
 
@@ -222,11 +302,9 @@ jobs:
         with:
           merge-multiple: true
           path: build/dist/
-      - name: Install JDK for the java/kotlin jar packaging
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+      # JVM jars and the Node package tree are pre-built on the macOS builder and
+      # downloaded above. This aggregation job only copies/archives them; it does
+      # not install Gradle or compile those wrappers.
       - name: Install wasm toolchain (js-lite -> WASM over Rust core)
         run: |
           rustup target add wasm32-unknown-unknown
@@ -271,7 +349,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PRODUCT }}-bindings-apple
-          path: build/dist/${{ env.PRODUCT }}-swift-any.*
+          path: build/dist/${{ env.PRODUCT }}-*-swift-any.*
           retention-days: 1
           if-no-files-found: error
 
@@ -297,6 +375,8 @@ jobs:
         with:
           merge-multiple: true
           path: build/dist/
+      - name: Drop builder-only transport inputs
+        run: rm -rf build/dist/kylinmask-java.jar build/dist/kylinmask-kotlin.jar build/dist/kylinmask-node
       - name: Generate SHA256 checksums
         shell: bash
         run: |

@@ -12,8 +12,9 @@ ONE wrapper for ALL platforms × ALL languages. Used by BOTH:
   * CI (ci.yml `bindings`, release.yml `build-libs`) — the workflow YAML is a thin
     orchestrator that DELEGATES the actual per-language build to this script, so
     the build logic lives in exactly ONE place (no duplicated g++/npm/dart/gradle
-    blocks inline in YAML). CI runs the matrix per platform; this script builds
-    the host it runs on (one machine = one platform; cross-platform = CI matrix).
+    blocks inline in YAML). The contract entry validates the host→target matrix
+    and forwards an explicit cross target here; tests always exercise host-native
+    artifacts.
 
 Language wrappers are thin glue only (AGENTS.md "Skeleton Rules"); all masking
 compute is in `core/`. Each wrapper's build step uses its standard tool:
@@ -24,16 +25,21 @@ compute is in `core/`. Each wrapper's build step uses its standard tool:
     go      cgo source — `go build ./...` to verify
     swift   SPM — `swift build` / `swift test` (vendored header auto-synced)
     dart    FFI — `dart pub get` + `dart analyze`
-    node    node-gyp + tsc — `npm install && npm run build`
-    js-lite pure-JS — `npm install` (no native lib)
+    node    node-gyp + tsc — `npm ci && npm run build`
+    js-lite pure-JS — `npm ci` (no native lib)
     java    gradle in wrappers/java   — `gradle assemble` / `test` (its own Gradle module)
     kotlin  gradle in wrappers/kotlin — `gradle assemble` / `test` (Android facade; it also
             re-uses the wrappers/java sources via sourceSets)
 
-Every build/test step is best-effort: if a toolchain is missing on the host it
-is SKIPPED with a warning (non-fatal) so the script runs anywhere. `--strict`
-lives on the contract entry point `scripts/build.py` (ScriptContract §3.4);
-this engine itself takes only --lang / --platform.
+Every per-language build/test step is best-effort: if a toolchain is missing on
+the host it is SKIPPED with a warning (non-fatal) so the script runs anywhere.
+`--strict` lives on the contract entry point `scripts/build.py` (ScriptContract
+§3.4), which is also the layer that validates the host→target matrix; this engine
+takes --lang / --platform and, for `build` / `package`, the `--allow-cross` switch
+that the contract layer has already authorized. A CROSS target is the one place
+that fails hard here instead of skipping: a missing Rust target, or a language
+set that cannot be produced for that target, is a `sys.exit` — the caller asked
+for something the host cannot deliver.
 
 Build outputs stage into build/<platform>/<config>/stage/{lib,include} (native)
 and build/dist/ (delivery assets). Binaries never go to git, and nothing is
@@ -364,7 +370,7 @@ def _stage_node_tree():
 def build_node():
     if skip("node", "npm"):
         return
-    run(["npm", "install"], cwd=REPO_ROOT / "wrappers" / "node", env=lib_env())
+    run(["npm", "ci"], cwd=REPO_ROOT / "wrappers" / "node", env=lib_env())
     run(["npm", "run", "build"], cwd=REPO_ROOT / "wrappers" / "node", env=lib_env())
     _stage_node_tree()
 
@@ -379,7 +385,7 @@ def test_node():
 def build_js_lite():
     if skip("js-lite", "npm"):
         return
-    run(["npm", "install"], cwd=REPO_ROOT / "wrappers" / "js-lite")
+    run(["npm", "ci"], cwd=REPO_ROOT / "wrappers" / "js-lite")
 
 
 def test_js_lite():
@@ -488,10 +494,19 @@ def check_platform(plat):
 
 def cmd_build(args):
     langs = resolve_langs(args.lang)
-    check_platform(args.platform)
+    plat = args.platform or native_platform()
+    if not args.allow_cross:
+        check_platform(plat)
+    if plat != HOST_PLATFORM:
+        triple = rust_target(plat)
+        ensure_rust_target(triple)
+        unsupported = [lang for lang in langs if lang not in ("rust", "cpp", "python")]
+        if unsupported:
+            sys.exit("error: cross-target build only supports the native core and "
+                     "source-only cpp/python wrappers; unsupported: "
+                     + ", ".join(unsupported))
     # The native lib is a prerequisite for every FFI wrapper.
-    if "rust" in langs or any(l != "rust" for l in langs):
-        build_rust()
+    build_rust(plat)
     for l in langs:
         if l == "rust":
             continue
@@ -531,6 +546,8 @@ def cmd_clean(args):
     for p in (PACKAGES, *OUT_DIR.glob(f"{PRODUCT}-*"),
               REPO_ROOT / "wrappers" / "node" / "build",
               REPO_ROOT / "wrappers" / "node" / "dist",
+              REPO_ROOT / "wrappers" / "node" / "lib",
+              REPO_ROOT / "wrappers" / "node" / "include",
               REPO_ROOT / "wrappers" / "java" / "build",
               REPO_ROOT / "wrappers" / "kotlin" / "build",
               REPO_ROOT / "wrappers" / "dart" / ".dart_tool",
@@ -583,24 +600,23 @@ def ensure_rust_target(triple):
 
 
 def cmd_package(args):
-    """Build core + stage, then tar the install prefix into the release asset
-    `kylinmask-<version>-<platform>.tar.gz` in build/dist/ (matches release.yml).
+    """Archive an already-built install prefix as
+    `kylinmask-<version>-<platform>.tar.gz` in build/dist/.
 
-    <version> follows the KylinArtifacts naming contract: the EXACT v-prefixed
-    release tag (e.g. v0.1.0-rc1). CI passes the tag via --version; local runs
-    default to v<Cargo.toml version>."""
+    ScriptContract §2.4 requires `build` to run first; package never compiles.
+    """
     plat = args.platform or native_platform()
     if not args.allow_cross:
         check_platform(plat)
-    if plat != HOST_PLATFORM:
-        ensure_rust_target(rust_target(plat))
-    build_rust(plat)
     version = args.version or f"v{read_version()}"
     staged = stage_dir_for(plat)
     if not (staged / "include" / "kylinmask.h").is_file():
-        sys.exit(f"error: header not staged: {staged / 'include' / 'kylinmask.h'}")
-    if not any((staged / "lib").iterdir()):
-        sys.exit(f"error: no libraries staged under {staged / 'lib'}")
+        sys.exit(f"error: header not staged: {staged / 'include' / 'kylinmask.h'} — "
+                 "run `scripts/build.py build` for this platform first")
+    lib_dir = staged / "lib"
+    if not lib_dir.is_dir() or not any(lib_dir.iterdir()):
+        sys.exit(f"error: no libraries staged under {lib_dir} — "
+                 "run `scripts/build.py build` for this platform first")
     # build/ is gitignored, so it is absent on a fresh checkout / after a clean.
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     tgz = OUT_DIR / f"{PRODUCT}-{version}-{plat}.tar.gz"
@@ -620,11 +636,13 @@ def main():
         description="KylinMask shared build/test/package engine (all platforms × all languages).")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    pb = sub.add_parser("build", help="build core + wrappers for the host platform")
+    pb = sub.add_parser("build", help="build core + wrappers for a selected platform")
     pb.add_argument("--lang", nargs="+", default=["all"],
                     help="subset of: " + " ".join(ALL_LANGS) + " (default: all)")
     pb.add_argument("--platform", default=None,
-                    help="assert host platform (CI); must equal the runner's native platform")
+                    help="target platform (default: host-native)")
+    pb.add_argument("--allow-cross", action="store_true",
+                    help="allow a non-host target already validated by scripts/build.py")
     pb.set_defaults(func=cmd_build)
 
     pt = sub.add_parser("test", help="run per-language smoke + cross-language conformance")
@@ -634,7 +652,7 @@ def main():
 
     sub.add_parser("clean", help="wipe build/dist/ staging + wrapper build caches").set_defaults(func=cmd_clean)
 
-    pp = sub.add_parser("package", help="build + tar the release asset kylinmask-<version>-<platform>.tar.gz")
+    pp = sub.add_parser("package", help="archive an already-built native asset as kylinmask-<version>-<platform>.tar.gz")
     pp.add_argument("--platform", default=None,
                     help="platform string for the asset name (default: host)")
     pp.add_argument("--allow-cross", action="store_true",

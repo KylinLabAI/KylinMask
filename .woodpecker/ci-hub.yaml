@@ -122,6 +122,10 @@ steps:
             exit 1
           fi
         done
+      # wipe FIRST: build/ is never cleaned automatically and /tmp + the workspace
+      # survive between workflows on the local backend, so a merge would keep every
+      # earlier run's assets in build/dist/ — and `publish` reads this directory.
+      - rm -rf build/dist
       - mkdir -p build/dist
       - cp -r "$BRIDGE/macos/dist/." build/dist/
       - cp -r "$BRIDGE/windows/dist/." build/dist/

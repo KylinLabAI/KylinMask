@@ -57,6 +57,12 @@ steps:
       - set "REL=x%RELEASE_TAG%%CI_COMMIT_TAG%"
       - if not "%REL:-rc=%"=="%REL%" echo pre-release %RELEASE_TAG%%CI_COMMIT_TAG% - release-windows skipped, use the ci-* track
       - if not "%REL:-rc=%"=="%REL%" exit /b 0
+      # wipe the delivery staging root FIRST: build\ is never cleaned automatically and
+      # the workspace survives between workflows on the local backend, so without this the
+      # robocopy push below would carry every earlier run's assets to the bridge (and from
+      # there into the hub's build/dist/, which the public Release upload globs). The child
+      # shell keeps the appended per-command guard from aborting on rmdir's exit code.
+      - cmd /c "if exist build\dist rmdir /s /q build\dist & exit /b 0"
       - python scripts/build.py test --lang rust,cpp,python --version "%TAG%" --strict
       - python scripts/build.py build --platform windows-x64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
       - python scripts/build.py package --platform windows-x64 --version "%TAG%" --allow-cross --strict
