@@ -58,21 +58,43 @@ KylinMask is a **high-performance, low-resource, high-throughput** general-purpo
 
 ## Quick Start (Rust)
 
-KylinMask is **not published to crates.io**; Rust consumers pin a git tag and build from source (see [Distribution](#distribution) below):
+KylinMask is **not published to crates.io**; Rust consumers pull the prebuilt native lib (`libkylinmask`) from KylinArtifacts and call it through the stable C-ABI (see [Distribution](#distribution) below). This repo's `core/` crate is the **source build**, not a consumer dependency — do **not** `git`-depend on it.
 
-```toml
-[dependencies]
-kylinmask = { git = "https://gitee.com/KylinLab/KylinMask.git", tag = "v1.2.0" }
+```bash
+# materialize vendor/libkylinmask + kylinmask.h for the current host platform
+python3 scripts/pull-kylinmask.py
 ```
 
 ```rust
-use kylinmask::Engine;
+use libloading::{Library, Symbol};
+use std::ffi::{CStr, CString};
 
-let eng = Engine::default();
-let out = eng.mask_text("Contact 13812345678 or alice@a.com");
-assert!(out.contains("138****5678"));
-assert!(out.contains("a****@a.com"));
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // host-suffix: vendor/libkylinmask.{dylib,so,dll}
+    let lib = unsafe { Library::new("vendor/libkylinmask.dylib") }?;
+    let create: Symbol<unsafe extern "C" fn(*const i8, usize, *mut i32) -> *mut ()> =
+        unsafe { lib.get(b"kylinmask_create") }?;
+    let destroy: Symbol<unsafe extern "C" fn(*mut ())> =
+        unsafe { lib.get(b"kylinmask_destroy") }?;
+    let mask: Symbol<unsafe extern "C" fn(*mut (), *const i8, usize, *mut i32) -> *mut i8> =
+        unsafe { lib.get(b"kylinmask_mask_text") }?;
+    let free: Symbol<unsafe extern "C" fn(*mut i8)> =
+        unsafe { lib.get(b"kylinmask_free_string") }?;
+
+    let input = CString::new("Contact 13812345678 or alice@a.com")?;
+    let mut err = 0i32;
+    let engine = unsafe { create(std::ptr::null(), 0, &mut err) };
+    let out_ptr = unsafe { mask(engine, input.as_ptr(), input.as_bytes().len(), &mut err) };
+    let out = unsafe { CStr::from_ptr(out_ptr) }.to_str()?.to_owned();
+    unsafe { free(out_ptr); destroy(engine); }
+
+    assert!(out.contains("138****5678"));
+    assert!(out.contains("a****@a.com"));
+    Ok(())
+}
 ```
+
+> The lib suffix (`vendor/libkylinmask.{dylib,so,dll}`) depends on the host OS. Pin the version in `kylinartifacts.json` (written by `pull-kylinmask.py`); never `git`-depend on this repo. See the `consume-kylin-sdk` skill for the canonical consumer pattern (env-based load, runtime `dlopen`, fail-open).
 
 ## Multi-Language SDKs
 
@@ -106,10 +128,7 @@ KylinMask is a **commercial closed-source SDK** distributed to only two destinat
 
 Rules:
 
-- **Binaries are the default delivery form**. Source is published only when a registry mandates it (Rust / Go ecosystems) — so Rust consumers pin a git tag to build rather than "publishing to crates.io":
-  ```toml
-  kylinmask = { git = "https://gitee.com/KylinLab/KylinMask.git", tag = "v1.2.0" }
-  ```
+- **Binaries are the default delivery form — for every language, including Rust**. No consumer (Rust included) `git`-depends on this repo's source; all consumers pull the prebuilt `libkylinmask` from KylinArtifacts and link it via the C-ABI (see [Quick Start (Rust)](#quick-start-rust)). The `core/` crate is the source build, not a published consumer dependency.
 - **Binaries do not enter git**; they exist only as Release Assets; the release repo itself holds no source.
 - The single source of truth for the version is the `[workspace.package] version` in `Cargo.toml`; the release tag is `v<ver>`, and each language wrapper version aligns with it.
 - Release entry point (canonical): `python3 scripts/build.py publish` (the single build-script contract; it delegates build/test to `scripts/local.py`, packaging to `scripts/local.py package` / `scripts/package_bindings.py`, and the push to `kyart.py`). `build.py` is the ONLY accepted entry point for local dev and CI. `scripts/package.py` / `scripts/local.py` are internal implementation helpers, not a second, independent release path — and there is no other publish path at all: the private `scripts/publish.py` previewer was removed so the `--release-type` derivation exists in exactly one place. Preview an upload with the option **of the publish subcommand**: `python3 scripts/build.py publish --dry-run`.

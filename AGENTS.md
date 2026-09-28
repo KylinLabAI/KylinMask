@@ -79,7 +79,7 @@ CI 有两条轨，产物一致：**内网 Woodpecker 集群**（`.woodpecker/*.y
 红线（违反即视为破坏发布契约）：
 
 - **禁止**新增或建议任何注册中心发布步骤：`cargo publish`、`twine upload`、`npm publish`、`dart pub publish`、`mvn deploy`、Go proxy —— 一个都不能有。
-- **禁止**在 README / `wrappers/*/README.md` / 文档中写注册中心安装命令（`pip install kylinmask`、`npm i @kylinlab/kylinmask`、`dependencies { kylinmask = "x" }` 等）。Rust 消费方统一钉 git tag：`kylinmask = { git = "https://gitee.com/KylinLab/KylinMask.git", tag = "v<ver>" }`。
+- **禁止**在 README / `wrappers/*/README.md` / 文档中写注册中心安装命令（`pip install kylinmask`、`npm i @kylinlab/kylinmask`、`dependencies { kylinmask = "x" }` 等）。**所有消费方（含 Rust）一律消费 KylinArtifacts 二进制 + C-ABI**：`python3 scripts/pull-kylinmask.py` 拉取 `vendor/libkylinmask` + `kylinmask.h`，运行时 `dlopen` / FFI 链接，**禁止** `git` 源码依赖本仓库（KuXia 已按此迁移，作为样板）。
 - 各语言 wrapper **只发二进制**（wheel / tarball / jar / 嵌原生库的包 / XCFramework / `.so` per ABI）；源码发布仅当注册中心强制（Rust、Go），是例外而非常态。
 - 二进制**永不进 git**，只作为 Release Assets；release 仓库只放资产与文档，不放源码。
 - 版本号唯一真源：`Cargo.toml` 的 `[workspace.package] version`；release tag = `v<ver>`；各 wrapper 版本号与之对齐。
