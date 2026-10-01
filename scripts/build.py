@@ -502,7 +502,23 @@ def assert_engine_config(config):
              "(OutputFolder §3.3)" % (config, config))
 
 
+def cmd_dev(args):
+    """ScriptContract section 2.6: local dev / hot-reload loop (optional). Placeholder.
+    Interactive / long-running; not a delivery producer. Implement the repo's dev
+    loop (flutter run / npm run dev / cargo run) here; until then it fails loudly."""
+    fail("dev subcommand is a placeholder - implement the local dev / hot-reload "
+         "loop (ScriptContract section 2.6) before using `build.py dev`.")
+
+
 def run_step(langs, phase, platform_slug=None, allow_cross=False):
+    if phase == "dev":
+        # ScriptContract section 2.6 (optional dev subcommand) - placeholder.
+        # Each repo fills in its local dev / hot-reload loop (e.g. `flutter run` /
+        # `npm run dev` / `cargo run`) before `build.py dev` becomes usable; until
+        # then it fails loudly so CI / humans cannot silently skip it.
+        fail("dev subcommand is a placeholder - implement the local dev / hot-reload "
+             "loop (ScriptContract section 2.6) before using `build.py dev`.")
+
     """Run one build/test phase through the repository's shared engine.
 
     All masking compute lives in core/; every wrapper is thin glue, so the
@@ -1090,6 +1106,8 @@ def main():
                            help="file holding the release-note text for the store release "
                                 "body (default: the annotated tag message of <version>)")
 
+    p_dev = subparsers.add_parser("dev", help="local dev / hot-reload loop (optional; ScriptContract section 2.6)")
+    add_common(p_dev)
     args = parser.parse_args()
     if not args.command:
         parser.print_help()
@@ -1099,7 +1117,7 @@ def main():
         "test": cmd_test,
         "clean": cmd_clean,
         "package": cmd_package,
-        "publish": cmd_publish,
+        "publish": cmd_publish, "dev": cmd_dev,
     }
     return handlers[args.command](args)
 

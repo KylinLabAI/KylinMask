@@ -145,3 +145,10 @@ python3 scripts/build.py publish --dry-run
 > (2) toolchain metadata its own tool insists on: `wrappers/java/{build,.gradle}`,
 > `wrappers/kotlin/{build,.gradle,.kotlin,bin}`,
 > `wrappers/swift/.build`, `wrappers/dart/{.dart_tool,pubspec.lock}`.
+
+## Build script: optional `dev` subcommand
+
+`scripts/build.py dev` is the local dev / hot-reload loop (ScriptContract section 2.6).
+Route the dev loop through it instead of running a bare `npm run dev` / `flutter run` /
+`cargo run`. It is currently a placeholder and fails loudly until the repo fills in its
+`cmd_dev` / `run_step` dev phase.
