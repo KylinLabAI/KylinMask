@@ -2,11 +2,15 @@
 // KylinMask — Swift SDK (SPM package over the C-FFI core).
 //
 // The `CKylinMask` system library target exposes core/include/kylinmask.h
-// (vendored copy — keep in sync) and links `libkylinmask`. Build the native
-// library first (`python3 scripts/build.py build` at the repo root) and make it
-// discoverable, e.g.:
-//   export LIBRARY_PATH="$LIBRARY_PATH:/path/to/build/<platform>/release/stage/lib"
-// or install libkylinmask into a standard library directory.
+// (vendored copy — keep in sync) and links `libkylinmask`.
+//
+// This package is THIN: it carries no core library. The core is published as its
+// own `<os>-<arch>` slice and `kyart` assembles it into the version directory, so
+// a consumer points the linker at the assembled root, e.g.:
+//   export LIBRARY_PATH="$LIBRARY_PATH:<version>/lib/darwin-arm64"
+// (or install libkylinmask into a standard library directory). In-repo builds are
+// driven by scripts/local.py, which sets this to
+// build/<platform>/release/stage/lib.
 import PackageDescription
 
 let package = Package(

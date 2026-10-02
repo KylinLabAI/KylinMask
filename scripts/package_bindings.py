@@ -650,60 +650,43 @@ class Packer:
         self.done("go", dest)
 
     def pack_swift(self):
+        """Ship the Swift wrapper as a SOURCE SwiftPM package (thin).
+
+        The wrapper is a SwiftPM package whose `CKylinMask` system-library target
+        links `libkylinmask` from the ASSEMBLED version root
+        (<version>/lib/<slug>/) and reads the headers from <version>/include, so it
+        embeds NO core. The previous form — an XCFramework built from every
+        platform's libkylinmask.a (lipo-merged per OS family) — was exactly the
+        fat bundle the layered model removes.
+        """
         src = WRAPPERS / "swift"
         if not (src / "Package.swift").is_file():
             return self.skip("swift", f"{src}/Package.swift missing")
-        if not have("xcodebuild"):
-            return self.skip("swift", "xcodebuild not on PATH (XCFramework)")
-        libs = []
-        for plat in SWIFT_UNIVERSAL_PLATFORMS:
-            if self.platforms is not None and plat not in self.platforms:
-                continue
-            tgz = find_native_tarball(self.version, plat)
-            if tgz is None:
-                self.skip(f"swift/{plat}", f"native tarball for {plat} not built")
-                continue
-            libs.append((plat, tgz))
-        if not libs:
-            return self.fail("swift", "no Apple native tarball available — "
-                                     "an XCFramework without the core lib is useless")
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            args = ["xcodebuild", "-create-xcframework"]
-            # xcodebuild rejects two slices of the same OS ("macos-arm64 and
-            # macos-x86_64 represent two equivalent library definitions"), so
-            # same-OS archs are merged into one fat lib with lipo first — one
-            # -library per OS family.
-            families: dict[str, list] = {}
-            for plat, tgz in libs:
-                families.setdefault(plat.split("-")[0], []).append((plat, tgz))
-            for family, members in families.items():
-                inputs = []
-                for plat, tgz in members:
-                    native = tmp / plat
-                    extract_native(tgz, native)
-                    inputs.append(str(native / "lib" / "libkylinmask.a"))
-                if len(inputs) > 1 and not have("lipo"):
-                    return self.skip("swift", f"lipo not on PATH (needed to "
-                                              f"merge {family} slices)")
-                merged = tmp / family / "lib"
-                merged.mkdir(parents=True, exist_ok=True)
-                out = merged / "libkylinmask.a"
-                if len(inputs) == 1:
-                    shutil.copy2(inputs[0], out)
+            root = tmp / "swift"
+            root.mkdir(parents=True)
+            # Sources only: the in-repo tests resolve fixtures via repo-relative
+            # paths (../../../../test/fixtures/...), which do not exist once the
+            # package is published at <version>/swift/ — shipping them would hand
+            # consumers a test suite that cannot run.
+            for item in ("Package.swift", "README.md", "Sources"):
+                s2 = src / item
+                if not s2.exists():
+                    continue
+                if s2.is_dir():
+                    shutil.copytree(s2, root / item,
+                                    ignore=shutil.ignore_patterns(
+                                        ".build", ".swiftpm", "__pycache__",
+                                        ".DS_Store"))
                 else:
-                    run(["lipo", "-create", "-output", str(out), *inputs],
-                        check=self.strict)
-                args += ["-library", str(out),
-                         "-headers", str(tmp / members[0][0] / "include")]
-            xc = tmp / "KylinMask.xcframework"
-            args += ["-output", str(xc)]
-            run(args, check=self.strict)
-            zpath = self.asset_path("swift-any", ext="zip")
-            with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as zf:
-                for p in sorted(xc.rglob("*")):
-                    zf.write(p, p.relative_to(tmp))
-            self.done("swift", zpath)
+                    shutil.copy2(s2, root / item)
+            # Package contents sit at the ARCHIVE ROOT, so <version>/swift/ IS the
+            # SwiftPM package root (A′) — no XCFramework wrapper directory.
+            dest = self.asset_path("swift-any")
+            tar_tree(root, dest)
+        self.assert_thin(dest, "swift-any")
+        self.done("swift", dest)
 
     # ── policy notes (no asset by design) ────────────────────────────────────
     @staticmethod
