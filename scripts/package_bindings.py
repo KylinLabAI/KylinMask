@@ -405,7 +405,11 @@ class Packer:
         bad = []
         for name in names:
             parts = name.replace("\\", "/").split("/")
-            if "include" in parts:
+            # A TOP-LEVEL include/ means the wrapper bundled the core's headers
+            # (the core owns them at <version>/include). A NESTED include/ is a
+            # binding's own vendored header (e.g. Swift's
+            # Sources/CKylinMask/include/kylinmask.h) — that is not core.
+            if len(parts) > 1 and parts[0] == "include":
                 bad.append(name)
                 continue
             for i, part in enumerate(parts[:-1]):
