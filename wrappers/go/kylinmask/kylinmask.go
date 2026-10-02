@@ -5,12 +5,21 @@
 package kylinmask
 
 /*
-// Paths match the published go asset layout — `go/`, `include/` and `lib/` sit
-// side by side in the tarball — so an extracted package links with no extra
-// flags. In-repo builds are driven by scripts/local.py, which overrides both via
+// Paths match the ASSEMBLED version directory (layered model / A′): this binding
+// is published at <version>/go/, the core slice for THIS host is assembled at
+// <version>/lib/<slug>/ and the headers at <version>/include — both ../.. from
+// ${SRCDIR}. The per-GOOS/GOARCH directives pick that host's slice; the flat
+// -L${SRCDIR}/../../lib line remains as a fallback for a legacy bundled layout.
+// In-repo builds are driven by scripts/local.py, which overrides both via
 // CGO_CFLAGS/CGO_LDFLAGS pointing into build/<platform>/release/stage: build/ is
 // the only artifact root (OutputFolder §9), there is no target/.
 #cgo CFLAGS: -I${SRCDIR}/../../include
+#cgo darwin,arm64 LDFLAGS: -L${SRCDIR}/../../lib/darwin-arm64 -lkylinmask
+#cgo darwin,amd64 LDFLAGS: -L${SRCDIR}/../../lib/darwin-x64 -lkylinmask
+#cgo linux,amd64 LDFLAGS: -L${SRCDIR}/../../lib/linux-x64 -lkylinmask
+#cgo linux,arm64 LDFLAGS: -L${SRCDIR}/../../lib/linux-arm64 -lkylinmask
+#cgo windows,amd64 LDFLAGS: -L${SRCDIR}/../../lib/windows-x64 -lkylinmask
+#cgo android,arm64 LDFLAGS: -L${SRCDIR}/../../lib/android-arm64 -lkylinmask
 #cgo LDFLAGS: -L${SRCDIR}/../../lib -lkylinmask -lpthread -ldl -lm
 #include <stdlib.h>
 #include "kylinmask.h"
