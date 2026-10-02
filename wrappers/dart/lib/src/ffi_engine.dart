@@ -79,10 +79,22 @@ final class FfiEngine implements MaskEngine {
     // build/<platform>/<config> slug cannot be derived portably from Dart.
     final env = Platform.environment['KYLINMASK_LIB'];
     if (env != null && env.isNotEmpty) candidates.add(env);
-    // Bundled all-platform core libs ship under `native/<platform>/` inside the
-    // package (dart reserves `lib/` for its own source). Pick the one for THIS
-    // runtime target so the published `dart-any` package works everywhere.
+    // ASSEMBLED version root (layered model / A'): the dart package is published
+    // at <version>/dart/, and the store assembles the core slice for THIS host at
+    // <version>/lib/<slug>/ — one level up from the package root. This is the
+    // primary source now that the wrapper is thin.
     final root = _packageRoot();
+    if (root != null) {
+      final dir = Directory(_join(Directory(root).parent.path, 'lib', _slug()));
+      if (dir.existsSync()) {
+        for (final n in names) {
+          final f = File(_join(dir.path, n));
+          if (f.existsSync()) candidates.add(f.path);
+        }
+      }
+    }
+    // Legacy bundled all-platform core libs ship under `native/<platform>/`
+    // inside the package (dart reserves `lib/` for its own source).
     if (root != null) {
       final dir = Directory(_join(root, 'native', _slug()));
       if (dir.existsSync()) {
