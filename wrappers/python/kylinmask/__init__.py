@@ -1,13 +1,17 @@
 """
 KylinMask Python binding (ctypes over the C-ABI core).
 
-The SDK ships ONE `python-any` package that bundles the core library for ALL
-platforms under `lib/<platform>/` (plus `include/`). At import we pick the core
-lib for the current runtime target:
+The `python-any` package is THIN: it ships only this binding, never the core.
+The core is published as its own `<os>-<arch>` slice and the store assembles the
+version directory, so at import we pick the core lib for the current runtime
+target from:
 
-  1. bundled all-platform core lib: `lib/<platform>/kylinmask.{so,dylib,dll}`
-  2. PYTHON_KYLINMASK_LIB environment variable (explicit path)
-  3. a system-installed `kylinmask` on the loader path
+  1. PYTHON_KYLINMASK_LIB environment variable (explicit path)
+  2. the ASSEMBLED version root: `<version>/lib/<platform>/kylinmask.*` — the
+     wrapper sits at `<version>/python/`, so that is ../lib/<platform>/ from here
+     (A′; the core is the dependency layer, the wrapper is the developer layer)
+  3. a bundled `lib/<platform>/` inside the package (legacy fat package only)
+  4. a system-installed `kylinmask` on the loader path
 
 where `<platform>` is `<os>-<arch>` (e.g. `linux-x64`, `darwin-arm64`,
 `windows-x64`, `android-arm64`). All public entry points are documented in API.md.
@@ -49,17 +53,23 @@ def _resolve_lib() -> ctypes.CDLL:
     system = platform.system().lower()
     name = {"windows": "kylinmask.dll", "darwin": "libkylinmask.dylib",
             "linux": "libkylinmask.so"}.get(system, "libkylinmask.so")
-    # 1) bundled all-platform core lib: lib/<platform>/<name>, where <platform>
-    #    is the slug for THIS runtime target (the python-any package carries all).
-    pkg_root = os.path.dirname(here)
-    bundled = os.path.join(pkg_root, "lib", _platform_slug(), name)
-    if os.path.exists(bundled):
-        return ctypes.CDLL(bundled)
-    # 2) explicit env override
+    # 1) explicit env override wins — it is the escape hatch for odd layouts.
     env_path = os.environ.get("PYTHON_KYLINMASK_LIB")
     if env_path and os.path.exists(env_path):
         return ctypes.CDLL(env_path)
-    # 3) system loader path
+    # 2) ASSEMBLED version root (layered model / A′): this binding is published at
+    #    <version>/python/, and the store assembles the core slice for this host at
+    #    <version>/lib/<slug>/ — one level up from the package root.
+    pkg_root = os.path.dirname(here)
+    assembled = os.path.normpath(
+        os.path.join(pkg_root, "..", "lib", _platform_slug(), name))
+    if os.path.exists(assembled):
+        return ctypes.CDLL(assembled)
+    # 3) legacy bundled all-platform core lib: <pkg>/lib/<platform>/<name>
+    bundled = os.path.join(pkg_root, "lib", _platform_slug(), name)
+    if os.path.exists(bundled):
+        return ctypes.CDLL(bundled)
+    # 4) system loader path
     return ctypes.CDLL(name)
 
 
