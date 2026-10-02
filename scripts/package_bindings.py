@@ -372,6 +372,54 @@ class Packer:
                  f"(a core-less SDK package is useless)")
 
     # ── platform-independent packages: ONE `-any`, all platforms' core libs ──
+    # ── thin-wrapper guard ───────────────────────────────────────────────────
+    _CORE_OS = ("linux", "darwin", "windows", "macos", "win32", "android",
+                "ios", "ohos", "freebsd", "netbsd", "openbsd")
+
+    def assert_thin(self, asset_path, label):
+        """A language wrapper must be THIN — no core libs, no headers.
+
+        The core is published as its own <os>-<arch> slice and the store assembles
+        it at <version>/lib/<slug>/, which the loader reaches at ../lib/<slug>. A
+        wrapper that also carries lib/<os>-<arch>/ (or native/<os>-<arch>/, or
+        include/) is the old fat bundle: it defeats on-demand pull (every consumer
+        downloads every platform's core) and creates a second source of truth for
+        the core. Fail at pack time rather than shipping it.
+        """
+        import tarfile as _tarfile
+        import zipfile as _zipfile
+        path = Path(asset_path)
+        if not path.is_file():
+            return
+        try:
+            if _zipfile.is_zipfile(path):
+                with _zipfile.ZipFile(path) as zf:
+                    names = zf.namelist()
+            elif _tarfile.is_tarfile(path):
+                with _tarfile.open(path, "r:*") as tf:
+                    names = tf.getnames()
+            else:
+                return
+        except (OSError, _tarfile.TarError, _zipfile.BadZipFile):
+            return
+        bad = []
+        for name in names:
+            parts = name.replace("\\", "/").split("/")
+            if "include" in parts:
+                bad.append(name)
+                continue
+            for i, part in enumerate(parts[:-1]):
+                if part in ("lib", "native") and "-" in parts[i + 1] \
+                        and parts[i + 1].split("-")[0] in self._CORE_OS:
+                    bad.append(name)
+                    break
+        if bad:
+            self.fail(label,
+                      "wrapper is NOT thin — it embeds the core "
+                      f"(e.g. {bad[0]}). The core is published as its own "
+                      "<os>-<arch> slice; the wrapper must reach it at "
+                      "../lib/<slug> in the assembled version directory.")
+
     def pack_python(self):
         src = WRAPPERS / "python"
         if not src.is_dir():
@@ -387,14 +435,13 @@ class Packer:
                     shutil.copytree(item, target, dirs_exist_ok=True)
                 else:
                     shutil.copy2(item, target)
-            # bundle every platform's core lib under lib/<platform>/ + include/
-            # (auto-collects all native tarballs present in build/dist/).
-            if bundle_native_libs(staging, self.platforms, self.version) == 0:
-                return self.fail("python",
-                                 "no native core tarball available for any "
-                                 "platform — cannot build a working package")
+            # Layered model: a wrapper is THIN — it ships only its own binding
+            # (source + glue), never the core. The core is published as its own
+            # <os>-<arch> slice and the store assembles it at
+            # <version>/lib/<slug>/, which the loader reaches at ../lib/<slug>.
             dest = self.asset_path("python-any")
             tar_tree(staging, dest)
+            self.assert_thin(dest, "python-any")
         self.done("python", dest)
 
     def pack_dart(self):
@@ -411,15 +458,10 @@ class Packer:
                     shutil.copytree(item, target, dirs_exist_ok=True)
                 else:
                     shutil.copy2(item, target)
-            # dart reserves `lib/` for source, so the bundled core libs live under
-            # `native/<platform>/` instead of the usual `lib/<platform>/`.
-            if bundle_native_libs(staging, self.platforms, self.version,
-                                  lib_subdir="native") == 0:
-                return self.fail("dart",
-                                 "no native core tarball available for any "
-                                 "platform — cannot build a working package")
+            # (was: bundled core under native/<platform>/) — thin wrapper now.
             dest = self.asset_path("dart-any")
             tar_tree(staging, dest)
+            self.assert_thin(dest, "dart-any")
         self.done("dart", dest)
 
     def pack_node(self):
@@ -457,10 +499,8 @@ class Packer:
         # in the tarball. Start empty so the bundle is exactly build/dist/.
         for sub in ("lib", "include"):
             shutil.rmtree(src / sub, ignore_errors=True)
-        if bundle_native_libs(src, self.platforms, self.version) == 0:
-            return self.fail("node",
-                             "no native core tarball available for any platform "
-                             "— cannot build a working NAPI addon")
+        # (was: bundled core under lib/<platform>/ + include/) — thin wrapper now;
+        # binding.gyp resolves the core from the assembled version root.
         run(["npm", "pack", "--pack-destination", str(OUT)], cwd=src,
             check=self.strict)
         packed = OUT / f"kylinlab-kylinmask-{read_version()}.tgz"
@@ -524,12 +564,10 @@ class Packer:
                     shutil.copytree(src, dest)
                 else:
                     shutil.copy2(src, dest)
-            if bundle_native_libs(root, self.platforms, self.version) == 0:
-                return self.fail("node",
-                                 "no native core tarball available for any platform "
-                                 "— cannot build a working NAPI addon")
+            # (was: bundled core under lib/<platform>/ + include/) — thin wrapper now.
             dest = self.asset_path("ts-any")
             tar_tree(staging, dest)
+            self.assert_thin(dest, "ts-any")
         self.done("node", dest)
 
     def pack_js_lite(self):
@@ -565,17 +603,14 @@ class Packer:
             return self.skip("java", reason)
         with tempfile.TemporaryDirectory() as staging:
             staging = Path(staging)
-            # bundle every platform's core lib under lib/<platform>/ + include/
-            embedded = bundle_native_libs(staging, self.platforms, self.version)
-            if embedded == 0:
-                self.fail("java", "no native core tarball available for any "
-                                   "platform — a jar without the core lib is useless")
+            # (was: bundled core under lib/<platform>/ + include/) — thin wrapper now.
             for j in jars:
                 shutil.copy2(j, staging / j.name)
             dest = self.asset_path("java-any")
             with tarfile.open(dest, "w:gz") as tf:
                 for entry in sorted(staging.iterdir()):
                     tf.add(entry, arcname=entry.name)
+        self.assert_thin(dest, "java-any")
         self.done("java", dest)
 
     def pack_kotlin(self):
@@ -588,19 +623,14 @@ class Packer:
             return self.skip("kotlin", reason)
         with tempfile.TemporaryDirectory() as staging:
             staging = Path(staging)
-            # bundle every platform's core lib under lib/<platform>/ + include/
-            # (the kotlin module compiles the java sources via sourceSets, so this
-            # jar is self-contained for Android consumers: Kotlin facade + JNA glue)
-            embedded = bundle_native_libs(staging, self.platforms, self.version)
-            if embedded == 0:
-                self.fail("kotlin", "no native core tarball available for any "
-                                     "platform — a jar without the core lib is useless")
+            # (was: bundled core under lib/<platform>/ + include/) — thin wrapper now.
             for j in jars:
                 shutil.copy2(j, staging / j.name)
             dest = self.asset_path("kotlin-any")
             with tarfile.open(dest, "w:gz") as tf:
                 for entry in sorted(staging.iterdir()):
                     tf.add(entry, arcname=entry.name)
+        self.assert_thin(dest, "kotlin-any")
         self.done("kotlin", dest)
 
     # ── link-time packages (embed ALL platforms' native bits in one -any) ────
@@ -611,37 +641,13 @@ class Packer:
             staging = Path(staging)
             shutil.copytree(WRAPPERS / "go", staging / "go",
                             ignore=shutil.ignore_patterns(".git"))
-            lib_root = staging / "lib"
-            lib_root.mkdir()
-            include_dir = staging / "include"
-            embedded = 0
-            for plat in (self.platforms
-                         or [p for p, _ in discover_native_tarballs(self.version)]):
-                tgz = find_native_tarball(self.version, plat)
-                if tgz is None:
-                    self.skip(f"go/{plat}", f"native tarball for {plat} not built")
-                    continue
-                with tempfile.TemporaryDirectory() as tmp:
-                    native = Path(tmp) / "native"
-                    extract_native(tgz, native)
-                    dest_lib = lib_root / plat
-                    dest_lib.mkdir(parents=True, exist_ok=True)
-                    src_lib = native / "lib"
-                    if src_lib.exists():
-                        shutil.copytree(src_lib, dest_lib, dirs_exist_ok=True)
-                    if not include_dir.exists() and (native / "include").exists():
-                        shutil.copytree(native / "include", include_dir)
-                embedded += 1
-            if embedded == 0:
-                self.fail("go", "no native core tarball available for any "
-                               "platform — a go package without the core lib "
-                               "is useless")
-                return
+            # (was: bundled core under lib/<platform>/ + include/) — thin wrapper now.
             dest = self.asset_path("go-any")
             with tarfile.open(dest, "w:gz") as tf:
                 for entry in sorted(staging.iterdir()):
                     tf.add(entry, arcname=entry.name)
-            self.done("go", dest)
+            self.assert_thin(dest, "go-any")
+        self.done("go", dest)
 
     def pack_swift(self):
         src = WRAPPERS / "swift"
