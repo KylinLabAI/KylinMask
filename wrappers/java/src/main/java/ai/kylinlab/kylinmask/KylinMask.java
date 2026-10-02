@@ -34,9 +34,21 @@ public class KylinMask {
                 var code = KylinMask.class.getProtectionDomain().getCodeSource();
                 if (code != null) {
                     File jar = new File(code.getLocation().toURI());
-                    File base = jar.getParentFile(); // distribution root: jars + lib/
-                    File plat = new File(base, "lib/" + platformSlug());
-                    if (plat.isDirectory()) dir = plat.getAbsolutePath();
+                    File base = jar.getParentFile(); // <version>/java/
+                    // ASSEMBLED version root (layered model / A′): the jar is
+                    // published at <version>/java/ and the store assembles the
+                    // core slice for THIS host at <version>/lib/<slug>/ — one
+                    // level up from the jar. Try it before the legacy bundled
+                    // lib/<platform>/ that used to ship inside the package.
+                    File parent = base.getParentFile();
+                    File assembled = parent == null ? null
+                            : new File(parent, "lib/" + platformSlug());
+                    if (assembled != null && assembled.isDirectory()) {
+                        dir = assembled.getAbsolutePath();
+                    } else {
+                        File plat = new File(base, "lib/" + platformSlug());
+                        if (plat.isDirectory()) dir = plat.getAbsolutePath();
+                    }
                 }
             } catch (Exception ignored) {
             }
