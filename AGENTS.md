@@ -2,6 +2,12 @@
 
 Behavioral guidelines and repo instructions for AI agents working in this repo.
 
+
+<!-- ════════════════════════════════════════════════════════════════════════
+     PART 1 — STANDARD (generated & maintained by repo-instruction-files skill)
+     Do not hand-edit. Regenerate via the skill instead.
+     ════════════════════════════════════════════════════════════════════════ -->
+
 ## BLOCKING REQUIREMENT — READ THIS FIRST
 
 Before doing any work, your FIRST action MUST be to read [README.md](README.md)
@@ -9,6 +15,7 @@ and [docs/references.md](docs/references.md). The engineering & production docs
 are symlinked from the centralized `kylin_app` doc repo
 (`kylin_app/draft/KylinMask/docs/{engineering,production}`); edit those
 canonical files, not copies. Do not skip this step.
+
 
 ## Behavioral Guidelines
 
@@ -29,6 +36,51 @@ canonical files, not copies. Do not skip this step.
 ### 4. Goal-Driven Execution
 - Define verifiable success criteria; loop until tests are green.
 
+
+## Editing Rules
+
+- Match existing Rust style; surgical changes only.
+- Update canonical docs in `kylin_app/draft/KylinMask/docs/` when behavior changes.
+- Do not modify generated `wrappers/node/build/` artifacts by hand.
+
+
+## Quality Bar
+
+- `python3 scripts/build.py test` green (unit + integration + FFI + doctest).
+- Per-SDK smoke tests green: `python3 wrappers/python/test_kylinmask.py`, `go test ./wrappers/go/kylinmask`, `node wrappers/node/test/kylinmask.test.js` (after `npm run build`).
+- Cross-language conformance green: `python3 test/runners/conformance.py --lang python --lang node` (see `test/README.md`).
+- `CARGO_TARGET_DIR=$PWD/build/<platform> cargo clippy` clean; `cargo fmt --check` passes.
+- No compute leaks into a wrapper; FFI output byte-identical across languages.
+
+
+## Runtime & Temp Files (MANDATORY)
+
+All runtime-generated artifacts (debug logs, screenshots, Playwright profiles,
+cloned working copies, build scratch) MUST go to the system temp folder, never
+into the repo tree:
+
+- macOS/Linux: `$TMPDIR` (fallback `/tmp`); Windows: `$TEMP`.
+- Prefer a repo-scoped subdir, e.g. `$TMPDIR/KylinMask/<purpose>/`.
+- Never `git add` these. (A prior incident left debug `.png` files committed under `scripts/` because this convention was absent.)
+
+
+## Secrets In Config / Env Files (MANDATORY)
+
+When the user supplies a config or env file containing secrets, never expose those
+values in the chat session or as command-line arguments. Load them into the process
+environment at runtime and use them silently; keep `.env` / credential files
+gitignored and never commit them.
+
+<!-- ────────────────────────────────────────────────────────────────────────
+     END OF PART 1 — STANDARD
+     ──────────────────────────────────────────────────────────────────────── -->
+
+<!-- ════════════════════════════════════════════════════════════════════════
+     PART 2 — REPO-SPECIFIC GUIDELINES
+     Owned by the repo maintainer. Add repo-specific rules below this line.
+     You may freely edit here; try to keep PART 1 untouched.
+     ════════════════════════════════════════════════════════════════════════ -->
+
 ## Core Modules
 
 The SDK is a single Rust core (`kylinmask` crate) + a flat set of language
@@ -42,6 +94,7 @@ wrappers. Module ownership (see `core_module_design.md` for contracts):
 - `core/src/config.rs` — JSON `Config` load + hot-reload.
 - `wrappers/<lang>/` — thin glue only; **no compute** in any wrapper.
 
+
 ## Skeleton Rules
 
 - **One compute layer.** All masking logic lives in `core/`. Wrappers are glue.
@@ -51,6 +104,7 @@ wrappers. Module ownership (see `core_module_design.md` for contracts):
 - **Tests are a gate.** Every acceptance criterion has a test. `python3 scripts/build.py test` (unit + integration + FFI + doctest) and per-SDK smoke tests must be green.
 - **Docs are canonical in `kylin_app`.** `docs/engineering` and `docs/production` are symlinks — do not commit resolved copies.
 - **Keep the brief's scope.** SDK only; no GUI, no productized compliance reporting in this repo.
+
 
 ## Distribution Policy (MANDATORY)
 
@@ -84,29 +138,6 @@ CI 有两条轨，产物一致：**内网 Woodpecker 集群**（`.woodpecker/*.y
 - 二进制**永不进 git**，只作为 Release Assets；release 仓库只放资产与文档，不放源码。
 - 版本号唯一真源：`Cargo.toml` 的 `[workspace.package] version`；release tag = `v<ver>`；各 wrapper 版本号与之对齐。
 
-## Editing Rules
-
-- Match existing Rust style; surgical changes only.
-- Update canonical docs in `kylin_app/draft/KylinMask/docs/` when behavior changes.
-- Do not modify generated `wrappers/node/build/` artifacts by hand.
-
-## Quality Bar
-
-- `python3 scripts/build.py test` green (unit + integration + FFI + doctest).
-- Per-SDK smoke tests green: `python3 wrappers/python/test_kylinmask.py`, `go test ./wrappers/go/kylinmask`, `node wrappers/node/test/kylinmask.test.js` (after `npm run build`).
-- Cross-language conformance green: `python3 test/runners/conformance.py --lang python --lang node` (see `test/README.md`).
-- `CARGO_TARGET_DIR=$PWD/build/<platform> cargo clippy` clean; `cargo fmt --check` passes.
-- No compute leaks into a wrapper; FFI output byte-identical across languages.
-
-## Runtime & Temp Files (MANDATORY)
-
-All runtime-generated artifacts (debug logs, screenshots, Playwright profiles,
-cloned working copies, build scratch) MUST go to the system temp folder, never
-into the repo tree:
-
-- macOS/Linux: `$TMPDIR` (fallback `/tmp`); Windows: `$TEMP`.
-- Prefer a repo-scoped subdir, e.g. `$TMPDIR/KylinMask/<purpose>/`.
-- Never `git add` these. (A prior incident left debug `.png` files committed under `scripts/` because this convention was absent.)
 
 ## Common Commands
 
@@ -146,9 +177,45 @@ python3 scripts/build.py publish --dry-run
 > `wrappers/kotlin/{build,.gradle,.kotlin,bin}`,
 > `wrappers/swift/.build`, `wrappers/dart/{.dart_tool,pubspec.lock}`.
 
+
 ## Build script: optional `dev` subcommand
 
 `scripts/build.py dev` is the local dev / hot-reload loop (ScriptContract section 2.6).
 Route the dev loop through it instead of running a bare `npm run dev` / `flutter run` /
 `cargo run`. It is currently a placeholder and fails loudly until the repo fills in its
 `cmd_dev` / `run_step` dev phase.
+
+## Unified Build
+
+- Single entrypoint: `python3 scripts/build.py build` — run it from the repo root; do
+  not hand-run the language toolchain per sub-project.
+
+- CI parity: use the same script entrypoint CI calls in `.github/workflows/ci.yml` (and
+  `release.yml` for release-shaped builds). CI adds its own selectors/flags (`--lang`,
+  `--platform`, `--version`, `--strict`) — the shared part is the script and the build
+  steps inside it, so changing those means changing both.
+
+- Dev build: `python3 scripts/build.py dev` (a placeholder in this repo — it fails loudly
+  until its dev phase is implemented).
+- Release-shaped build: `python3 scripts/build.py build` followed by
+  `python3 scripts/build.py package`, as `release.yml` invokes them.
+
+- Output lands in `build/` (the single artifact root, gitignored). Never `git add`
+  build artifacts.
+
+## SDK / Tool Detection & Install
+
+- Required: the toolchains of the languages declared in `LANGS` (`scripts/build.py`): `rust`,
+  `cpp`, `python`, `go`, `swift`, `dart`, `node`, `js-lite`, `java`, `kotlin`. A bare
+  `build` builds all of them — narrow it with `--lang <language>`.
+
+  External CLIs must resolve on `$PATH` (Windows `%PATH%`) at runtime, never via a
+  hardcoded absolute path.
+
+- Detect before build: `scripts/build.py` probes the toolchain of every language it is
+  about to build and reports what is missing; without `--strict` it skips the affected
+  language, so treat a `skip [lang]` line as a failure. There is no `doctor` subcommand.
+
+- Install: language toolchains via the platform package manager / version manager;
+  anything installed by hand goes to `~/dev-tools/<tool>-<version>` (one canonical
+  version per tool — see the `dev-tools-policy` skill).
