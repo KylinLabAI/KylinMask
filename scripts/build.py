@@ -980,20 +980,14 @@ def cmd_publish(args):
 
     # A publish that cannot reach the store MUST fail loudly. An unfilled
     # placeholder that exits 0 would publish nothing while CI reports green.
-    # `--dry-run` is a pure PREVIEW, so it is the one case that must still work on a
-    # machine with no store checkout at all: the derived command is printed against a
-    # placeholder instead of hard-failing (the retired scripts/publish.py previewer
-    # had the same property).
-    dry_run = getattr(args, "dry_run", False)
+    # (`publish --dry-run` returns above, before any store interaction.)
     ka_dir, kyart = kyart_cli()
     if kyart is None:
-        if not dry_run:
-            fail("KylinArtifacts CLI (scripts/kyart.py) not found — set KYLINARTIFACTS_DIR "
-                 "(or KYLIN_OPC_DIR) to the central-store checkout. `kyart` is not a "
-                 "package-manager install (Engine term mapping table).")
-        log("  note: no KylinArtifacts checkout resolved — --dry-run previews the command anyway")
-    ka_arg = str(ka_dir) if ka_dir else "<KYLINARTIFACTS_DIR>"
-    cli_arg = str(kyart) if kyart else "<KYLINARTIFACTS_DIR>/scripts/kyart.py"
+        fail("KylinArtifacts CLI (scripts/kyart.py) not found — set KYLINARTIFACTS_DIR "
+             "(or KYLIN_OPC_DIR) to the central-store checkout. `kyart` is not a "
+             "package-manager install (Engine term mapping table).")
+    ka_arg = str(ka_dir)
+    cli_arg = str(kyart)
 
     # The note goes to the store as `--notes`, i.e. the release body on the store's
     # release page. It is attached HERE (never by the caller) for the same reason
@@ -1024,8 +1018,6 @@ def cmd_publish(args):
     log("  note: no `c++` binding asset — the header-only C++ wrapper ships inside the "
         "native core tarballs (the store slot grammar cannot express `c++`; see "
         "scripts/README.md)")
-    if dry_run:
-        log("  dry-run: nothing is uploaded; the publish commands are printed below")
     for asset in assets:
         # <product>-<version>-<platform>.<ext> → strip the product/version prefix
         # and the (compound) extension to recover the platform slug; the store
@@ -1053,14 +1045,9 @@ def cmd_publish(args):
         if notes:
             shown[shown.index("--notes") + 1] = \
                 "<%d-byte release note from %s>" % (notes_bytes, notes_src)
-        if dry_run:
-            log("  would run: " + " ".join(shown))
-            continue
         log("::group::%s (%s)" % (asset.name, platform_slug))
         run(cmd, display=shown)
         log("::endgroup::")
-    if dry_run:
-        log("  dry-run complete: %d asset(s), no upload performed" % len(assets))
     return 0
 
 

@@ -73,7 +73,7 @@ python3 scripts/build.py publish --version v0.1.0-rc2 --strict --dry-run  # buil
 
 `--dry-run` still builds and packages (so the printed command is the real one — only the
 release-note text is elided, see below, and with no store checkout resolved the store path and
-CLI are printed as `<KYLINARTIFACTS_DIR>` placeholders) and skips only the upload. `--skip-build` is gone on
+CLI would be invoked (derived per staged asset, `--release-type` attached). It executes nothing — no build, no packaging, no upload.
 purpose: it was a second way to say "use what is already staged", and `publish` already detects
 this version's assets in `build/dist/` and skips the rebuild itself.
 
