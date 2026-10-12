@@ -91,7 +91,7 @@ in. When nothing resolves, `publish` logs a loud `WARNING` and **continues** —
 release *description*, and it must not be able to block the artifacts themselves. `--notes-file
 <path>` overrides the derived source; it is an explicit operator input, so a wrong path or an
 empty file hard-fails (same loud semantics as the rest of `publish`) **before** anything is
-uploaded. The note is summarized — never dumped — in the log and in `--dry-run` output.
+uploaded. The note is summarized — never dumped — in the log.
 
 **Recorded decision — the `c++` token has no store slot.** The store's slot grammar is
 `any` or `[a-z0-9]+(-[a-z0-9]+)*`, which cannot express `c++` (the `+`). The header-only C++
