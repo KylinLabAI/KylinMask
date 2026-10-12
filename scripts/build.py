@@ -959,6 +959,10 @@ def cmd_publish(args):
             # package's `all` selects (it never adds a binding implicitly)
             pkg_args.lang = ",".join(bindings) if bindings else "all"
         cmd_package(pkg_args)
+    if DRY_RUN:
+        log("  [dry-run] would build + package, then run the derived KylinArtifacts "
+            "publish command(s) WITHOUT uploading")
+        return 0
     # PackageConfig §8: this exact derivation is the single implementation — it
     # must not be a `"-rc" in version` substring check, and the caller never
     # passes --release-type itself (Engine §4.4).
@@ -967,8 +971,9 @@ def cmd_publish(args):
         % (PRODUCT, version, release_type))
 
     assets = sorted(
-        item for item in DIST_ROOT.iterdir()
-        if item.is_file() and item.name.startswith(prefix) and not item.name.endswith(".sha256"))
+        (item for item in DIST_ROOT.iterdir()
+         if item.is_file() and item.name.startswith(prefix) and not item.name.endswith(".sha256")),
+    ) if DIST_ROOT.is_dir() else []
     if not assets:
         fail("nothing to publish: build/dist/ holds no '%s*' asset — run `package` first "
              "(ScriptContract §2.4: package output IS publish input)" % prefix)
@@ -1099,13 +1104,6 @@ def main():
     add_common(p_package)
     p_publish = subparsers.add_parser("publish", help="build + publish (ScriptContract §2.5)")
     add_common(p_publish)
-    # An option OF the publish subcommand (never a new top-level flag): preview the
-    # derived publish commands on the single release-type/kyart code path without
-    # uploading. Replaces the retired private `scripts/publish.py` previewer, so the
-    # release-type derivation stays in exactly one place (ScriptContract §6.4).
-    # The store release body. Default source is the annotated tag message of
-    # <version> (the note app-release-note-creator authored); this is the override for
-    # a repo that keeps the note elsewhere.
     p_publish.add_argument("--notes-file", default="",
                            help="file holding the release-note text for the store release "
                                 "body (default: the annotated tag message of <version>)")
