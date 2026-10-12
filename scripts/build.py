@@ -1037,10 +1037,9 @@ def cmd_publish(args):
             # Same note on every asset: the store's release is per product+version,
             # not per asset, and it refreshes the body from `--notes` on re-publish.
             cmd += ["--notes", notes]
-        # Never paste the whole note into the log — neither in the preview nor on the
-        # real path (15 assets × a multi-line note would bury the run) — so the argv
-        # echoed here carries a summary in its place. This is LOG-ONLY: `run()` still
-        # executes `cmd` itself.
+        # Never paste the whole note into the log (15 assets × a multi-line note
+        # would bury the run) — the echoed argv carries a summary in its place.
+        # This is LOG-ONLY: `run()` still executes `cmd` itself.
         shown = list(cmd)
         if notes:
             shown[shown.index("--notes") + 1] = \

@@ -68,14 +68,14 @@ their only unique capability is now an option **of this subcommand**:
 
 ```bash
 python3 scripts/build.py publish --version v0.1.0-rc2 --strict            # real publish
-python3 scripts/build.py publish --version v0.1.0-rc2 --strict --dry-run  # build + pack, print the command, no upload
+python3 scripts/build.py publish --version v0.1.0-rc2 --strict --dry-run  # preview only: exit 0, no build/pack/upload
 ```
 
-`--dry-run` still builds and packages (so the printed command is the real one — only the
-release-note text is elided, see below, and with no store checkout resolved the store path and
-CLI would be invoked (derived per staged asset, `--release-type` attached). It executes nothing — no build, no packaging, no upload.
-purpose: it was a second way to say "use what is already staged", and `publish` already detects
-this version's assets in `build/dist/` and skips the rebuild itself.
+`--dry-run` is a pure preview: `publish` prints the would-be build + package + publish
+flow and exits 0 before any store interaction — it executes nothing (no build, no
+packaging, no upload, no network). The real run derives the per-asset
+`kyart publish` command itself (`--release-type` attached); the release-note text is
+elided from the log (see below).
 
 **The store release body comes from the annotated tag message.** Each `kyart publish` call
 carries `--notes <the annotated tag message of <version>>`, which is the note
