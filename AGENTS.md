@@ -178,12 +178,9 @@ python3 scripts/build.py publish --dry-run
 > `wrappers/swift/.build`, `wrappers/dart/{.dart_tool,pubspec.lock}`.
 
 
-## Build script: optional `dev` subcommand
+## Build script dev subcommand (omitted in this repo)
 
-`scripts/build.py dev` is the local dev / hot-reload loop (ScriptContract section 2.6).
-Route the dev loop through it instead of running a bare `npm run dev` / `flutter run` /
-`cargo run`. It is currently a placeholder and fails loudly until the repo fills in its
-`cmd_dev` / `run_step` dev phase.
+KylinMask is a multi-language binding/SDK repo (no runnable app), so no dev loop is detectable and the optional subcommand is omitted rather than shipped as a `fail()` placeholder (ScriptContract §2.6). Routine verification runs through `python3 scripts/build.py test`.
 
 ## Unified Build
 
@@ -195,8 +192,6 @@ Route the dev loop through it instead of running a bare `npm run dev` / `flutter
   `--platform`, `--version`, `--strict`) — the shared part is the script and the build
   steps inside it, so changing those means changing both.
 
-- Dev build: `python3 scripts/build.py dev` (a placeholder in this repo — it fails loudly
-  until its dev phase is implemented).
 - Release-shaped build: `python3 scripts/build.py build` followed by
   `python3 scripts/build.py package`, as `release.yml` invokes them.
 

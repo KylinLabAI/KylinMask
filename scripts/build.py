@@ -33,6 +33,10 @@ DIST_ROOT = BUILD_ROOT / "dist"
 # ScriptContract §3.1: full set of --lang values
 LANGS = ("rust", "cpp", "python", "go", "swift", "dart", "node", "js-lite", "java", "kotlin", )
 
+# Runtime switches -- set from args in main(). Kept module-level so the thin
+# wrappers below stay signature-stable (ScriptContract §0: zero business logic).
+DRY_RUN = False      # --dry-run: print every command, execute nothing
+
 # Language BINDINGS that produce a release asset (AGENTS.md Distribution Policy).
 # `rust` / `cpp` are BUILD languages with no binding asset of their own (cpp ships
 # inside the native tarball), so `package --lang` accepts only these — forwarding a
@@ -226,6 +230,9 @@ def host_native():
 
 def rmtree(path):
     """Remove a file or a directory tree (clean lists hold both kinds)."""
+    if DRY_RUN:
+        log("  [dry-run] would remove " + str(path))
+        return
     if path.is_dir():
         shutil.rmtree(str(path))
         log("  removed " + str(path))
@@ -247,11 +254,14 @@ def run(cmd, cwd=None, check=True, display=None):
     # missing-toolchain condition — report it as such instead of letting
     # subprocess raise a bare FileNotFoundError traceback (ScriptContract §3.4).
     exe = shutil.which(argv[0])
-    if not exe:
+    if not exe and not DRY_RUN:
         fail("toolchain executable '%s' not found on PATH (ScriptContract §3.4); "
              "the first token of every command must be resolvable" % argv[0])
-    argv[0] = exe
+    if exe:
+        argv[0] = exe
     log("  $ " + " ".join(display if display is not None else argv))
+    if DRY_RUN:
+        return 0
     result = subprocess.run(argv, cwd=str(cwd) if cwd else None, check=False)
     if check and result.returncode != 0:
         fail("command failed with exit code %d: %s"
@@ -478,6 +488,9 @@ def build_dir(platform_slug, config):
 def ensure_layout(platform_slug, config):
     """OutputFolder §0: build/<platform>/<config>/{gen,obj,lib,bin,stage,test,pkg}"""
     root = build_dir(platform_slug, config)
+    if DRY_RUN:
+        log("  [dry-run] would create layout under " + str(root))
+        return root
     for sub in ("gen", "obj", "lib", "bin", "stage", "test", "pkg"):
         (root / sub).mkdir(parents=True, exist_ok=True)
     return root
@@ -502,23 +515,7 @@ def assert_engine_config(config):
              "(OutputFolder §3.3)" % (config, config))
 
 
-def cmd_dev(args):
-    """ScriptContract section 2.6: local dev / hot-reload loop (optional). Placeholder.
-    Interactive / long-running; not a delivery producer. Implement the repo's dev
-    loop (flutter run / npm run dev / cargo run) here; until then it fails loudly."""
-    fail("dev subcommand is a placeholder - implement the local dev / hot-reload "
-         "loop (ScriptContract section 2.6) before using `build.py dev`.")
-
-
 def run_step(langs, phase, platform_slug=None, allow_cross=False):
-    if phase == "dev":
-        # ScriptContract section 2.6 (optional dev subcommand) - placeholder.
-        # Each repo fills in its local dev / hot-reload loop (e.g. `flutter run` /
-        # `npm run dev` / `cargo run`) before `build.py dev` becomes usable; until
-        # then it fails loudly so CI / humans cannot silently skip it.
-        fail("dev subcommand is a placeholder - implement the local dev / hot-reload "
-             "loop (ScriptContract section 2.6) before using `build.py dev`.")
-
     """Run one build/test phase through the repository's shared engine.
 
     All masking compute lives in core/; every wrapper is thin glue, so the
@@ -751,8 +748,15 @@ def cmd_package(args):
     # `any` is tolerated here because it means "assemble the bindings only".
     platform_slugs = target_platforms(args, allow_explicit_any=True)
     version = resolve_version(args.version)
-    DIST_ROOT.mkdir(parents=True, exist_ok=True)
+    if DRY_RUN:
+        log("  [dry-run] would ensure " + str(DIST_ROOT))
+    else:
+        DIST_ROOT.mkdir(parents=True, exist_ok=True)
     log("package %s %s %s" % (PRODUCT, version, ", ".join(platform_slugs) or "(no native platform)"))
+    if DRY_RUN:
+        log("  [dry-run] would drive the repo packagers (local.py / package_bindings.py) "
+            "and stage assets into " + str(DIST_ROOT))
+        return 0
 
     # A CROSS platform in the local dev policy is a "try this too", so it follows
     # the SAME rule as `build`: one whose `build` produced nothing (a cross target
@@ -1069,6 +1073,10 @@ def add_common(parser):
                         help="missing toolchain = failure (required for CI; local best-effort)")
     parser.add_argument("--allow-cross", action="store_true",
                         help="open non-host-native targets within the matrix (ScriptContract §3.2)")
+    # Lightweight-task switches: the entry point stays single, but heavy steps can be
+    # switched off so `build.py` is cheap enough to run every day (ScriptContract §0).
+    parser.add_argument("--dry-run", action="store_true",
+                        help="print every command, execute nothing (zero side effects)")
 
 
 def main():
@@ -1095,10 +1103,6 @@ def main():
     # derived publish commands on the single release-type/kyart code path without
     # uploading. Replaces the retired private `scripts/publish.py` previewer, so the
     # release-type derivation stays in exactly one place (ScriptContract §6.4).
-    p_publish.add_argument("--dry-run", action="store_true",
-                           help="build + package, then print the derived KylinArtifacts "
-                                "publish command(s) WITHOUT uploading (the release-note "
-                                "text is summarized in place, not printed in full)")
     # The store release body. Default source is the annotated tag message of
     # <version> (the note app-release-note-creator authored); this is the override for
     # a repo that keeps the note elsewhere.
@@ -1106,18 +1110,18 @@ def main():
                            help="file holding the release-note text for the store release "
                                 "body (default: the annotated tag message of <version>)")
 
-    p_dev = subparsers.add_parser("dev", help="local dev / hot-reload loop (optional; ScriptContract section 2.6)")
-    add_common(p_dev)
     args = parser.parse_args()
     if not args.command:
         parser.print_help()
         return 1
+    global DRY_RUN
+    DRY_RUN = getattr(args, "dry_run", False)
     handlers = {
         "build": cmd_build,
         "test": cmd_test,
         "clean": cmd_clean,
         "package": cmd_package,
-        "publish": cmd_publish, "dev": cmd_dev,
+        "publish": cmd_publish,
     }
     return handlers[args.command](args)
 

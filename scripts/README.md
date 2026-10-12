@@ -101,6 +101,20 @@ slot (`cpp-any`) is ever invented. (`arkts` is likewise absent from `LANGS`: thi
 ArkTS wrapper — ArkTS is not TS and needs its own NAPI core — so it is an explicit
 out-of-scope decision, not a silent omission.)
 
+
+### Lightweight switches (keep the single entry cheap enough to run daily)
+
+The entry point stays single — heavy steps are switched off by flags, never bypassed
+by hand-running the toolchain:
+
+| Switch | Effect | Controls |
+|--------|--------|----------|
+| `--dry-run` | print every command, execute nothing (zero side effects: no install/write/delete/network) | `run()` / `rmtree()` / `copy2()` / `ensure_layout()` / packaging staging |
+
+The per-language steps here have no separately addressable install/SDK/package phase
+in this script, so only the universally applicable switch is generated (skill plan B5:
+switches per B3 resolution; per-language switches can be added as those phases land).
+
 ### `--strict` two-tier semantics (ScriptContract §3.4)
 
 | Mode | When toolchain missing | Usage |
