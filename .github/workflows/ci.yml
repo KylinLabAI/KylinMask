@@ -13,7 +13,7 @@
 #
 # This file reacts ONLY to `v*-rc*` tags (tag-only, to save GitHub Free build
 # minutes — no branch-push, no PR). A manual workflow_dispatch off a branch is a
-# no-op because EVERY job guards with `if: contains(github.ref_name, '-rc')`.
+# no-op because EVERY job guards with `if: contains(github.event.inputs.RELEASE_TAG, '-rc')`.
 #
 # Distribution policy (AGENTS.md): KylinMask is commercial closed-source. It is
 # NEVER published to a language registry. Pre-releases go to KylinArtifacts ONLY.
@@ -21,19 +21,26 @@
 name: CI — Internal Test Environment
 
 on:
-  push:
-    tags: ['v*-rc*']
+  # Manual trigger ONLY — tag auto-trigger is disabled (app-ci-workflow-creator).
+  # The tag is checked out via `ref:` in the build jobs; create it first:
+  #   git tag -a vX.Y.Z -m 'release notes' && git push origin vX.Y.Z
   workflow_dispatch:
+    inputs:
+      RELEASE_TAG:
+        description: 'Pre-release tag to test & publish, e.g. v0.1.0-rc1 (must match v*-rc*)'
+        required: true
+        type: string
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.inputs.RELEASE_TAG }}
   cancel-in-progress: true
 
 env:
+  RELEASE_TAG: ${{ github.event.inputs.RELEASE_TAG }}
   PRODUCT: kylinmask
   SCRIPT: scripts/build.py
 
@@ -42,14 +49,16 @@ jobs:
   # Version gate — tag (after stripping -rcN) must match Cargo.toml.
   # ------------------------------------------------------------------
   verify-version:
-    if: contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - name: Cargo.toml version must match the pre-release (vX.Y.Z-rcN) tag
         run: |
           set -euo pipefail
-          TAG_VERSION="${GITHUB_REF_NAME#v}"       # v1.2.0-rc1 -> 1.2.0-rc1
+          TAG_VERSION="${RELEASE_TAG#v}"       # v1.2.0-rc1 -> 1.2.0-rc1
           TAG_VERSION="${TAG_VERSION%%-*}"         # 1.2.0-rc1  -> 1.2.0
           CARGO_VERSION=$(python3 -c "
           import re
@@ -72,7 +81,7 @@ jobs:
   test:
     name: Test (${{ matrix.platform }})
     needs: verify-version
-    if: contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -88,6 +97,8 @@ jobs:
             platform: windows-x64
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -95,7 +106,7 @@ jobs:
         run: |
           python3 "$SCRIPT" test --lang rust \
             --platform "${{ matrix.platform }}" \
-            --version "${{ github.ref_name }}" \
+            --version "${{ github.event.inputs.RELEASE_TAG }}" \
             --strict
 
   # ------------------------------------------------------------------
@@ -106,10 +117,12 @@ jobs:
   bindings:
     name: Language bindings (build + smoke)
     needs: test
-    if: contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-go@v5
         with:
@@ -145,12 +158,12 @@ jobs:
         run: |
           python3 "$SCRIPT" build --platform linux-x64 \
             --lang cpp,python,go,dart,node,js-lite,java,kotlin \
-            --version "${{ github.ref_name }}" --allow-cross --strict
+            --version "${{ github.event.inputs.RELEASE_TAG }}" --allow-cross --strict
       - name: Language smoke + conformance (script-owned)
         run: |
           python3 "$SCRIPT" test --platform linux-x64 \
             --lang cpp,python,go,dart,node,js-lite,java,kotlin \
-            --version "${{ github.ref_name }}" --strict
+            --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
 
   # ------------------------------------------------------------------
   # Phase 1: test packages — release-shaped native libs per host (native assets
@@ -175,7 +188,7 @@ jobs:
   build-libs:
     name: Build native (${{ matrix.host }})
     needs: verify-version
-    if: contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -191,9 +204,11 @@ jobs:
             host: windows
             platforms: 'windows-x64 ohos-arm64'
     env:
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ github.event.inputs.RELEASE_TAG }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         if: runner.os == 'macOS'
@@ -280,7 +295,7 @@ jobs:
           # <version> belongs in the artifact name: without it two versions' runs
           # overwrite each other's bundles, and the downloads below could not be
           # scoped to THIS run (Rule 1.4 / template).
-          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-native-${{ matrix.host }}
+          name: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-native-${{ matrix.host }}
           path: build/dist/
           retention-days: 1
           if-no-files-found: error
@@ -293,17 +308,19 @@ jobs:
   package-bindings:
     name: Package language bindings (any)
     needs: build-libs
-    if: contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ github.event.inputs.RELEASE_TAG }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Download all native tarballs
         uses: actions/download-artifact@v4
         with:
-          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-native-*
+          pattern: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-native-*
           merge-multiple: true
           path: build/dist/
       # JVM jars and the Node package tree are pre-built on the macOS builder and
@@ -321,7 +338,7 @@ jobs:
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-bindings-any
+          name: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-bindings-any
           # the WHOLE delivery staging root — never a `<product>`-prefix glob, which
           # would silently drop a sibling product staged by the same `package` run
           path: build/dist/*
@@ -334,17 +351,19 @@ jobs:
   package-apple:
     name: Package Swift (apple)
     needs: build-libs
-    if: contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: macos-latest
     env:
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ github.event.inputs.RELEASE_TAG }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Download native tarballs (Apple slices)
         uses: actions/download-artifact@v4
         with:
-          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-native-*
+          pattern: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-native-*
           merge-multiple: true
           path: build/dist/
       - name: Package swift-any (XCFramework; needs xcodebuild / lipo)
@@ -355,7 +374,7 @@ jobs:
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-bindings-apple
+          name: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-bindings-apple
           # the WHOLE delivery staging root (never a `<product>`-prefix glob)
           path: build/dist/*
           retention-days: 1
@@ -370,7 +389,7 @@ jobs:
   publish-test-package:
     name: Publish internal test packages (KylinArtifacts)
     needs: [build-libs, package-bindings, package-apple]
-    if: contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
@@ -386,11 +405,12 @@ jobs:
       # from `download-artifact`.
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
           fetch-tags: true
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-*
+          pattern: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-*
           merge-multiple: true
           path: build/dist/
       - name: Drop builder-only transport inputs
@@ -443,4 +463,4 @@ jobs:
           git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" \
             "https://github.com/${KYLINARTIFACTS_REPO}.git" "$KA_DIR"
       - name: Publish to KylinArtifacts (internal QA channel)
-        run: python3 "$SCRIPT" publish --version "${{ github.ref_name }}" --strict
+        run: python3 "$SCRIPT" publish --version "${{ github.event.inputs.RELEASE_TAG }}" --strict

@@ -29,32 +29,34 @@
 name: Release
 
 on:
-  push:
-    # The -rc exclusion MUST be a negative pattern inside the single `tags`
-    # list: `tags:` + `tags-ignore:` on the same `push` event is rejected by
-    # GitHub, which makes the whole workflow invalid and silently never run.
-    tags:
-      - 'v*'
-      - '!v*-rc*'
+  # Manual trigger ONLY — tag auto-trigger is disabled (app-ci-workflow-creator).
+  # The tag is checked out via `ref:` in the build jobs; create it first:
+  #   git tag -a vX.Y.Z -m 'release notes' && git push origin vX.Y.Z
   workflow_dispatch:
+    inputs:
+      RELEASE_TAG:
+        description: 'Official release tag to build & publish, e.g. v1.2.0 (v*-rc* is rejected here)'
+        required: true
+        type: string
 
 permissions:
   contents: read
   actions: read
 
 env:
+  RELEASE_TAG: ${{ github.event.inputs.RELEASE_TAG }}
   PRODUCT: kylinmask
   SCRIPT: scripts/build.py
 
 jobs:
-  # ─── Guard: workflow_dispatch without a tag ───────────────────────────────
+  # ─── Guard: skip expensive builds when RELEASE_TAG is not an official tag ───────────────────────────────
   no-tag-info:
-    if: github.ref_type != 'tag'
+    if: ${{ !startsWith(github.event.inputs.RELEASE_TAG, 'v') || contains(github.event.inputs.RELEASE_TAG, '-rc') }}
     runs-on: ubuntu-latest
     steps:
-      - name: Skipped — no tag selected
+      - name: Skipped — RELEASE_TAG is not an official tag
         run: |
-          echo "::warning::Triggered without a tag (ref: ${{ github.ref_name }}) — build/publish skipped."
+          echo "::warning::RELEASE_TAG '${{ github.event.inputs.RELEASE_TAG }}' is not an official tag (expected vX.Y.Z without -rcN) — build/publish skipped."
           echo ""
           echo "To cut a release:"
           echo "  1. Bump [workspace.package] version in Cargo.toml."
@@ -67,13 +69,15 @@ jobs:
     # `workflow_dispatch` on an existing `-rc` tag (or a re-run) would otherwise
     # walk the whole OFFICIAL path — KylinMask-SDK release + Gitee mirror — with a
     # pre-release version. Pre-releases belong to the KylinArtifacts-only ci track.
-    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - name: Cargo.toml version must match the tag
         run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          TAG_VERSION="${RELEASE_TAG#v}"
           CARGO_VERSION=$(python3 -c "
           import re
           text = open('Cargo.toml', encoding='utf-8').read().split('[workspace.package]', 1)[1]
@@ -103,7 +107,7 @@ jobs:
   # SDK itself.
   build-libs:
     name: Build native (${{ matrix.host }})
-    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: verify-version
     runs-on: ${{ matrix.os }}
     strategy:
@@ -120,9 +124,11 @@ jobs:
             host: windows
             platforms: 'windows-x64 ohos-arm64'
     env:
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ github.event.inputs.RELEASE_TAG }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         if: runner.os == 'macOS'
@@ -208,7 +214,7 @@ jobs:
         with:
           # <version> belongs in the artifact name (two versions must not overwrite
           # each other's bundles, and downloads are scoped to THIS run).
-          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-native-${{ matrix.host }}
+          name: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-native-${{ matrix.host }}
           path: build/dist/
           retention-days: 1
           if-no-files-found: error
@@ -221,18 +227,20 @@ jobs:
   # user gets one package per language that works everywhere.
   package-bindings:
     name: Package language bindings (any)
-    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: build-libs
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ github.event.inputs.RELEASE_TAG }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Download all native tarballs
         uses: actions/download-artifact@v4
         with:
-          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-native-*
+          pattern: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-native-*
           merge-multiple: true
           path: build/dist/
       # JVM jars and the Node package tree are pre-built on the macOS builder and
@@ -250,7 +258,7 @@ jobs:
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-bindings-any
+          name: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-bindings-any
           # the WHOLE delivery staging root — never a `<product>`-prefix glob, which
           # would silently drop a sibling product staged by the same `package` run
           path: build/dist/*
@@ -260,18 +268,20 @@ jobs:
   # ─── Phase 2b: package swift-any on macOS (XCFramework needs xcodebuild) ───
   package-apple:
     name: Package Swift (apple)
-    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: build-libs
     runs-on: macos-latest
     env:
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ github.event.inputs.RELEASE_TAG }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Download native tarballs (Apple slices)
         uses: actions/download-artifact@v4
         with:
-          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-native-*
+          pattern: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-native-*
           merge-multiple: true
           path: build/dist/
       - name: Package swift-any (XCFramework; needs xcodebuild / lipo)
@@ -282,7 +292,7 @@ jobs:
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-bindings-apple
+          name: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-bindings-apple
           # the WHOLE delivery staging root (never a `<product>`-prefix glob)
           path: build/dist/*
           retention-days: 1
@@ -291,7 +301,7 @@ jobs:
   # ─── Destination 1: KylinArtifacts (Kylin internal) ───────────────────────
   publish-kylinartifacts:
     name: Publish to KylinArtifacts
-    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: [build-libs, package-bindings, package-apple]
     runs-on: ubuntu-latest
     env:
@@ -308,11 +318,12 @@ jobs:
       # from `download-artifact`.
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
           fetch-tags: true
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-*
+          pattern: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-*
           merge-multiple: true
           path: build/dist/
       - name: Drop builder-only transport inputs
@@ -358,12 +369,12 @@ jobs:
           git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" \
             "https://github.com/${KYLINARTIFACTS_REPO}.git" "$KA_DIR"
       - name: Publish every platform
-        run: python3 "$SCRIPT" publish --version "${{ github.ref_name }}" --strict
+        run: python3 "$SCRIPT" publish --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
 
   # ─── Destination 2: KylinMask-SDK Releases (external) ─────────────────────
   publish-sdk-repo:
     name: Release on KylinMask-SDK
-    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: [build-libs, package-bindings, package-apple]
     runs-on: ubuntu-latest
     env:
@@ -375,15 +386,15 @@ jobs:
       # of creating an official KylinMask-SDK release from a pre-release tag.
       - name: Refuse a pre-release tag (no official release for an -rcN)
         run: |
-          case "${{ github.ref_name }}" in
+          case "${{ github.event.inputs.RELEASE_TAG }}" in
             *-rc[0-9]*)
-              echo "::error::tag ${{ github.ref_name }} is a pre-release — the ci track owns it (KylinArtifacts only); no KylinMask-SDK release is created."
+              echo "::error::tag ${{ github.event.inputs.RELEASE_TAG }} is a pre-release — the ci track owns it (KylinArtifacts only); no KylinMask-SDK release is created."
               exit 1;;
           esac
-          echo "OK official tag ${{ github.ref_name }}"
+          echo "OK official tag ${{ github.event.inputs.RELEASE_TAG }}"
       - uses: actions/download-artifact@v4
         with:
-          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-*
+          pattern: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-*
           merge-multiple: true
           path: build/dist/
       - name: Drop builder-only transport inputs
@@ -391,7 +402,7 @@ jobs:
 
       - name: Extract annotated tag message as release notes
         run: |
-          TAG_SHA=$(gh api "repos/${{ github.repository }}/git/ref/tags/${{ github.ref_name }}" --jq '.object.sha')
+          TAG_SHA=$(gh api "repos/${{ github.repository }}/git/ref/tags/${{ github.event.inputs.RELEASE_TAG }}" --jq '.object.sha')
           # Annotated tags resolve to a tag object; lightweight tags point
           # straight at a commit and have no message.
           gh api "repos/${{ github.repository }}/git/tags/$TAG_SHA" --jq '.message' \
@@ -420,8 +431,8 @@ jobs:
         with:
           repository: KylinLabAI/KylinMask-SDK
           token: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-          tag_name: ${{ github.ref_name }}
-          name: ${{ github.ref_name }}
+          tag_name: ${{ github.event.inputs.RELEASE_TAG }}
+          name: ${{ github.event.inputs.RELEASE_TAG }}
           body_path: /tmp/release-notes.md
           files: |
             build/dist/*
@@ -432,7 +443,7 @@ jobs:
   # ─── Mirror the SDK release to Gitee ──────────────────────────────────────
   mirror-gitee:
     name: Mirror to Gitee (KylinMask-SDK)
-    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: publish-sdk-repo
     runs-on: ubuntu-latest
     env:
@@ -444,16 +455,16 @@ jobs:
     steps:
       - name: Refuse a pre-release tag (no Gitee mirror for an -rcN)
         run: |
-          case "${{ github.ref_name }}" in
+          case "${{ github.event.inputs.RELEASE_TAG }}" in
             *-rc[0-9]*)
-              echo "::error::tag ${{ github.ref_name }} is a pre-release — the ci track owns it (KylinArtifacts only); nothing is mirrored to Gitee."
+              echo "::error::tag ${{ github.event.inputs.RELEASE_TAG }} is a pre-release — the ci track owns it (KylinArtifacts only); nothing is mirrored to Gitee."
               exit 1;;
           esac
-          echo "OK official tag ${{ github.ref_name }}"
+          echo "OK official tag ${{ github.event.inputs.RELEASE_TAG }}"
       - name: Check if the Gitee release already exists
         id: mirror-check
         run: |
-          VERSION="${{ github.ref_name }}"
+          VERSION="${{ github.event.inputs.RELEASE_TAG }}"
           # `-sf` + an explicit exit: this block is not under `set -e`, so an HTTP error
           # would otherwise yield empty output that the JSON check reads as "no release".
           RELEASES=$(printf 'url = "https://gitee.com/api/v5/repos/%s/%s/releases?access_token=%s&per_page=100"\n' "${GITEE_OWNER}" "${GITEE_REPO}" "${GITEE_RELEASE_TOKEN}" | curl -sf --config -) \
@@ -469,14 +480,14 @@ jobs:
         if: steps.mirror-check.outputs.skip != 'true'
         run: |
           mkdir -p /tmp/gitee-mirror
-          gh release download "${{ github.ref_name }}" --repo "$GITHUB_SDK_REPO" --dir /tmp/gitee-mirror
-          gh release view "${{ github.ref_name }}" --repo "$GITHUB_SDK_REPO" --json body -q '.body' \
+          gh release download "${{ github.event.inputs.RELEASE_TAG }}" --repo "$GITHUB_SDK_REPO" --dir /tmp/gitee-mirror
+          gh release view "${{ github.event.inputs.RELEASE_TAG }}" --repo "$GITHUB_SDK_REPO" --json body -q '.body' \
             > /tmp/gitee-mirror/release-notes.md
           {
             echo ""
             echo "---"
             echo ""
-            echo "Official release (GitHub): https://github.com/${GITHUB_SDK_REPO}/releases/tag/${{ github.ref_name }}"
+            echo "Official release (GitHub): https://github.com/${GITHUB_SDK_REPO}/releases/tag/${{ github.event.inputs.RELEASE_TAG }}"
           } >> /tmp/gitee-mirror/release-notes.md
           ls -la /tmp/gitee-mirror
 
@@ -513,7 +524,7 @@ jobs:
         id: gitee_release
         if: steps.mirror-check.outputs.skip != 'true'
         run: |
-          VERSION="${{ github.ref_name }}"
+          VERSION="${{ github.event.inputs.RELEASE_TAG }}"
           # `-sf` + an explicit exit: this block is not under `set -e`, so an HTTP error
           # would otherwise yield empty output that the JSON check reads as "no release".
           RELEASES=$(printf 'url = "https://gitee.com/api/v5/repos/%s/%s/releases?access_token=%s&per_page=100"\n' "${GITEE_OWNER}" "${GITEE_REPO}" "${GITEE_RELEASE_TOKEN}" | curl -sf --config -) \
@@ -575,5 +586,5 @@ jobs:
         run: |
           echo "============================================"
           echo "  Gitee release published!"
-          echo "  URL: https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/tag/${{ github.ref_name }}"
+          echo "  URL: https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/tag/${{ github.event.inputs.RELEASE_TAG }}"
           echo "============================================"
