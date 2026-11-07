@@ -91,10 +91,15 @@ jobs:
         include:
           - os: ubuntu-latest
             platform: linux-x64
+            langs: rust
           - os: macos-latest
             platform: darwin-arm64
+            langs: rust
           - os: windows-latest
             platform: windows-x64
+            # Native (out of WSL) sample sweep: MSVC for cpp, Node for node,
+            # Go+cgo over mingw-w64 for go, plus rust and python.
+            langs: rust,cpp,python,node,go
     steps:
       - uses: actions/checkout@v4
         with:
@@ -102,9 +107,31 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # ---------------------------------------------------------------- #
+      # Windows row provisioning (P2: never assume a toolchain)          #
+      # ---------------------------------------------------------------- #
+      # cl.exe for the cpp sample; also the compiler node-gyp uses.
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Windows'
+        with:
+          node-version: "22"
+      # cgo needs a real C toolchain on Windows; mingw-w64 comes from MSYS2.
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc
+          path-type: inherit
+      - uses: actions/setup-go@v5
+        if: runner.os == 'Windows'
+        with:
+          go-version: stable
       - name: Static checks + unit + integration (script-owned)
         run: |
-          python3 "$SCRIPT" test --lang rust \
+          python3 "$SCRIPT" test --lang "${{ matrix.langs }}" \
             --platform "${{ matrix.platform }}" \
             --version "${{ github.event.inputs.RELEASE_TAG }}" \
             --strict
