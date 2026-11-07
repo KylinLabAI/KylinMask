@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+"""App-level end-to-end harness for the KylinMask SDK samples.
+
+One sample app per platform × language consumes the *published* wrapper the way
+a third-party integrator would. Each sample emits one NDJSON record per case
+(`{"case": ..., "ok": ..., "expected": ..., "actual": ..., "err": ...}`); this
+runner builds the sample, runs it, diffs the records against the machine-readable
+manifest (test/e2e/cases.json) and reports a JUnit summary.
+
+Usage:
+    python scripts/e2e.py --lang cpp                 # host platform, all cases
+    python scripts/e2e.py --lang python --case E2E-04
+    python scripts/e2e.py --lang rust --nightly --junit build/e2e/report.xml
+    python scripts/e2e.py --lang node --platform darwin-arm64 --strict
+
+Exit codes: 0 pass, 1 assertion failure, 2 native load / ABI failure,
+3 harness misuse (bad args, missing toolchain under --strict is 1).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform as _platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+MANIFEST = REPO_ROOT / "test" / "e2e" / "cases.json"
+BUILD_ROOT = REPO_ROOT / "build"
+BUILD_E2E = BUILD_ROOT / "e2e"
+
+# (platform slug, language) -> sample directory under samples/.
+# Platform slugs match scripts/local.py's PLATFORM_TARGETS keys.
+SAMPLES = {
+    ("windows-x64", "cpp"): "sampleWinCppTest",
+    ("windows-x64", "rust"): "sampleWinRustTest",
+    ("windows-x64", "python"): "sampleWinPythonTest",
+    ("windows-x64", "go"): "sampleWinGoTest",
+    ("windows-x64", "node"): "sampleWinNodeTest",
+    ("darwin-arm64", "cpp"): "sampleMacCppTest",
+    ("darwin-x64", "cpp"): "sampleMacCppTest",
+    ("darwin-arm64", "rust"): "sampleMacRustTest",
+    ("darwin-x64", "rust"): "sampleMacRustTest",
+    ("darwin-arm64", "python"): "sampleMacPythonTest",
+    ("darwin-x64", "python"): "sampleMacPythonTest",
+    ("darwin-arm64", "node"): "sampleMacNodeTest",
+    ("darwin-x64", "node"): "sampleMacNodeTest",
+    ("darwin-arm64", "go"): "sampleMacGoTest",
+    ("darwin-x64", "go"): "sampleMacGoTest",
+    ("linux-x64", "cpp"): "sampleLinuxCppTest",
+    ("linux-x64", "rust"): "sampleLinuxRustTest",
+    ("linux-x64", "python"): "sampleLinuxPythonTest",
+    ("linux-x64", "node"): "sampleLinuxNodeTest",
+    ("linux-x64", "go"): "sampleLinuxGoTest",
+}
+
+# How the sample reaches the core: "runtime" resolves the shared library at
+# startup (E2E-03/34 apply), "link" resolving at build time (those cases skip).
+LOADER = {
+    "cpp": "link",
+    "rust": "link",
+    "python": "runtime",
+    "node": "runtime",
+    "go": "link",
+}
+
+TOOLCHAIN = {
+    "cpp": ["g++"] if not sys.platform.startswith("win") else ["cl"],
+    "rust": ["cargo"],
+    "python": [sys.executable],
+    "node": ["node", "npm"],
+    "go": ["go"],
+}
+
+LIB_MISSING = "__kylinmask-missing-lib__"
+
+
+def host_platform() -> str:
+    if sys.platform.startswith("win"):
+        return "windows-x64"
+    if sys.platform == "darwin":
+        return "darwin-" + ("arm64" if _platform.machine() == "arm64" else "x64")
+    machine = _platform.machine().lower()
+    return "linux-" + ("x64" if machine in ("x86_64", "amd64") else machine)
+
+
+def lib_filename(plat: str) -> str:
+    if plat.startswith("windows"):
+        return "kylinmask.dll"
+    if plat.startswith("darwin"):
+        return "libkylinmask.dylib"
+    return "libkylinmask.so"
+
+
+def stage_dir(args, plat: str) -> Path:
+    if args.stage:
+        return Path(args.stage).resolve()
+    env = os.environ.get("KYLINMASK_STAGE_DIR")
+    if env:
+        return Path(env).resolve()
+    return BUILD_ROOT / plat / "release" / "stage"
+
+
+def run_env(plat: str, stage: Path, extra=None) -> dict:
+    env = os.environ.copy()
+    libdir = str(stage / "lib")
+    if plat.startswith("windows"):
+        env["PATH"] = libdir + os.pathsep + env.get("PATH", "")
+    elif plat.startswith("darwin"):
+        env["DYLD_LIBRARY_PATH"] = libdir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+        env["LIBRARY_PATH"] = libdir + os.pathsep + env.get("LIBRARY_PATH", "")
+    else:
+        env["LD_LIBRARY_PATH"] = libdir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+    env["KYLINMASK_LIB"] = str(stage / "lib" / lib_filename(plat))
+    env["KYLINMASK_LIB_DIR"] = libdir
+    env["PYTHON_KYLINMASK_LIB"] = str(stage / "lib" / lib_filename(plat))
+    env["PYTHONPATH"] = str(REPO_ROOT / "wrappers" / "python") + os.pathsep + env.get("PYTHONPATH", "")
+    if extra:
+        env.update(extra)
+    return env
+
+
+def invoke(cmd, env, cwd=None, check=False):
+    r = subprocess.run([str(c) for c in cmd], env=env, cwd=str(cwd or REPO_ROOT),
+                       capture_output=True, text=True)
+    if check and r.returncode != 0:
+        sys.exit(f"error: command failed (rc={r.returncode}): {' '.join(str(c) for c in cmd)}\n"
+                 f"{r.stdout[-2000:]}{r.stderr[-2000:]}")
+    return r
+
+
+def log(msg):
+    print(f"==> {msg}")
+
+
+# ── build recipes ─────────────────────────────────────────────────────────────
+def build_cpp(plat: str, sample: Path, stage: Path, no_build: bool) -> Path:
+    out = BUILD_E2E / plat / "cpp"
+    out.mkdir(parents=True, exist_ok=True)
+    exe = out / ("sample.exe" if plat.startswith("windows") else "sample")
+    if no_build and exe.exists():
+        return exe
+    src = sample / "main.cpp"
+    if plat.startswith("windows"):
+        # The staged import library is `kylinmask.dll.lib`; `kylinmask.lib` is the
+        # staticlib and must not be linked into a cdylib consumer.
+        implib = ("kylinmask.dll.lib"
+                  if (stage / "lib" / "kylinmask.dll.lib").is_file() else "kylinmask.lib")
+        cmd = ["cl", "/nologo", "/std:c++17", "/EHsc", "/utf-8", "/I", str(stage / "include"),
+               "/I", str(REPO_ROOT / "wrappers" / "cpp" / "include"), str(src),
+               f"/Fe:{exe}", "/Fo:" + str(out) + os.sep, "/link",
+               "/LIBPATH:" + str(stage / "lib"), implib, "psapi.lib"]
+    else:
+        cmd = ["g++", "-std=c++17", "-O2",
+               "-I", str(REPO_ROOT / "wrappers" / "cpp" / "include"),
+               "-I", str(stage / "include"), str(src),
+               "-L", str(stage / "lib"), "-lkylinmask",
+               f"-Wl,-rpath,{stage / 'lib'}", "-o", str(exe)]
+    log(" ".join(cmd))
+    invoke(cmd, os.environ.copy(), cwd=out, check=True)
+    return exe
+
+
+def build_rust(plat: str, sample: Path, stage: Path, no_build: bool) -> Path:
+    target = BUILD_E2E / plat / "rust"
+    if not (no_build and (target / "release").is_dir()):
+        env = os.environ.copy()
+        env["CARGO_TARGET_DIR"] = str(target)
+        log(f"cargo build --release ({sample.name})")
+        invoke(["cargo", "build", "--release", "--manifest-path", str(sample / "Cargo.toml")],
+               env, check=True)
+    if plat.startswith("windows"):
+        name = "sample.exe"
+    else:
+        name = "sample"
+    exe = target / "release" / name
+    if not exe.exists():
+        sys.exit(f"error: rust sample binary not found: {exe}")
+    return exe
+
+
+def build_python(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
+    return [sys.executable, sample / "main.py"]
+
+
+def build_node(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
+    wrapper = REPO_ROOT / "wrappers" / "node"
+    if not no_build:
+        if not (wrapper / "node_modules").is_dir():
+            invoke(["npm", "ci"], os.environ.copy(), cwd=wrapper, check=True)
+        invoke(["npm", "run", "build"], os.environ.copy(), cwd=wrapper, check=True)
+    return ["node", sample / "main.mjs"]
+
+
+def build_go(plat: str, sample: Path, stage: Path, no_build: bool) -> Path:
+    out = BUILD_E2E / plat / "go"
+    out.mkdir(parents=True, exist_ok=True)
+    exe = out / ("sample.exe" if plat.startswith("windows") else "sample")
+    if no_build and exe.exists():
+        return exe
+    log(f"go build ({sample.name})")
+    invoke(["go", "build", "-o", str(exe), "."], os.environ.copy(), cwd=sample, check=True)
+    return exe
+
+
+BUILDERS = {"cpp": build_cpp, "rust": build_rust, "python": build_python,
+            "node": build_node, "go": build_go}
+
+
+# ── manifest / applicability ─────────────────────────────────────────────────
+def load_manifest() -> dict:
+    with MANIFEST.open(encoding="utf-8") as f:
+        return json.load(f)
+
+
+def capabilities(plat: str, lang: str) -> set:
+    caps = {"native-load"}
+    if LOADER.get(lang) == "runtime":
+        caps.add("runtime-loader")
+    if lang in ("cpp", "rust", "python", "go"):
+        caps.add("c-abi")
+    if plat.startswith(("darwin", "linux", "windows")):
+        caps.add("desktop")
+    return caps
+
+
+def applicable(case: dict, caps: set) -> bool:
+    return all(r in caps for r in case.get("requires", []))
+
+
+# ── sample output ─────────────────────────────────────────────────────────────
+def parse_ndjson(text: str) -> list:
+    records = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            records.append(json.loads(line))
+        except json.JSONDecodeError:
+            sys.exit(f"error: sample emitted non-JSON line: {line[:200]}")
+    return records
+
+
+def run_sample(cmd, env) -> tuple:
+    r = invoke(cmd + ["--all"], env)
+    return r.returncode, parse_ndjson(r.stdout)
+
+
+def run_one(cmd, env, case_id: str) -> tuple:
+    r = invoke(cmd + ["--case", case_id], env)
+    return r.returncode, parse_ndjson(r.stdout)
+
+
+def tool_missing(tool: str) -> bool:
+    if os.path.isabs(tool):
+        return not Path(tool).is_file()
+    return shutil.which(tool) is None
+
+
+def resolve_fields(rec: dict) -> dict:
+    """Flatten the record so manifest `checks` can name any emitted field."""
+    fields = dict(rec)
+    fields.setdefault("actual", "")
+    return fields
+
+
+def judge(case: dict, rec: dict) -> list:
+    """Return a list of failure strings (empty == pass)."""
+    if rec is None:
+        return ["no NDJSON record for this case"]
+    fails = []
+    if rec.get("ok") is not True:
+        fails.append(f"sample reported ok={rec.get('ok')!r}")
+    fields = resolve_fields(rec)
+    if "expected" in case and case["expected"] is not None:
+        if fields.get("actual") != case["expected"]:
+            fails.append(f"actual={fields.get('actual')!r} != expected={case['expected']!r}")
+    if "code" in case and rec.get("err") != case["code"]:
+        fails.append(f"err={rec.get('err')!r} != code={case['code']!r}")
+    if "native-load" in case.get("requires", []):
+        if not rec.get("lib") or not rec.get("version"):
+            fails.append("lib/version fields empty")
+    for chk in case.get("checks", []):
+        field = chk["field"]
+        val = fields.get(field)
+        if "max" in chk:
+            try:
+                if float(val) > float(chk["max"]):
+                    fails.append(f"{field}={val} > max={chk['max']}")
+            except (TypeError, ValueError):
+                fails.append(f"{field} missing or non-numeric ({val!r})")
+        else:
+            if str(val) != str(chk["equals"]):
+                fails.append(f"{field}={val!r} != {chk['equals']!r}")
+    return fails
+
+
+# ── special run modes ─────────────────────────────────────────────────────────
+def run_expect_exit(cmd, env, want: int) -> list:
+    r = invoke(cmd + ["--all", "--lib", LIB_MISSING], env)
+    if r.returncode != want:
+        return [f"exit={r.returncode}, expected {want}"]
+    if parse_ndjson(r.stdout):
+        return ["emitted NDJSON although native load must hard-fail"]
+    return []
+
+
+def run_lookup(cmd, env, stage: Path, plat: str, want: int) -> list:
+    fails = []
+    tmp = Path(tempfile.mkdtemp(prefix="kylinmask-libcopy-"))
+    copy = tmp / lib_filename(plat)
+    shutil.copy2(stage / "lib" / lib_filename(plat), copy)
+    try:
+        r = invoke(cmd + ["--case", "E2E-34", "--lib", str(copy)], env)
+        recs = parse_ndjson(r.stdout)
+        if r.returncode != 0 or not recs:
+            fails.append(f"explicit --lib run failed rc={r.returncode}")
+        elif recs[0].get("lib") != str(copy):
+            fails.append(f"lib={recs[0].get('lib')!r} != explicit copy {str(copy)!r}")
+        r2 = invoke(cmd + ["--case", "E2E-34", "--lib", LIB_MISSING], env)
+        if r2.returncode != want:
+            fails.append(f"unresolvable run exit={r2.returncode}, expected {want}")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return fails
+
+
+# ── report ───────────────────────────────────────────────────────────────────
+def write_junit(path: Path, lang: str, plat: str, results: list):
+    suite = ET.Element("testsuite", name=f"e2e-{plat}-{lang}",
+                       tests=str(len(results)))
+    failures = 0
+    skipped = 0
+    for case, fails, skip_reason in results:
+        tc = ET.SubElement(suite, "testcase", classname=f"e2e.{case['group']}",
+                           name=case["id"] + " " + case["title"])
+        if skip_reason:
+            skipped += 1
+            ET.SubElement(tc, "skipped", message=skip_reason)
+        elif fails:
+            failures += 1
+            ET.SubElement(tc, "failure", message="; ".join(fails))
+    suite.set("failures", str(failures))
+    suite.set("skipped", str(skipped))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ET.ElementTree(suite).write(path, encoding="utf-8", xml_declaration=True)
+    log(f"JUnit report: {path}")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--lang", nargs="+", required=True, help="sample language(s)")
+    p.add_argument("--platform", default=None, help="platform slug (default: host)")
+    p.add_argument("--case", action="append", default=[], help="run only this case id")
+    p.add_argument("--all", action="store_true", help="run the whole (fast) profile")
+    p.add_argument("--nightly", action="store_true", help="include nightly cases")
+    p.add_argument("--junit", default=None, help="JUnit XML output path")
+    p.add_argument("--sample", default=None, help="override the sample directory")
+    p.add_argument("--stage", default=None, help="override the install prefix")
+    p.add_argument("--no-build", action="store_true", help="reuse an existing sample build")
+    p.add_argument("--strict", action="store_true", help="missing toolchain/sample is a failure")
+    args = p.parse_args()
+    if args.case and args.all:
+        sys.exit("error: --case and --all are mutually exclusive")
+
+    plat = args.platform or host_platform()
+    stage = stage_dir(args, plat)
+    lib = stage / "lib" / lib_filename(plat)
+    if not lib.is_file():
+        sys.exit(f"error: native core not staged: {lib} — run `scripts/build.py build` "
+                 f"or pass --stage")
+
+    manifest = load_manifest()
+    cases = manifest["cases"]
+    if args.case:
+        wanted = set(args.case)
+        cases = [c for c in cases if c["id"] in wanted]
+        unknown = wanted - {c["id"] for c in cases}
+        if unknown:
+            sys.exit(f"error: unknown case id(s): {', '.join(sorted(unknown))}")
+    elif not args.nightly:
+        cases = [c for c in cases if not c.get("nightly")]
+
+    results = []
+    failures = 0
+    for lang in args.lang:
+        sample = (Path(args.sample).resolve() if args.sample
+                  else REPO_ROOT / "samples" / SAMPLES.get((plat, lang), ""))
+        if not sample.is_dir():
+            msg = f"no sample scheduled for {plat}/{lang} (expected {sample})"
+            print(f"-- skip [{lang}] — {msg}")
+            if args.strict:
+                results.extend((c, [msg], None) for c in cases)
+                failures += len(cases)
+            else:
+                results.extend((c, [], msg) for c in cases)
+            continue
+        missing = [t for t in TOOLCHAIN.get(lang, []) if tool_missing(t)]
+        if missing:
+            msg = f"toolchain missing: {', '.join(missing)}"
+            print(f"-- skip [{lang}] — {msg}")
+            if args.strict:
+                results.extend((c, [msg], None) for c in cases)
+                failures += len(cases)
+            else:
+                results.extend((c, [], msg) for c in cases)
+            continue
+
+        caps = capabilities(plat, lang)
+        wanted_cases = [c for c in cases if applicable(c, caps)]
+        skipped_cases = [c for c in cases if not applicable(c, caps)]
+
+        builder = BUILDERS[lang]
+        built = builder(plat, sample, stage, args.no_build)
+        cmd = built if isinstance(built, list) else [str(built)]
+        env = run_env(plat, stage)
+        log(f"run [{lang}] {sample.name}")
+        single = args.case[0] if len(args.case) == 1 else None
+        if single and cases[0].get("run", {}).get("mode", "sample") == "sample":
+            rc, records = run_one(cmd, env, single)
+        else:
+            rc, records = run_sample(cmd, env)
+        if rc in (2, 3):
+            sys.exit(f"error: [{lang}] sample exited {rc} (native/ABI failure or misuse)")
+        by_id = {r.get("case"): r for r in records}
+
+        for case in wanted_cases:
+            mode = case.get("run", {}).get("mode", "sample")
+            if mode == "expect_exit":
+                fails = run_expect_exit(cmd, env, case["run"]["exit"])
+            elif mode == "lookup":
+                fails = run_lookup(cmd, env, stage, plat, case["run"]["exit"])
+            elif mode == "all":
+                ids = [r.get("case") for r in records]
+                want_ids = [c["id"] for c in manifest["cases"]]
+                fails = ([] if ids == want_ids
+                         else [f"records/order mismatch: got {len(ids)} records, "
+                               f"expected {len(want_ids)} in manifest order"])
+            else:
+                fails = judge(case, by_id.get(case["id"]))
+            if fails:
+                failures += 1
+                print(f"FAIL {case['id']} {case['title']}: {'; '.join(fails)}")
+            results.append((case, fails, None))
+        for case in skipped_cases:
+            reason = "requires: " + ", ".join(case.get("requires", []))
+            results.append((case, [], f"{reason} (not supported by {lang})"))
+
+    total = len(results)
+    skipped = sum(1 for _, _, reason in results if reason)
+    print(f"\n==> [{', '.join(args.lang)}] {plat}: {total - failures - skipped}/{total} passed"
+          f"{f', {skipped} skipped' if skipped else ''}")
+    if args.junit:
+        write_junit(Path(args.junit), "+".join(args.lang), plat, results)
+    sys.exit(0 if failures == 0 else 1)
+
+
+if __name__ == "__main__":
+    main()

@@ -25,7 +25,7 @@ compute is in `core/`. Each wrapper's build step uses its standard tool:
     swift   SPM — `swift build` / `swift test` (vendored header auto-synced)
     dart    FFI — `dart pub get` + `dart analyze`
     node    node-gyp + tsc — `npm ci && npm run build`
-    js-lite pure-JS — `npm ci` (no native lib)
+    js-lite WASM over the Rust core — `npm run build:wasm` (no native lib)
     java    gradle in wrappers/java   — `gradle assemble` / `test` (its own Gradle module)
     kotlin  gradle in wrappers/kotlin — `gradle assemble` / `test` (Android facade; it also
             re-uses the wrappers/java sources via sourceSets)
@@ -473,6 +473,23 @@ TEST = {
 }
 
 
+def sample_smoke(lang):
+    """App-level E2E: build + run the published-wrapper sample for `lang`.
+
+    The sample is an out-of-tree consumer (samples/<platform>-<lang>), so it
+    catches integration defects the in-tree wrapper tests cannot — see
+    scripts/e2e.py and test/e2e/cases.json.
+    """
+    runner = REPO_ROOT / "scripts" / "e2e.py"
+    if not runner.is_file():
+        return
+    print(f"\n=== sample smoke [{lang}] ===")
+    run([sys.executable, str(runner), "--lang", lang], env=lib_env())
+
+
+SAMPLE_TEST = {lang: (lambda l=lang: sample_smoke(l)) for lang in ALL_LANGS}
+
+
 # ── commands ──────────────────────────────────────────────────────────────────
 def resolve_langs(spec):
     if not spec or "all" in spec:
@@ -527,6 +544,7 @@ def cmd_test(args):
     for l in langs:
         print(f"\n=== test [{l}] ===")
         TEST[l]()
+        SAMPLE_TEST[l]()
     # Cross-language conformance (byte-identical golden fixtures) for the
     # languages that opt in (AGENTS.md "Quality Bar").
     conformance = [l for l in langs if l in ("python", "node", "dart", "js-lite")]

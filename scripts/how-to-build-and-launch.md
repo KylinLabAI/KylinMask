@@ -36,7 +36,7 @@ build/<platform>/release/stage/include/  # kylinmask.h, kylinmask.hpp
 
 `build/` is the only artifact root (`build/<platform>/<config>/{gen,obj,lib,bin,stage,test,pkg}`); a repo-root `target/` is forbidden. Cross builds add the Rust triple layer (`build/<platform>/<triple>/release/`) and need `--allow-cross`.
 
-Wrapper build mechanisms: `cpp` is header-only, `python` is ctypes source, `go` runs `go build ./...`, `swift` uses SPM, `dart` runs `dart pub get` + analyze, `node` runs `npm ci && npm run build`, `js-lite` is pure JS on the wasm core, and `java` / `kotlin` each build in their own Gradle module.
+Wrapper build mechanisms: `cpp` is header-only, `python` is ctypes source, `go` runs `go build ./...`, `swift` uses SPM, `dart` runs `dart pub get` + analyze, `node` runs `npm ci && npm run build`, `js-lite` is the WASM binding over the core (not a JS port), and `java` / `kotlin` each build in their own Gradle module.
 
 Optional local scope: copy `configs/build.local.example.json` to the gitignored `configs/build.local.json` and list the platforms for your host; `build` then uses that list when `--platform` is omitted (cross targets implied).
 

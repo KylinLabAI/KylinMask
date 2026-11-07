@@ -12,32 +12,31 @@ packages). The CI publish loops (ci.yml / release.yml) glob `kylinmask-*.tar.gz`
 and strip the `kylinmask-<version>-` prefix, so composite labels flow through
 unchanged — the platform string IS the filename suffix.
 
-Asset matrix (mirrors AGENTS.md "Distribution Policy": wrappers ship binaries —
-tarball / jar / XCFramework — with Rust and Go pinned to git tags as the
-registry-forced source exceptions):
+Asset matrix (mirrors AGENTS.md "Distribution Policy": wrappers ship THIN —
+no bundled core libs and no headers. The core is published as its own
+`<os>-<arch>` slice and assembled at `<version>/lib/<slug>/`, which every
+loader reaches at `../lib/<slug>`; `assert_thin` fails the pack otherwise.
+Rust and Go remain the registry-forced source exceptions):
 
     language  asset                                form
     --------- ------------------------------------ -----------------------------
     cpp       (the native kylinmask-<v>-<plat>.tgz carries .h + .hpp + libs)
     rust      (no asset — consumers pin the git tag)
-    python    kylinmask-<v>-python-any.tar.gz      ctypes package + test  (all-platform core libs bundled)
-    dart      kylinmask-<v>-dart-any.tar.gz        pub package (dart:ffi over Rust core; all-platform core libs bundled)
-    node      kylinmask-<v>-ts-any.tar.gz          npm pack (dist JS + gyp addon src; all-platform core libs bundled); `--lang node`
-    js-lite   kylinmask-<v>-wasm-any.tar.gz         npm pack (WASM binding over Rust core; single .wasm); `--lang js-lite`
-    java      kylinmask-<v>-java-any.tar.gz        JVM jar (pure Java JNA, server integration; all-platform core libs bundled); `--lang java`
-    kotlin    kylinmask-<v>-kotlin-any.tar.gz      JVM jar (Kotlin facade over the Java binding, Android; all-platform core libs bundled); `--lang kotlin`
-    go        kylinmask-<v>-go-any.tar.gz           cgo source + include/ + lib/<platform>/ (all platforms)
-    swift     kylinmask-<v>-swift-any.zip           XCFramework (darwin x64/arm64 + ios arm64); `apple-universal` is non-compliant
+    python    kylinmask-<v>-python-any.tar.gz      ctypes package (thin)
+    dart      kylinmask-<v>-dart-any.tar.gz        pub package (dart:ffi over the Rust core, thin)
+    node      kylinmask-<v>-ts-any.tar.gz          npm pack (dist JS + addon source, thin); `--lang node`
+    js-lite   kylinmask-<v>-wasm-any.tar.gz         npm pack (WASM binding over the Rust core; single .wasm); `--lang js-lite`
+    java      kylinmask-<v>-java-any.tar.gz        JVM jar (pure Java JNA, server integration, thin); `--lang java`
+    kotlin    kylinmask-<v>-kotlin-any.tar.gz      JVM jar (Kotlin facade over the Java binding, Android, thin); `--lang kotlin`
+    go        kylinmask-<v>-go-any.tar.gz           cgo source (thin)
+    swift     kylinmask-<v>-swift-any.zip           thin source SwiftPM package (CKylinMask links <version>/lib/<slug>)
 
-Every `<language>-any` package bundles the core lib for ALL
-platforms/architectures under `lib/<os>-<arch>/` plus `include/` plus the thin
-wrapper source — the core is written once; each language is a thin wrapper. The
-wrapper resolves the right core lib for the current runtime target at load /
-build time, so the SDK user needs exactly one package per language. `js-lite` is
-the WASM binding (no native core lib). The native
+Every language package is thin: it carries wrapper sources only. The core libs
+are pulled on demand from the assembled `<version>/lib/<slug>/` (js-lite is the
+exception in kind, not in shape — it ships a single `.wasm` built from
+`core/`). `js-lite` is the WASM binding, not a JS port. The native
 `kylinmask-<version>-<platform>.tar.gz` tarballs (built on per-OS runners, in
-build/dist/) are collected at packaging time and exploded into each `-any`
-package's `lib/<platform>/` + `include/`.
+build/dist/) are the core slices that are assembled into the store.
 
 Usage:
     python3 scripts/package_bindings.py                          # all languages
