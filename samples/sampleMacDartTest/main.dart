@@ -128,22 +128,34 @@ Result caseJson(String config, String text, String expected) {
 }
 
 Future<double> rssMib() async {
-  try {
-    final out = await Process.run(
-      'tasklist',
-      ['/FI', 'PID eq $pid', '/FO', 'CSV', '/NH'],
-    );
-    final line = (out.stdout as String).trim();
-    final fields = line.split('","');
-    if (fields.length >= 5) {
-      var v = fields.last.replaceAll('"', '').trim();
-      v = v.replaceAll(' K', '').replaceAll(',', '');
-      final kb = double.tryParse(v);
-      if (kb != null) return kb / 1024.0;
-    }
-  } catch (_) {}
-  final maxRss = ProcessInfo.maxRss;
-  return maxRss / 1024.0;
+  if (Platform.isWindows) {
+    try {
+      final out = await Process.run(
+        'tasklist',
+        ['/FI', 'PID eq $pid', '/FO', 'CSV', '/NH'],
+      );
+      final line = (out.stdout as String).trim();
+      final fields = line.split('","');
+      if (fields.length >= 5) {
+        var v = fields.last.replaceAll('"', '').trim();
+        v = v.replaceAll(' K', '').replaceAll(',', '');
+        final kb = double.tryParse(v);
+        if (kb != null) return kb / 1024.0;
+      }
+    } catch (_) {}
+  }
+  if (Platform.isLinux) {
+    // /proc/self/statm field 2 is the CURRENT resident page count. ProcessInfo
+    // .maxRss is the high-water mark, which turns a JIT heap spike into a fake
+    // "leak" in E2E-32 (it passed on Windows only because tasklist reports the
+    // current RSS).
+    try {
+      final f = File('/proc/self/statm').readAsLinesSync().first.trim().split(' ');
+      final pages = double.parse(f[1]);
+      return pages * 4096.0 / (1024.0 * 1024.0);
+    } catch (_) {}
+  }
+  return ProcessInfo.maxRss / 1024.0;
 }
 
 Future<Result> caseLifecycle() async {

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["core"]
-exclude = ["wrappers/rust", "samples/sampleMacRustTest", "samples/sampleWinRustTest"]
+exclude = ["wrappers/rust", "samples/sampleMacRustTest", "samples/sampleWinRustTest", "samples/sampleLinuxRustTest"]
 
 [workspace.package]
 version = "0.1.0"

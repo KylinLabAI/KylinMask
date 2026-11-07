@@ -68,6 +68,9 @@ SAMPLES = {
     ("linux-x64", "python"): "sampleLinuxPythonTest",
     ("linux-x64", "node"): "sampleLinuxNodeTest",
     ("linux-x64", "go"): "sampleLinuxGoTest",
+    ("linux-x64", "dart"): "sampleLinuxDartTest",
+    ("linux-x64", "java"): "sampleLinuxJavaTest",
+    ("linux-x64", "kotlin"): "sampleLinuxKotlinTest",
 }
 
 # How the sample reaches the core: "runtime" resolves the shared library at
@@ -331,6 +334,13 @@ def jna_jar() -> Path | None:
         if base.is_dir():
             for candidate in sorted(base.glob("jna*.jar")):
                 return candidate
+    # Last resort: the jar Gradle already resolved into its module cache. `build.py
+    # build --lang java` resolves jna before the sample smoke runs, so CI finds it
+    # here without a network fetch of its own.
+    cache = Path.home() / ".gradle" / "caches" / "modules-2" / "files-2.1" / "net.java.dev.jna" / "jna"
+    if cache.is_dir():
+        for candidate in sorted(cache.rglob("jna-*.jar"), reverse=True):
+            return candidate
     return None
 
 
@@ -342,6 +352,9 @@ def build_java(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
     if not (no_build and marker.is_file()):
         classes.mkdir(parents=True, exist_ok=True)
         sources = [sample / "Main.java"]
+        # The case body is platform-neutral and lives in samples/shared/java; the
+        # per-host Main.java is only an entry point.
+        sources += sorted((REPO_ROOT / "samples" / "shared" / "java").rglob("*.java"))
         sources += sorted((REPO_ROOT / "wrappers" / "java" / "src" / "main" / "java").rglob("*.java"))
         cmd = ["javac", "-encoding", "UTF-8", "-cp", str(jar), "-d", str(classes)]
         cmd += [str(s) for s in sources]
@@ -367,6 +380,8 @@ def build_kotlin(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
                + [str(s) for s in java_sources], os.environ.copy(), check=True)
         cmd = tool_cmd("kotlinc") + ["-cp", os.pathsep.join([str(classes), str(jar)])]
         cmd += [str(wrapper / "ai" / "kylinlab" / "kylinmask" / "MaskEngine.kt"),
+                # Platform-neutral case body; src/Main.kt is only the entry point.
+                str(REPO_ROOT / "samples" / "shared" / "kotlin" / "SampleMain.kt"),
                 str(sample / "src" / "Main.kt"), "-d", str(classes)]
         log(f"kotlinc ({sample.name})")
         invoke(cmd, os.environ.copy(), check=True)

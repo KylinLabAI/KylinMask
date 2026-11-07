@@ -1,0 +1,13 @@
+# sampleLinuxRustTest — Linux consumer binary (see src/main.rs).
+[package]
+name = "sample-linux-rust-test"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "sample"
+path = "src/main.rs"
+
+[dependencies]
+kylinmask = { path = "../../wrappers/rust" }
