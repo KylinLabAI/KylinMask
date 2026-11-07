@@ -78,7 +78,8 @@ class EngineWrap : public Napi::ObjectWrap<EngineWrap> {
          InstanceMethod("maskJson", &EngineWrap::MaskJson),
          InstanceMethod("maskBatch", &EngineWrap::MaskBatch),
          InstanceMethod("stream", &EngineWrap::Stream),
-         InstanceMethod("stats", &EngineWrap::Stats)});
+         InstanceMethod("stats", &EngineWrap::Stats),
+         InstanceMethod("destroy", &EngineWrap::Destroy)});
     constructor = Napi::Persistent(func);
     constructor.SuppressDestruct();
     exports.Set("Engine", func);
@@ -105,6 +106,14 @@ class EngineWrap : public Napi::ObjectWrap<EngineWrap> {
 
  private:
   KylinMaskEngine *engine_ = nullptr;
+
+  Napi::Value Destroy(const Napi::CallbackInfo &info) {
+    if (engine_) {
+      kylinmask_destroy(engine_);
+      engine_ = nullptr;
+    }
+    return info.Env().Undefined();
+  }
 
   Napi::Value Mask(const Napi::CallbackInfo &info) {
     std::string t = info[0].As<Napi::String>().Utf8Value();

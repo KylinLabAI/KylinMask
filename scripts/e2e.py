@@ -53,6 +53,16 @@ SAMPLES = {
     ("darwin-x64", "node"): "sampleMacNodeTest",
     ("darwin-arm64", "go"): "sampleMacGoTest",
     ("darwin-x64", "go"): "sampleMacGoTest",
+    ("darwin-arm64", "js-lite"): "sampleMacJsLiteTest",
+    ("darwin-x64", "js-lite"): "sampleMacJsLiteTest",
+    ("darwin-arm64", "dart"): "sampleMacDartTest",
+    ("darwin-x64", "dart"): "sampleMacDartTest",
+    ("darwin-arm64", "java"): "sampleMacJavaTest",
+    ("darwin-x64", "java"): "sampleMacJavaTest",
+    ("darwin-arm64", "kotlin"): "sampleMacKotlinTest",
+    ("darwin-x64", "kotlin"): "sampleMacKotlinTest",
+    ("darwin-arm64", "swift"): "sampleMacSwiftTest",
+    ("darwin-x64", "swift"): "sampleMacSwiftTest",
     ("linux-x64", "cpp"): "sampleLinuxCppTest",
     ("linux-x64", "rust"): "sampleLinuxRustTest",
     ("linux-x64", "python"): "sampleLinuxPythonTest",
@@ -68,6 +78,11 @@ LOADER = {
     "python": "runtime",
     "node": "runtime",
     "go": "link",
+    "js-lite": "wasm",
+    "dart": "runtime",
+    "java": "runtime",
+    "kotlin": "runtime",
+    "swift": "link",
 }
 
 TOOLCHAIN = {
@@ -75,7 +90,40 @@ TOOLCHAIN = {
     "rust": ["cargo"],
     "python": [sys.executable],
     "node": ["node", "npm"],
-    "go": ["go"],
+    "go": ["go", "gcc"],
+    "js-lite": ["node", "npm"],
+    "dart": ["dart"],
+    "java": ["javac", "java"],
+    "kotlin": ["kotlinc"],
+    "swift": ["swift"],
+}
+
+# Capability tokens used by the manifest's `requires` lists. A case runs only
+# for languages whose published wrapper exposes the API it asserts on.
+CAPABILITIES = {
+    "cpp": {"native-load", "version", "default-config", "create-errors",
+            "error-codes", "stream", "stats", "concurrency", "c-abi",
+            "raw-bytes", "desktop"},
+    "rust": {"native-load", "version", "default-config", "create-errors",
+             "error-codes", "stream", "stats", "concurrency", "c-abi",
+             "raw-bytes", "desktop"},
+    "python": {"native-load", "runtime-loader", "version", "default-config",
+               "create-errors", "error-codes", "stream", "stats", "concurrency",
+               "c-abi", "lib-override", "raw-bytes", "desktop"},
+    "node": {"native-load", "runtime-loader", "version", "stream", "stats",
+             "concurrency", "desktop"},
+    "js-lite": set(),
+    "dart": {"native-load", "runtime-loader", "version", "desktop"},
+    "go": {"native-load", "version", "stream", "stats", "concurrency", "c-abi",
+           "desktop"},
+    "java": {"native-load", "runtime-loader", "version", "default-config",
+             "create-errors", "error-codes", "stream", "stats", "concurrency",
+             "c-abi", "lib-override", "raw-bytes", "desktop"},
+    "kotlin": {"native-load", "runtime-loader", "version", "default-config",
+               "create-errors", "error-codes", "stream", "stats", "concurrency",
+               "c-abi", "lib-override", "raw-bytes", "desktop"},
+    "swift": {"native-load", "version", "default-config", "stream", "stats",
+              "concurrency", "desktop"},
 }
 
 LIB_MISSING = "__kylinmask-missing-lib__"
@@ -126,13 +174,47 @@ def run_env(plat: str, stage: Path, extra=None) -> dict:
     return env
 
 
+def _win_shim(command: list) -> str | None:
+    """Command line for a Windows .bat/.cmd shim, or None for a real executable.
+
+    Several SDK tools ship as batch shims (npm, dart, kotlinc, kotlin). They
+    cannot be spawned directly, and `cmd /c` re-splits `;` inside argv — which
+    would break a `-cp a.jar;b.jar` classpath. Building the line by hand and
+    quoting each argument keeps it intact.
+    """
+    if os.name != "nt" or not command:
+        return None
+    if not str(command[0]).lower().endswith((".bat", ".cmd")):
+        return None
+
+    def quote(arg):
+        arg = str(arg)
+        if any(ch in arg for ch in ' \t;&|<>()^,='):
+            return '"' + arg.replace('"', '""') + '"'
+        return arg
+
+    return " ".join(quote(a) for a in command)
+
+
 def invoke(cmd, env, cwd=None, check=False):
-    r = subprocess.run([str(c) for c in cmd], env=env, cwd=str(cwd or REPO_ROOT),
-                       capture_output=True, text=True)
+    argv = [str(c) for c in cmd]
+    line = _win_shim(argv)
+    r = subprocess.run(line if line else argv, env=env, cwd=str(cwd or REPO_ROOT),
+                       capture_output=True, text=True, shell=bool(line))
     if check and r.returncode != 0:
-        sys.exit(f"error: command failed (rc={r.returncode}): {' '.join(str(c) for c in cmd)}\n"
+        sys.exit(f"error: command failed (rc={r.returncode}): {' '.join(argv)}\n"
                  f"{r.stdout[-2000:]}{r.stderr[-2000:]}")
     return r
+
+
+def tool_cmd(name: str) -> list:
+    """Executable prefix for a tool (invoke() handles Windows .bat/.cmd shims)."""
+    return [shutil.which(name) or name]
+
+
+def npm(args, env, cwd=None, check=False):
+    """Run npm (a .cmd shim on Windows)."""
+    return invoke(tool_cmd("npm") + list(args), env, cwd=cwd, check=check)
 
 
 def log(msg):
@@ -170,7 +252,9 @@ def build_cpp(plat: str, sample: Path, stage: Path, no_build: bool) -> Path:
 def build_rust(plat: str, sample: Path, stage: Path, no_build: bool) -> Path:
     target = BUILD_E2E / plat / "rust"
     if not (no_build and (target / "release").is_dir()):
-        env = os.environ.copy()
+        # The Rust wrapper resolves the core through KYLINMASK_LIB_DIR in its
+        # build script, so the build must see the same env as the run.
+        env = run_env(plat, stage)
         env["CARGO_TARGET_DIR"] = str(target)
         log(f"cargo build --release ({sample.name})")
         invoke(["cargo", "build", "--release", "--manifest-path", str(sample / "Cargo.toml")],
@@ -193,8 +277,8 @@ def build_node(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
     wrapper = REPO_ROOT / "wrappers" / "node"
     if not no_build:
         if not (wrapper / "node_modules").is_dir():
-            invoke(["npm", "ci"], os.environ.copy(), cwd=wrapper, check=True)
-        invoke(["npm", "run", "build"], os.environ.copy(), cwd=wrapper, check=True)
+            npm(["ci"], os.environ.copy(), cwd=wrapper, check=True)
+        npm(["run", "build"], os.environ.copy(), cwd=wrapper, check=True)
     return ["node", sample / "main.mjs"]
 
 
@@ -205,12 +289,109 @@ def build_go(plat: str, sample: Path, stage: Path, no_build: bool) -> Path:
     if no_build and exe.exists():
         return exe
     log(f"go build ({sample.name})")
-    invoke(["go", "build", "-o", str(exe), "."], os.environ.copy(), cwd=sample, check=True)
+    env = run_env(plat, stage)
+    env["CGO_CFLAGS"] = f"-I{stage / 'include'}"
+    linker = f"-L{stage / 'lib'} -lkylinmask"
+    if plat.startswith("windows") and (stage / "lib" / "kylinmask.dll.lib").is_file():
+        linker = f"-L{stage / 'lib'} -lkylinmask.dll"
+    env["CGO_LDFLAGS"] = linker
+    invoke(["go", "build", "-o", str(exe), "."], env, cwd=sample, check=True)
     return exe
 
 
+def build_js_lite(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
+    wrapper = REPO_ROOT / "wrappers" / "js-lite"
+    wasm = wrapper / "lib" / "wasm" / "kylinmask_bg.wasm"
+    if not (no_build and wasm.is_file()):
+        if not (wrapper / "node_modules").is_dir():
+            npm(["ci"], os.environ.copy(), cwd=wrapper, check=True)
+        log("npm run build:wasm (js-lite)")
+        npm(["run", "build:wasm"], os.environ.copy(), cwd=wrapper, check=True)
+    return ["node", sample / "main.mjs"]
+
+
+def build_dart(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
+    dart = tool_cmd("dart")
+    if not (sample / ".dart_tool" / "package_config.json").is_file():
+        log(f"dart pub get ({sample.name})")
+        invoke(dart + ["pub", "get"], os.environ.copy(), cwd=sample, check=True)
+    return dart + ["run", sample / "main.dart"]
+
+
+def jna_jar() -> Path | None:
+    """Locate the JNA jar used to compile/run the JVM samples.
+
+    Resolved from $KYLINMASK_JNA_JAR, then any `jna*.jar` under build/jars or
+    wrappers/java/build/libs. CI resolves it through Gradle and exports the env.
+    """
+    env = os.environ.get("KYLINMASK_JNA_JAR")
+    if env and Path(env).is_file():
+        return Path(env)
+    for base in (BUILD_ROOT / "jars", REPO_ROOT / "wrappers" / "java" / "build" / "libs"):
+        if base.is_dir():
+            for candidate in sorted(base.glob("jna*.jar")):
+                return candidate
+    return None
+
+
+def build_java(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
+    jar = jna_jar()
+    out = BUILD_E2E / plat / "java"
+    classes = out / "classes"
+    marker = classes / "Main.class"
+    if not (no_build and marker.is_file()):
+        classes.mkdir(parents=True, exist_ok=True)
+        sources = [sample / "Main.java"]
+        sources += sorted((REPO_ROOT / "wrappers" / "java" / "src" / "main" / "java").rglob("*.java"))
+        cmd = ["javac", "-encoding", "UTF-8", "-cp", str(jar), "-d", str(classes)]
+        cmd += [str(s) for s in sources]
+        log(f"javac ({sample.name})")
+        invoke(cmd, os.environ.copy(), check=True)
+    cp = os.pathsep.join([str(classes), str(jar)])
+    return ["java", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
+            "-Dstderr.encoding=UTF-8", "-cp", cp,
+            f"-Djna.library.path={stage / 'lib'}",
+            f"-Dkylinmask.native.dir={stage / 'lib'}", "Main"]
+
+
+def build_kotlin(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
+    jar = jna_jar()
+    out = BUILD_E2E / plat / "kotlin"
+    classes = out / "classes"
+    marker = classes / "MainKt.class"
+    wrapper = REPO_ROOT / "wrappers" / "kotlin" / "src" / "main" / "kotlin"
+    if not (no_build and marker.is_file()):
+        classes.mkdir(parents=True, exist_ok=True)
+        java_sources = sorted((REPO_ROOT / "wrappers" / "java" / "src" / "main" / "java").rglob("*.java"))
+        invoke(["javac", "-encoding", "UTF-8", "-cp", str(jar), "-d", str(classes)]
+               + [str(s) for s in java_sources], os.environ.copy(), check=True)
+        cmd = tool_cmd("kotlinc") + ["-cp", os.pathsep.join([str(classes), str(jar)])]
+        cmd += [str(wrapper / "ai" / "kylinlab" / "kylinmask" / "MaskEngine.kt"),
+                str(sample / "src" / "Main.kt"), "-d", str(classes)]
+        log(f"kotlinc ({sample.name})")
+        invoke(cmd, os.environ.copy(), check=True)
+    cp = os.pathsep.join([str(classes), str(jar)])
+    return tool_cmd("kotlin") + ["-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
+            "-Dstderr.encoding=UTF-8", "-cp", cp,
+            f"-Djna.library.path={stage / 'lib'}",
+            f"-Dkylinmask.native.dir={stage / 'lib'}", "MainKt"]
+
+
+def build_swift(plat: str, sample: Path, stage: Path, no_build: bool) -> Path:
+    binary = sample / ".build" / "release" / "sampleMacSwiftTest"
+    if not (no_build and binary.is_file()):
+        log(f"swift build ({sample.name})")
+        invoke(["swift", "build", "-c", "release", "--package-path", str(sample)],
+               run_env(plat, stage), check=True)
+    if not binary.is_file():
+        sys.exit(f"error: swift sample binary not found: {binary}")
+    return binary
+
+
 BUILDERS = {"cpp": build_cpp, "rust": build_rust, "python": build_python,
-            "node": build_node, "go": build_go}
+            "node": build_node, "go": build_go, "js-lite": build_js_lite,
+            "dart": build_dart, "java": build_java, "kotlin": build_kotlin,
+            "swift": build_swift}
 
 
 # ── manifest / applicability ─────────────────────────────────────────────────
@@ -220,14 +401,7 @@ def load_manifest() -> dict:
 
 
 def capabilities(plat: str, lang: str) -> set:
-    caps = {"native-load"}
-    if LOADER.get(lang) == "runtime":
-        caps.add("runtime-loader")
-    if lang in ("cpp", "rust", "python", "go"):
-        caps.add("c-abi")
-    if plat.startswith(("darwin", "linux", "windows")):
-        caps.add("desktop")
-    return caps
+    return CAPABILITIES.get(lang, {"native-load"})
 
 
 def applicable(case: dict, caps: set) -> bool:
@@ -262,6 +436,28 @@ def tool_missing(tool: str) -> bool:
     if os.path.isabs(tool):
         return not Path(tool).is_file()
     return shutil.which(tool) is None
+
+
+def missing_toolchain(lang: str) -> list:
+    missing = [t for t in TOOLCHAIN.get(lang, []) if tool_missing(t)]
+    if lang in ("java", "kotlin") and jna_jar() is None:
+        missing.append("jna.jar (set KYLINMASK_JNA_JAR)")
+    return missing
+
+
+def hidden_env(env: dict, stage: Path) -> dict:
+    """Environment with every native-loader channel pointing at nothing."""
+    out = dict(env)
+    libdir = str(stage / "lib")
+    for var in ("PATH", "DYLD_LIBRARY_PATH", "LD_LIBRARY_PATH", "LIBRARY_PATH"):
+        parts = [p for p in out.get(var, "").split(os.pathsep) if p and p != libdir]
+        if parts:
+            out[var] = os.pathsep.join(parts)
+        else:
+            out.pop(var, None)
+    out["KYLINMASK_LIB"] = LIB_MISSING
+    out["PYTHON_KYLINMASK_LIB"] = LIB_MISSING
+    return out
 
 
 def resolve_fields(rec: dict) -> dict:
@@ -303,8 +499,8 @@ def judge(case: dict, rec: dict) -> list:
 
 
 # ── special run modes ─────────────────────────────────────────────────────────
-def run_expect_exit(cmd, env, want: int) -> list:
-    r = invoke(cmd + ["--all", "--lib", LIB_MISSING], env)
+def run_expect_exit(cmd, env, stage: Path, want: int) -> list:
+    r = invoke(cmd + ["--all", "--lib", LIB_MISSING], hidden_env(env, stage))
     if r.returncode != want:
         return [f"exit={r.returncode}, expected {want}"]
     if parse_ndjson(r.stdout):
@@ -402,7 +598,7 @@ def main():
             else:
                 results.extend((c, [], msg) for c in cases)
             continue
-        missing = [t for t in TOOLCHAIN.get(lang, []) if tool_missing(t)]
+        missing = missing_toolchain(lang)
         if missing:
             msg = f"toolchain missing: {', '.join(missing)}"
             print(f"-- skip [{lang}] — {msg}")
@@ -434,7 +630,7 @@ def main():
         for case in wanted_cases:
             mode = case.get("run", {}).get("mode", "sample")
             if mode == "expect_exit":
-                fails = run_expect_exit(cmd, env, case["run"]["exit"])
+                fails = run_expect_exit(cmd, env, stage, case["run"]["exit"])
             elif mode == "lookup":
                 fails = run_lookup(cmd, env, stage, plat, case["run"]["exit"])
             elif mode == "all":

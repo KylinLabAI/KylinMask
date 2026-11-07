@@ -1,0 +1,14 @@
+[package]
+name = "kylinmask"
+version = "0.1.0"
+edition = "2021"
+description = "Thin Rust façade over the KylinMask C-ABI core (no masking logic)"
+license = "LicenseRef-Proprietary"
+links = "kylinmask"
+publish = false
+
+[lib]
+name = "kylinmask"
+path = "src/lib.rs"
+
+[dependencies]

@@ -8,92 +8,157 @@
     "json": "the masked JSON text as returned by the structured masker"
   },
   "codes": {
-    "OK": 0, "INVALID_ARG": 1, "CONFIG": 2, "REGEX": 3, "JSON": 4, "UNSUPPORTED": 5, "INTERNAL": 6
+    "OK": 0,
+    "INVALID_ARG": 1,
+    "CONFIG": 2,
+    "REGEX": 3,
+    "JSON": 4,
+    "UNSUPPORTED": 5,
+    "INTERNAL": 6
   },
   "profiles": {
     "fast": "all cases not marked nightly",
-    "nightly": ["E2E-23", "E2E-32", "E2E-33"]
+    "nightly": [
+      "E2E-23",
+      "E2E-32",
+      "E2E-33"
+    ]
   },
   "cases": [
     {
-      "id": "E2E-01", "group": "A", "title": "native load + version",
-      "requires": ["native-load"], "nightly": false,
+      "id": "E2E-01",
+      "group": "A",
+      "title": "native load + version",
+      "requires": [
+        "native-load",
+        "version"
+      ],
+      "nightly": false,
       "expected": "kylinmask/0.1.0"
     },
     {
-      "id": "E2E-02", "group": "A", "title": "default_config round-trip",
-      "requires": [], "nightly": false,
+      "id": "E2E-02",
+      "group": "A",
+      "title": "default_config round-trip",
+      "requires": [
+        "default-config"
+      ],
+      "nightly": false,
       "expected": "include_builtin=true;mask=138****5678"
     },
     {
-      "id": "E2E-03", "group": "A", "title": "missing native core hard-fails (no fallback)",
-      "requires": ["runtime-loader"], "nightly": false,
-      "run": {"mode": "expect_exit", "exit": 2}
+      "id": "E2E-03",
+      "group": "A",
+      "title": "missing native core hard-fails (no fallback)",
+      "requires": [
+        "runtime-loader"
+      ],
+      "nightly": false,
+      "run": {
+        "mode": "expect_exit",
+        "exit": 2
+      }
     },
     {
-      "id": "E2E-04", "group": "B", "title": "phone_keep_head_tail",
-      "requires": [], "nightly": false,
+      "id": "E2E-04",
+      "group": "B",
+      "title": "phone_keep_head_tail",
+      "requires": [],
+      "nightly": false,
       "input": "联系 13812345678 或 13900001111",
       "expected": "联系 138****5678 或 139****1111"
     },
     {
-      "id": "E2E-05", "group": "B", "title": "idcard_keep_first6_last4",
-      "requires": [], "nightly": false,
+      "id": "E2E-05",
+      "group": "B",
+      "title": "idcard_keep_first6_last4",
+      "requires": [],
+      "nightly": false,
       "input": "身份证 11010519900307123X 已验证",
       "expected": "身份证 110105********123X 已验证"
     },
     {
-      "id": "E2E-06", "group": "B", "title": "email_preserve_domain",
-      "requires": [], "nightly": false,
+      "id": "E2E-06",
+      "group": "B",
+      "title": "email_preserve_domain",
+      "requires": [],
+      "nightly": false,
       "input": "邮箱 alice.bob@example.com 收到",
       "expected": "邮箱 a****@example.com 收到"
     },
     {
-      "id": "E2E-07", "group": "B", "title": "bankcard_keep_last4",
-      "requires": [], "nightly": false,
+      "id": "E2E-07",
+      "group": "B",
+      "title": "bankcard_keep_last4",
+      "requires": [],
+      "nightly": false,
       "input": "卡号 6217001234567890123 支付",
       "expected": "卡号 621700********90123 支付"
     },
     {
-      "id": "E2E-08", "group": "B", "title": "ip_mask_digits_only",
-      "requires": [], "nightly": false,
+      "id": "E2E-08",
+      "group": "B",
+      "title": "ip_mask_digits_only",
+      "requires": [],
+      "nightly": false,
       "input": "来自 192.168.1.100 的请求",
       "expected": "来自 ***.***.*.*** 的请求"
     },
     {
-      "id": "E2E-09", "group": "B", "title": "combined_phone_email",
-      "requires": [], "nightly": false,
+      "id": "E2E-09",
+      "group": "B",
+      "title": "combined_phone_email",
+      "requires": [],
+      "nightly": false,
       "input": "电话13812345678 邮箱a@b.com",
       "expected": "电话138****5678 邮箱a****@b.com"
     },
     {
-      "id": "E2E-10", "group": "B", "title": "no match leaves input byte-identical",
-      "requires": [], "nightly": false,
+      "id": "E2E-10",
+      "group": "B",
+      "title": "no match leaves input byte-identical",
+      "requires": [],
+      "nightly": false,
       "input": "hello world",
       "expected": "hello world"
     },
     {
-      "id": "E2E-11", "group": "B", "title": "UTF-8 byte-length semantics (emoji prefix)",
-      "requires": [], "nightly": false,
+      "id": "E2E-11",
+      "group": "B",
+      "title": "UTF-8 byte-length semantics (emoji prefix)",
+      "requires": [],
+      "nightly": false,
       "input": "前缀🙂 联系13812345678 后缀",
       "expected": "前缀🙂 联系138****5678 后缀"
     },
     {
-      "id": "E2E-12", "group": "C", "title": "lite profile: include_builtin=false, no ip rule",
-      "requires": [], "nightly": false,
+      "id": "E2E-12",
+      "group": "C",
+      "title": "lite profile: include_builtin=false, no ip rule",
+      "requires": [],
+      "nightly": false,
       "config": "lite",
       "input": "电话13812345678 邮箱a@b.com 来自192.168.1.100",
       "expected": "电话138****5678 邮箱a****@b.com 来自192.168.1.100"
     },
     {
-      "id": "E2E-13", "group": "C", "title": "custom word rule",
-      "requires": [], "nightly": false,
+      "id": "E2E-13",
+      "group": "C",
+      "title": "custom word rule",
+      "requires": [],
+      "nightly": false,
       "config": {
         "include_builtin": false,
         "rules": [
           {
-            "name": "word", "pattern": "SECRET",
-            "strategy": {"keep_first": 0, "keep_last": 0, "mask_char": "#", "mask_len": 6}
+            "name": "word",
+            "pattern": "SECRET",
+            "strategy": {
+              "keep_first": 0,
+              "keep_last": 0,
+              "mask_char": "#",
+              "mask_len": 6
+            }
           }
         ]
       },
@@ -101,149 +166,327 @@
       "expected": "this is ###### data"
     },
     {
-      "id": "E2E-14", "group": "C", "title": "malformed config => code 2",
-      "requires": [], "nightly": false,
-      "action": "create_config", "config_raw": "{", "code": 2
+      "id": "E2E-14",
+      "group": "C",
+      "title": "malformed config => code 2",
+      "requires": [
+        "create-errors"
+      ],
+      "nightly": false,
+      "action": "create_config",
+      "config_raw": "{",
+      "code": 2
     },
     {
-      "id": "E2E-15", "group": "C", "title": "invalid regex => code 3",
-      "requires": [], "nightly": false,
+      "id": "E2E-15",
+      "group": "C",
+      "title": "invalid regex => code 3",
+      "requires": [
+        "create-errors"
+      ],
+      "nightly": false,
       "action": "create_config",
-      "config": {"include_builtin": false, "rules": [{"name": "broken", "pattern": "("}]},
+      "config": {
+        "include_builtin": false,
+        "rules": [
+          {
+            "name": "broken",
+            "pattern": "("
+          }
+        ]
+      },
       "code": 3
     },
     {
-      "id": "E2E-16", "group": "C", "title": "no global-state bleed between engines",
-      "requires": [], "nightly": false,
+      "id": "E2E-16",
+      "group": "C",
+      "title": "no global-state bleed between engines",
+      "requires": [],
+      "nightly": false,
       "expected": "pii=联系 138****5678;logger_text=联系 13812345678;logger_json={\"token\":\"***\"}"
     },
     {
-      "id": "E2E-17", "group": "D", "title": "batch preserves order",
-      "requires": [], "nightly": false,
-      "inputs": ["13812345678", "a@b.com", "hello"],
+      "id": "E2E-17",
+      "group": "D",
+      "title": "batch preserves order",
+      "requires": [],
+      "nightly": false,
+      "inputs": [
+        "13812345678",
+        "a@b.com",
+        "hello"
+      ],
       "expected": "138****5678\u001fa****@b.com\u001fhello"
     },
     {
-      "id": "E2E-18", "group": "D", "title": "empty batch",
-      "requires": [], "nightly": false,
+      "id": "E2E-18",
+      "group": "D",
+      "title": "empty batch",
+      "requires": [],
+      "nightly": false,
       "inputs": [],
       "expected": ""
     },
     {
-      "id": "E2E-19", "group": "D", "title": "batch of 1,000 identical inputs",
-      "requires": [], "nightly": false,
-      "batch": {"count": 1000, "input": "13812345678"},
+      "id": "E2E-19",
+      "group": "D",
+      "title": "batch of 1,000 identical inputs",
+      "requires": [],
+      "nightly": false,
+      "batch": {
+        "count": 1000,
+        "input": "13812345678"
+      },
       "expected": "count=1000;distinct=1;first=138****5678"
     },
     {
-      "id": "E2E-20", "group": "E", "title": "phone split across the 128-byte overlap window",
-      "requires": [], "nightly": false,
-      "chunks": ["联系 13812", "345678 或 13900001111"],
+      "id": "E2E-20",
+      "group": "E",
+      "title": "phone split across the 128-byte overlap window",
+      "requires": [
+        "stream"
+      ],
+      "nightly": false,
+      "chunks": [
+        "联系 13812",
+        "345678 或 13900001111"
+      ],
       "expected": "联系 138****5678 或 139****1111"
     },
     {
-      "id": "E2E-21", "group": "E", "title": "64 short chunks equal single-shot masking",
-      "requires": [], "nightly": false,
-      "stream": {"chunk_size": 4, "base": "13812345678", "pad_char": "x", "pad_to": 256},
+      "id": "E2E-21",
+      "group": "E",
+      "title": "64 short chunks equal single-shot masking",
+      "requires": [
+        "stream"
+      ],
+      "nightly": false,
+      "stream": {
+        "chunk_size": 4,
+        "base": "13812345678",
+        "pad_char": "x",
+        "pad_to": 256
+      },
       "expected": "equal=true;len=256"
     },
     {
-      "id": "E2E-22", "group": "E", "title": "push after finish is masked immediately",
-      "requires": [], "nightly": false,
+      "id": "E2E-22",
+      "group": "E",
+      "title": "push after finish is masked immediately",
+      "requires": [
+        "stream"
+      ],
+      "nightly": false,
       "late_input": "13812345678",
       "expected": "138****5678"
     },
     {
-      "id": "E2E-23", "group": "E", "title": "8 MiB stream, length-preserving, all phones masked",
-      "requires": [], "nightly": true,
-      "stream": {"size": 8388608, "phone": "13812345678", "every": 1048576},
+      "id": "E2E-23",
+      "group": "E",
+      "title": "8 MiB stream, length-preserving, all phones masked",
+      "requires": [
+        "stream"
+      ],
+      "nightly": true,
+      "stream": {
+        "size": 8388608,
+        "phone": "13812345678",
+        "every": 1048576
+      },
       "expected": "len_in=8388608;len_out=8388608;masked=8"
     },
     {
-      "id": "E2E-24", "group": "F", "title": "logger-v1 denied value, sorted keys",
-      "requires": [], "nightly": false,
+      "id": "E2E-24",
+      "group": "F",
+      "title": "logger-v1 denied value, sorted keys",
+      "requires": [],
+      "nightly": false,
       "config": "logger-v1",
       "input": "{\"user\":\"alice\",\"token\":\"abc\",\"n\":1}",
       "expected": "{\"n\":1,\"token\":\"***\",\"user\":\"alice\"}"
     },
     {
-      "id": "E2E-25", "group": "F", "title": "nested + case-insensitive deny list",
-      "requires": [], "nightly": false,
+      "id": "E2E-25",
+      "group": "F",
+      "title": "nested + case-insensitive deny list",
+      "requires": [],
+      "nightly": false,
       "config": "logger-v1",
       "input": "{\"a\":{\"password\":\"p\"},\"l\":[{\"api_key\":\"k\"}],\"API_KEY\":\"z\"}",
       "expected": "{\"API_KEY\":\"***\",\"a\":{\"password\":\"***\"},\"l\":[{\"api_key\":\"***\"}]}"
     },
     {
-      "id": "E2E-26", "group": "F", "title": "max_depth=1 masks top-level only",
-      "requires": [], "nightly": false,
-      "config": "logger-v1", "config_overrides": {"structured": {"max_depth": 1}},
+      "id": "E2E-26",
+      "group": "F",
+      "title": "max_depth=1 masks top-level only",
+      "requires": [],
+      "nightly": false,
+      "config": "logger-v1",
+      "config_overrides": {
+        "structured": {
+          "max_depth": 1
+        }
+      },
       "input": "{\"token\":\"t\",\"a\":{\"b\":{\"token\":\"t\"}}}",
       "expected": "{\"a\":{\"b\":{\"token\":\"t\"}},\"token\":\"***\"}"
     },
     {
-      "id": "E2E-27", "group": "F", "title": "structured mask on a non-structured engine => code 5",
-      "requires": [], "nightly": false,
-      "action": "mask_json_no_structured", "code": 5
+      "id": "E2E-27",
+      "group": "F",
+      "title": "structured mask on a non-structured engine => code 5",
+      "requires": [
+        "error-codes"
+      ],
+      "nightly": false,
+      "action": "mask_json_no_structured",
+      "code": 5
     },
     {
-      "id": "E2E-28", "group": "F", "title": "invalid JSON input => code 1 (not 4)",
-      "requires": [], "nightly": false,
+      "id": "E2E-28",
+      "group": "F",
+      "title": "invalid JSON input => code 1 (not 4)",
+      "requires": [
+        "error-codes"
+      ],
+      "nightly": false,
       "config": "logger-v1",
-      "action": "mask_json_invalid", "code": 1
+      "action": "mask_json_invalid",
+      "code": 1
     },
     {
-      "id": "E2E-29", "group": "G", "title": "fresh default engine stats after one phone",
-      "requires": [], "nightly": false,
-      "stats": {"masks": ["13812345678"]},
+      "id": "E2E-29",
+      "group": "G",
+      "title": "fresh default engine stats after one phone",
+      "requires": [
+        "stats"
+      ],
+      "nightly": false,
+      "stats": {
+        "masks": [
+          "13812345678"
+        ]
+      },
       "expected": "total=1;phone=1;idcard=0;email=0;bankcard=0;ip=0"
     },
     {
-      "id": "E2E-30", "group": "G", "title": "stats are cumulative",
-      "requires": [], "nightly": false,
-      "stats": {"masks": ["13812345678", "a@b.com"]},
+      "id": "E2E-30",
+      "group": "G",
+      "title": "stats are cumulative",
+      "requires": [
+        "stats"
+      ],
+      "nightly": false,
+      "stats": {
+        "masks": [
+          "13812345678",
+          "a@b.com"
+        ]
+      },
       "expected": "total=2;phone=1;idcard=0;email=1;bankcard=0;ip=0"
     },
     {
-      "id": "E2E-31", "group": "G", "title": "lite engine reports only configured rules",
-      "requires": [], "nightly": false,
+      "id": "E2E-31",
+      "group": "G",
+      "title": "lite engine reports only configured rules",
+      "requires": [
+        "stats"
+      ],
+      "nightly": false,
       "config": "lite",
-      "stats": {"masks": []},
+      "stats": {
+        "masks": []
+      },
       "expected": "total=0;phone=0;idcard=0;email=0"
     },
     {
-      "id": "E2E-32", "group": "H", "title": "create/mask/destroy 10,000 iterations, bounded RSS",
-      "requires": [], "nightly": true,
-      "lifecycle": {"iterations": 10000, "checkpoint": 1000, "input": "13812345678"},
+      "id": "E2E-32",
+      "group": "H",
+      "title": "create/mask/destroy 10,000 iterations, bounded RSS",
+      "requires": [],
+      "nightly": true,
+      "lifecycle": {
+        "iterations": 10000,
+        "checkpoint": 1000,
+        "input": "13812345678"
+      },
       "checks": [
-        {"field": "iterations", "equals": "10000"},
-        {"field": "mask", "equals": "138****5678"},
-        {"field": "rss_growth_mib", "max": 32}
+        {
+          "field": "iterations",
+          "equals": "10000"
+        },
+        {
+          "field": "mask",
+          "equals": "138****5678"
+        },
+        {
+          "field": "rss_growth_mib",
+          "max": 32
+        }
       ]
     },
     {
-      "id": "E2E-33", "group": "H", "title": "4 threads x 1,000 masks, separate engine per thread",
-      "requires": ["desktop"], "nightly": true,
-      "concurrency": {"threads": 4, "per_thread": 1000, "input": "13812345678"},
+      "id": "E2E-33",
+      "group": "H",
+      "title": "4 threads x 1,000 masks, separate engine per thread",
+      "requires": [
+        "concurrency"
+      ],
+      "nightly": true,
+      "concurrency": {
+        "threads": 4,
+        "per_thread": 1000,
+        "input": "13812345678"
+      },
       "checks": [
-        {"field": "threads", "equals": "4"},
-        {"field": "iterations", "equals": "1000"},
-        {"field": "all_ok", "equals": "true"}
+        {
+          "field": "threads",
+          "equals": "4"
+        },
+        {
+          "field": "iterations",
+          "equals": "1000"
+        },
+        {
+          "field": "all_ok",
+          "equals": "true"
+        }
       ]
     },
     {
-      "id": "E2E-34", "group": "H", "title": "explicit --lib wins; nothing resolvable exits 2",
-      "requires": ["runtime-loader"], "nightly": false,
-      "run": {"mode": "lookup", "exit": 2}
+      "id": "E2E-34",
+      "group": "H",
+      "title": "explicit --lib wins; nothing resolvable exits 2",
+      "requires": [
+        "lib-override"
+      ],
+      "nightly": false,
+      "run": {
+        "mode": "lookup",
+        "exit": 2
+      }
     },
     {
-      "id": "E2E-35", "group": "H", "title": "--all emits one record per case in manifest order",
-      "requires": [], "nightly": false,
-      "run": {"mode": "all"}
+      "id": "E2E-35",
+      "group": "H",
+      "title": "--all emits one record per case in manifest order",
+      "requires": [],
+      "nightly": false,
+      "run": {
+        "mode": "all"
+      }
     },
     {
-      "id": "E2E-36", "group": "H", "title": "invalid UTF-8 => code 1; embedded NUL => code 6",
-      "requires": ["c-abi"], "nightly": false,
-      "raw": {"invalid_utf8_hex": "c328", "nul_text": "13812345678\\u0000"},
+      "id": "E2E-36",
+      "group": "H",
+      "title": "invalid UTF-8 => code 1; embedded NUL => code 6",
+      "requires": [
+        "raw-bytes"
+      ],
+      "nightly": false,
+      "raw": {
+        "invalid_utf8_hex": "c328",
+        "nul_text": "13812345678\\u0000"
+      },
       "expected": "utf8=1;nul=6"
     }
   ]

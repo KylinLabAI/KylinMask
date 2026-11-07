@@ -15,6 +15,8 @@ wrappers/kotlin/.kotlin/
 wrappers/kotlin/bin/
 wrappers/swift/.build/
 wrappers/*/build/
+# Dart resolves packages into .dart_tool/ (package config, not source)
+.dart_tool/
 
 # ---- Python (the in-repo build scripts) ----
 __pycache__/

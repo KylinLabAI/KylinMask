@@ -1,0 +1,12 @@
+[package]
+name = "sample-mac-rust-test"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "sample"
+path = "src/main.rs"
+
+[dependencies]
+kylinmask = { path = "../../wrappers/rust" }
