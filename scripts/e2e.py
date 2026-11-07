@@ -591,6 +591,171 @@ def write_junit(path: Path, lang: str, plat: str, results: list):
     log(f"JUnit report: {path}")
 
 
+def store_stage(version: str, plat: str) -> Path:
+    """Pull the published SDK package and expose it as a flat install prefix.
+
+    Store mode is the release gate's honesty check: nothing under the repo tree
+    may contribute a library, header or loader path — the sample must work exactly
+    as an external consumer of the published package does.
+    """
+    store_root = BUILD_ROOT / "store"
+    pkg = store_root / "store" / "kylinmask" / version
+    if not (pkg / "lib" / plat).is_dir():
+        ka = os.environ.get("KYLINARTIFACTS_DIR") or str(REPO_ROOT.parent / "KylinArtifacts")
+        kyart = Path(ka) / "scripts" / "kyart.py"
+        if not kyart.is_file():
+            sys.exit(f"error: --store needs KylinArtifacts (set KYLINARTIFACTS_DIR); "
+                     f"{kyart} not found")
+        cmd = [sys.executable, str(kyart), "pull", "--product", "kylinmask",
+               "--version", version, "--platform", plat, "--store", str(store_root)]
+        log(f"kyart pull: kylinmask {version} {plat}")
+        if subprocess.run(cmd, text=True).returncode != 0:
+            sys.exit(f"error: kyart pull failed for kylinmask {version} {plat}")
+    if not (pkg / "lib" / plat).is_dir():
+        sys.exit(f"error: store package has no lib/{plat}: {pkg}")
+
+    flat = BUILD_ROOT / "store-stage" / version / plat
+    for sub in ("lib", "include"):
+        (flat / sub).mkdir(parents=True, exist_ok=True)
+
+    def install(src: Path, dst: Path):
+        # Re-running the gate must be idempotent even when the destination is
+        # locked: on Windows a DLL loaded by another process (or an AV scan)
+        # cannot be unlinked or overwritten, and `rmtree` on it fails the run
+        # with WinError 5. The flat prefix is keyed by version+platform, so an
+        # existing file is THE same published artefact — reuse it.
+        try:
+            shutil.copy2(src, dst)
+        except PermissionError:
+            if not dst.exists():
+                raise
+            log(f"reuse locked stage file: {dst.name}")
+
+    for f in (pkg / "lib" / plat).iterdir():
+        if f.is_file():
+            install(f, flat / "lib" / f.name)
+    inc = pkg / "include"
+    if inc.is_dir():
+        for f in inc.iterdir():
+            if f.is_file():
+                install(f, flat / "include" / f.name)
+    return flat
+
+
+def soak_check(stage: Path, plat: str, mib: int = 100) -> list:
+    """Stream a 100 MiB payload through the C ABI and assert the framing invariants.
+
+    Harness-level on purpose: it exercises the contract every wrapper shares
+    without adding a 37th case id that each sample would have to emit.
+    """
+    import ctypes
+
+    libpath = stage / "lib" / lib_filename(plat)
+    if plat.startswith("windows"):
+        try:
+            os.add_dll_directory(str(libpath.parent))
+        except OSError:
+            pass
+    lib = ctypes.CDLL(str(libpath))
+    lib.kylinmask_create.restype = ctypes.c_void_p
+    lib.kylinmask_create.argtypes = [ctypes.c_char_p, ctypes.c_size_t,
+                                     ctypes.POINTER(ctypes.c_int32)]
+    lib.kylinmask_stream_create.restype = ctypes.c_void_p
+    lib.kylinmask_stream_create.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int32)]
+    for name in ("kylinmask_stream_push", "kylinmask_stream_finish"):
+        getattr(lib, name).restype = ctypes.c_void_p
+        getattr(lib, name).argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t] \
+            if name.endswith("push") else [ctypes.c_void_p]
+    lib.kylinmask_free_string.argtypes = [ctypes.c_void_p]
+    lib.kylinmask_stream_destroy.argtypes = [ctypes.c_void_p]
+    lib.kylinmask_destroy.argtypes = [ctypes.c_void_p]
+
+    fails = []
+    err = ctypes.c_int32(0)
+    engine = lib.kylinmask_create(None, 0, ctypes.byref(err))
+    if not engine:
+        return [f"kylinmask_create failed (err={err.value})"]
+    stream = lib.kylinmask_stream_create(engine, ctypes.byref(err))
+    if not stream:
+        lib.kylinmask_destroy(engine)
+        return [f"kylinmask_stream_create failed (err={err.value})"]
+
+    phone = b"13812345678"
+    filler = b"a" * (1024 * 1024 - len(phone))
+    block = phone + filler
+    out_len = 0
+    masked = 0
+    try:
+        for i in range(mib):
+            for off in range(0, len(block), 64 * 1024):
+                piece = block[off:off + 64 * 1024]
+                p = lib.kylinmask_stream_push(stream, piece, len(piece))
+                text = ctypes.cast(p, ctypes.c_char_p).value or b""
+                out_len += len(text)
+                masked += text.count(b"138****")
+                lib.kylinmask_free_string(p)
+        p = lib.kylinmask_stream_finish(stream)
+        text = ctypes.cast(p, ctypes.c_char_p).value or b""
+        out_len += len(text)
+        masked += text.count(b"138****")
+        lib.kylinmask_free_string(p)
+    finally:
+        lib.kylinmask_stream_destroy(stream)
+        lib.kylinmask_destroy(engine)
+    want = mib * 1024 * 1024
+    if out_len != want:
+        fails.append(f"streamed {out_len} bytes, expected {want}")
+    if masked < mib:
+        fails.append(f"masked {masked} phones, expected >= {mib}")
+    return fails
+
+
+def _load_report_rows(path: Path) -> list:
+    if path.suffix.lower() == ".md" or not path.is_file():
+        return []
+    try:
+        return json.loads(path.read_text(encoding="utf-8")).get("rows", [])
+    except (json.JSONDecodeError, OSError):
+        return []
+
+
+def write_report(path: Path, plat: str, per_lang: dict, soak: list | None):
+    """Emit the per-run matrix report consumed as a CI artifact.
+
+    JSON reports merge by language: `build.py test` invokes the runner once per
+    language, so each call must extend the same matrix rather than replace it.
+    """
+    rows = {r["language"]: r for r in
+            _load_report_rows(path) if r.get("platform") == plat}
+    for lang, n in per_lang.items():
+        rows[lang] = {"language": lang, "platform": plat, "passed": n["passed"],
+                      "failed": n["failed"], "skipped": n["skipped"], "total": n["total"]}
+    rows = [rows[k] for k in sorted(rows)]
+    payload = {"platform": plat, "soak": soak,
+               "rows": rows,
+               "totals": {k: sum(r[k] for r in rows) for k in
+                          ("passed", "failed", "skipped", "total")}}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.suffix.lower() == ".md":
+        lines = ["| language | platform | passed | failed | skipped | total |",
+                 "| --- | --- | --- | --- | --- | --- |"]
+        for r in rows:
+            lines.append(f"| {r['language']} | {r['platform']} | {r['passed']} | "
+                         f"{r['failed']} | {r['skipped']} | {r['total']} |")
+        t = payload["totals"]
+        lines.append(f"| **total** | {plat} | **{t['passed']}** | {t['failed']} | "
+                     f"{t['skipped']} | {t['total']} |")
+        if soak is not None:
+            lines.append("")
+            lines.append(f"Nightly 100 MiB stream soak: {'PASS' if not soak else 'FAIL'}"
+                         + ("" if not soak else " — " + "; ".join(soak)))
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    else:
+        path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+                        encoding="utf-8")
+    log(f"matrix report: {path}")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--lang", nargs="+", required=True, help="sample language(s)")
@@ -603,12 +768,15 @@ def main():
     p.add_argument("--stage", default=None, help="override the install prefix")
     p.add_argument("--no-build", action="store_true", help="reuse an existing sample build")
     p.add_argument("--strict", action="store_true", help="missing toolchain/sample is a failure")
+    p.add_argument("--store", default=None,
+                   help="store mode: pull this published version from KylinArtifacts")
+    p.add_argument("--report", default=None, help="write the matrix report (.json or .md)")
     args = p.parse_args()
     if args.case and args.all:
         sys.exit("error: --case and --all are mutually exclusive")
 
     plat = args.platform or host_platform()
-    stage = stage_dir(args, plat)
+    stage = store_stage(args.store, plat) if args.store else stage_dir(args, plat)
     lib = stage / "lib" / lib_filename(plat)
     if not lib.is_file():
         sys.exit(f"error: native core not staged: {lib} — run `scripts/build.py build` "
@@ -627,7 +795,9 @@ def main():
 
     results = []
     failures = 0
+    per_lang = {}
     for lang in args.lang:
+        lang_start = len(results)
         sample = (Path(args.sample).resolve() if args.sample
                   else REPO_ROOT / "samples" / SAMPLES.get((plat, lang), ""))
         if not sample.is_dir():
@@ -689,6 +859,21 @@ def main():
         for case in skipped_cases:
             reason = "requires: " + ", ".join(case.get("requires", []))
             results.append((case, [], f"{reason} (not supported by {lang})"))
+        n = len(results) - lang_start
+        per_lang[lang] = {
+            "total": n,
+            "failed": sum(1 for _, f, _ in results[lang_start:] if f),
+            "skipped": sum(1 for _, _, r in results[lang_start:] if r),
+            "passed": sum(1 for _, f, r in results[lang_start:] if not f and not r),
+        }
+
+    soak = None
+    if args.nightly and not args.case:
+        soak = soak_check(stage, plat)
+        print(f"==> [soak] {plat}: 100 MiB stream: "
+              + ("PASS" if not soak else "FAIL — " + "; ".join(soak)))
+        if soak:
+            failures += 1
 
     total = len(results)
     skipped = sum(1 for _, _, reason in results if reason)
@@ -696,6 +881,8 @@ def main():
           f"{f', {skipped} skipped' if skipped else ''}")
     if args.junit:
         write_junit(Path(args.junit), "+".join(args.lang), plat, results)
+    if args.report:
+        write_report(Path(args.report), plat, per_lang, soak)
     sys.exit(0 if failures == 0 else 1)
 
 

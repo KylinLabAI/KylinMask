@@ -187,10 +187,23 @@ jobs:
             --lang rust,cpp,python,go,dart,node,js-lite,java,kotlin \
             --version "${{ github.event.inputs.RELEASE_TAG }}" --allow-cross --strict
       - name: Language smoke + conformance (script-owned)
+        env:
+          # -rc runs are gate-grade: run the nightly profile (slow concurrency +
+          # lifecycle cases) and emit the language x platform matrix report.
+          # This job has no matrix, so the platform slug is literal (a
+          # `matrix.platform` reference would render empty here).
+          KYLINMASK_E2E_ARGS: "--nightly --report build/e2e/matrix-linux-x64.json"
         run: |
           python3 "$SCRIPT" test --platform linux-x64 \
             --lang rust,cpp,python,go,dart,node,js-lite,java,kotlin \
             --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
+      - name: Publish E2E matrix report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-matrix-linux-x64
+          path: build/e2e/matrix-*.json
+          if-no-files-found: ignore
 
   # ------------------------------------------------------------------
   # Phase 1: test packages — release-shaped native libs per host (native assets

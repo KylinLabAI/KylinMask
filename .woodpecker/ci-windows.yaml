@@ -73,6 +73,10 @@ steps:
       # (sampleWin{Rust,Cpp,Python,Node}Test) — one NDJSON record per E2E case.
       # `go` is deliberately absent: cgo needs mingw-w64, which this agent does not
       # carry; the GitHub windows row provisions MSYS2 and runs it there.
+      # P7: -rc runs are gate-grade, so they use the nightly profile (E2E-23/32/33
+      # + the 100 MiB soak) and emit the language x platform matrix report. The
+      # report lands under build\e2e (never build\dist, which is pushed to the hub).
+      - set "KYLINMASK_E2E_ARGS=--nightly --report build\e2e\matrix-windows-x64.json"
       - python %SCRIPT% test --lang rust,cpp,python,node --version "%TAG%" --strict
       - python %SCRIPT% build --platform windows-x64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
       - python %SCRIPT% package --platform windows-x64 --version "%TAG%" --allow-cross --strict
@@ -95,7 +99,7 @@ steps:
       # Build FIRST: the sample smoke inside `test` consumes the linux stage, so a
       # test-before-build order would make every sample row red under --strict.
       - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% build --platform linux-x64 --lang rust,cpp,python --version %TAG% --allow-cross --strict"
-      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% test --lang rust,cpp,python --version %TAG% --strict"
+      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; export KYLINMASK_E2E_ARGS='--nightly --report build/e2e/matrix-linux-x64.json'; python3 %SCRIPT% test --lang rust,cpp,python --version %TAG% --strict"
       - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% package --platform linux-x64 --version %TAG% --allow-cross --strict"
       # NOTE: the `java` / `kotlin` JVM wrappers are NOT built here — this host has no `gradle`
       # launcher on PATH and the repo ships no `gradlew`, so scripts/local.py cannot resolve one

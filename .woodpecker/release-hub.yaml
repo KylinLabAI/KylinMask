@@ -153,6 +153,12 @@ steps:
       # release itself. Removed deliberately: leaving it would mask a regression, and it
       # minted the release against a branch tip.
       - python3 "$SCRIPT" publish --version "$TAG" --strict
+      # 4b) P7 store-mode proof: pull the version the hub JUST published and run the
+      #     Python sample against it with NO build-tree lib (`--store`). This is the
+      #     gate's own honesty check: a consumer-side pull must load the published
+      #     core. The hub carries no compiler, so this calls the harness directly
+      #     (python samples are ctypes-only) instead of `build.py test`.
+      - python3 scripts/e2e.py --lang python --platform linux-x64 --store "$TAG" --nightly --report "build/e2e/matrix-store-linux-x64.json" --strict
       # GUARD: a pre-release (-rc) must NEVER get a public release — KylinArtifacts only.
       # 5) GitHub release (external / licensed consumers)
       - |

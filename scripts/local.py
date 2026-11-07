@@ -50,6 +50,7 @@ from __future__ import annotations
 import argparse
 import os
 import platform as _plat
+import shlex
 import shutil
 import subprocess
 import sys
@@ -261,23 +262,48 @@ def cpp_test_bin(name: str) -> str:
     return str(out / (name + (".exe" if sys.platform.startswith("win") else "")))
 
 
+def _cpp_build(src, out_bin, include, lib_dir):
+    """Compile+link one C++ consumer against the core lib.
+
+    Windows MUST use MSVC when it is on PATH: cargo builds the core with the MSVC
+    toolchain, and a mingw g++ link against that staticlib pulls incompatible CRT
+    symbols (the MSYS2 row in CI has g++ too, so "first compiler wins" is wrong).
+    """
+    if sys.platform.startswith("win") and shutil.which("cl"):
+        objdir = str(Path(out_bin).parent) + os.sep
+        args = ["cl", "/nologo", "/utf-8", "/std:c++17", "/EHsc", f"/Fo{objdir}"]
+        for d in include:
+            args += ["/I", str(d)]
+        args += [str(src), "/link", f"/LIBPATH:{lib_dir}", "kylinmask.lib",
+                 # A Rust staticlib carries no #pragma comment(lib) directives, so
+                 # the MSVC consumer must name the Windows import libs it uses.
+                 "ws2_32.lib", "advapi32.lib", "userenv.lib", "bcrypt.lib",
+                 "ntdll.lib", "kernel32.lib", f"/OUT:{out_bin}"]
+        run(args)
+        return
+    args = ["g++", "-std=c++17"]
+    for d in include:
+        args += ["-I", str(d)]
+    args += [str(src), "-L", str(lib_dir), "-lkylinmask", "-o", str(out_bin)]
+    run(args)
+
+
 def test_cpp():
-    if skip("cpp", "g++"):
+    compiler = "cl" if sys.platform.startswith("win") and shutil.which("cl") else "g++"
+    if skip("cpp", compiler):
         return
     test_cpp_src = REPO_ROOT / "wrappers" / "cpp" / "test.cpp"
     if test_cpp_src.is_file():
         test_bin = cpp_test_bin("kylinmask_cpp_test")
-        run(["g++", "-std=c++17", "-I", "wrappers/cpp/include", "-I", "core/include",
-             str(test_cpp_src), "-L", str(TARGET_RELEASE), "-lkylinmask",
-             "-o", test_bin])
+        _cpp_build(test_cpp_src, test_bin,
+                   [REPO_ROOT / "wrappers" / "cpp" / "include", REPO_ROOT / "core" / "include"],
+                   TARGET_RELEASE)
         run([test_bin], env=lib_env())
     # also exercise the in-repo example
     example = REPO_ROOT / "examples" / "cpp_with_core" / "main.cpp"
     if example.is_file():
         example_bin = cpp_test_bin("cpp_with_core")
-        run(["g++", "-std=c++17", str(example), "-o", example_bin,
-             "-I", str(PACKAGES / "include"), "-L", str(PACKAGES / "lib"),
-             "-lkylinmask"])
+        _cpp_build(example, example_bin, [PACKAGES / "include"], PACKAGES / "lib")
         run([example_bin], env=lib_env())
 
 
@@ -484,12 +510,16 @@ def sample_smoke(lang):
     The sample is an out-of-tree consumer (samples/<platform>-<lang>), so it
     catches integration defects the in-tree wrapper tests cannot — see
     scripts/e2e.py and test/e2e/cases.json.
+
+    CI can widen the run without a second script call by exporting
+    KYLINMASK_E2E_ARGS (e.g. "--nightly --report build/dist/matrix.md").
     """
     runner = REPO_ROOT / "scripts" / "e2e.py"
     if not runner.is_file():
         return
+    extra = shlex.split(os.environ.get("KYLINMASK_E2E_ARGS", ""))
     print(f"\n=== sample smoke [{lang}] ===")
-    run([sys.executable, str(runner), "--lang", lang], env=lib_env())
+    run([sys.executable, str(runner), "--lang", lang] + extra, env=lib_env())
 
 
 SAMPLE_TEST = {lang: (lambda l=lang: sample_smoke(l)) for lang in ALL_LANGS}

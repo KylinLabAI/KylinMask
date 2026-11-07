@@ -207,6 +207,32 @@ jobs:
         run: |
           python3 "$SCRIPT" build --lang swift --version "$TAG" --allow-cross --strict
           python3 "$SCRIPT" test --lang swift --version "$TAG" --strict
+      # ─── P7 release gate ──────────────────────────────────────────────
+      # The nightly profile (E2E-23 / E2E-32 / E2E-33 + the 100 MiB soak)
+      # runs under --strict on every builder BEFORE the artifacts are
+      # uploaded. A red E2E row fails this job, and every publish job
+      # declares `needs: build-libs` — so a release dry-run can never reach
+      # `publish` with a failed E2E row. The language set is limited to the
+      # toolchains THIS runner provisions (no gradle/dart/go here).
+      - name: Nightly E2E gate (script-owned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.host }}" in
+            linux)   PLAT=linux-x64;   LANGS=rust,cpp,python ;;
+            apple)   PLAT=darwin-arm64; LANGS=rust,cpp,python,node ;;
+            windows) PLAT=windows-x64; LANGS=rust,python ;;
+          esac
+          export KYLINMASK_E2E_ARGS="--nightly --report build/e2e/matrix-${PLAT}.json"
+          python3 "$SCRIPT" test --platform "$PLAT" --lang "$LANGS" \
+            --version "$TAG" --strict
+      - name: Upload E2E matrix report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-matrix-${{ matrix.host }}
+          path: build/e2e/matrix-*.json
+          if-no-files-found: ignore
       - name: Debug list artifacts
         shell: bash
         run: ls -l build/dist/
