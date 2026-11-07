@@ -54,13 +54,19 @@ impl StreamMasker {
         let limit = n.saturating_sub(self.overlap);
         // Never cut through a match: masking a prefix that splits a span
         // emits its head unmasked (the tail is then no longer matchable).
-        let cut = if is_end {
+        let tail = if is_end {
             n
         } else {
             self.engine
                 .crossing_match_start(&self.pending, limit)
                 .unwrap_or(limit)
         };
+        // Never cut inside a UTF-8 character: mask_bytes() decodes with
+        // from_utf8_lossy, so a split character would be emitted as U+FFFD.
+        let mut cut = tail;
+        while cut > 0 && cut < n && (self.pending[cut] & 0xC0) == 0x80 {
+            cut -= 1;
+        }
         let seg = self.pending[..cut].to_vec();
         let masked = self.engine.mask_bytes(&seg);
         if cut < n {
@@ -112,5 +118,20 @@ mod tests {
         let mut s = e.stream();
         assert_eq!(s.finish(), "");
         assert_eq!(s.push(b"13812345678"), "138****5678");
+    }
+
+    #[test]
+    fn flush_cut_never_splits_a_utf8_character() {
+        let e = Engine::default();
+        // 127 'x' then a 3-byte CJK char: the 128-byte flush boundary lands
+        // inside the character, which must not become U+FFFD.
+        let mut text = vec![b'x'; 127];
+        text.extend_from_slice("中".as_bytes());
+        text.extend_from_slice(b"13812345678");
+        text.extend_from_slice(&vec![b'y'; 200]);
+        let once = e.mask_bytes(&text);
+        assert_eq!(stream_all(&e, &text, text.len()), once);
+        assert_eq!(stream_all(&e, &text, 71), once);
+        assert!(!stream_all(&e, &text, 71).contains('\u{FFFD}'));
     }
 }
