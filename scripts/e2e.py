@@ -445,18 +445,42 @@ def missing_toolchain(lang: str) -> list:
     return missing
 
 
+def _same_path(a: str, b: str) -> bool:
+    """Path equality that survives separator/abbreviation differences."""
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
+_CORE_NAMES = ("libkylinmask.dylib", "libkylinmask.so", "kylinmask.dll")
+
+
+def _hosts_core(directory: str) -> bool:
+    """True when `directory` holds a core library file."""
+    d = Path(directory)
+    try:
+        return any((d / name).is_file() for name in _CORE_NAMES)
+    except OSError:
+        return False
+
+
 def hidden_env(env: dict, stage: Path) -> dict:
-    """Environment with every native-loader channel pointing at nothing."""
+    """Environment with every native-loader channel pointing at nothing.
+
+    Strips not just `<stage>/lib` but ANY search path that hosts a core library:
+    scripts/local.py puts `<build>/<slug>/<config>/` on PATH (the assembly copy
+    lives there), so a single fixed path would leave that back door open and the
+    "must hard-fail without the native core" case would silently pass.
+    """
     out = dict(env)
-    libdir = str(stage / "lib")
     for var in ("PATH", "DYLD_LIBRARY_PATH", "LD_LIBRARY_PATH", "LIBRARY_PATH"):
-        parts = [p for p in out.get(var, "").split(os.pathsep) if p and p != libdir]
+        parts = [p for p in out.get(var, "").split(os.pathsep)
+                 if p and not _same_path(p, str(stage / "lib")) and not _hosts_core(p)]
         if parts:
             out[var] = os.pathsep.join(parts)
         else:
             out.pop(var, None)
     out["KYLINMASK_LIB"] = LIB_MISSING
     out["PYTHON_KYLINMASK_LIB"] = LIB_MISSING
+    out["KYLINMASK_LIB_DIR"] = LIB_MISSING
     return out
 
 
@@ -502,7 +526,9 @@ def judge(case: dict, rec: dict) -> list:
 def run_expect_exit(cmd, env, stage: Path, want: int) -> list:
     r = invoke(cmd + ["--all", "--lib", LIB_MISSING], hidden_env(env, stage))
     if r.returncode != want:
-        return [f"exit={r.returncode}, expected {want}"]
+        tail = (r.stderr or "").strip().splitlines()
+        detail = f"; stderr: {tail[-1][:200]}" if tail else ""
+        return [f"exit={r.returncode}, expected {want}{detail}"]
     if parse_ndjson(r.stdout):
         return ["emitted NDJSON although native load must hard-fail"]
     return []

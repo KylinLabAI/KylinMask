@@ -183,8 +183,13 @@ def lib_env(extra=None):
     e["KYLINMASK_LIB_DIR"] = str(PACKAGES / "lib")
     # cgo (wrappers/go) honours neither LIBRARY_PATH nor LD_LIBRARY_PATH: it only
     # reads CGO_CFLAGS/CGO_LDFLAGS, so the staged prefix is injected explicitly.
+    # Windows links the DLL import library by name (`kylinmask.dll.lib`); the bare
+    # -lkylinmask would pick the MSVC staticlib and fail on CRT symbols under mingw.
+    cgo_lib = "-L" + str(PACKAGES / "lib")
+    if sys.platform.startswith("win"):
+        cgo_lib += " -lkylinmask.dll"
     for var, flag in (("CGO_CFLAGS", "-I" + str(PACKAGES / "include")),
-                      ("CGO_LDFLAGS", "-L" + str(PACKAGES / "lib"))):
+                      ("CGO_LDFLAGS", cgo_lib)):
         e[var] = flag + (" " + e[var] if e.get(var) else "")
     if extra:
         e.update(extra)

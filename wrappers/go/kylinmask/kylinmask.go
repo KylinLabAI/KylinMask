@@ -18,9 +18,14 @@ package kylinmask
 #cgo darwin,amd64 LDFLAGS: -L${SRCDIR}/../../lib/darwin-x64 -lkylinmask
 #cgo linux,amd64 LDFLAGS: -L${SRCDIR}/../../lib/linux-x64 -lkylinmask
 #cgo linux,arm64 LDFLAGS: -L${SRCDIR}/../../lib/linux-arm64 -lkylinmask
-#cgo windows,amd64 LDFLAGS: -L${SRCDIR}/../../lib/windows-x64 -lkylinmask
+#cgo windows,amd64 LDFLAGS: -L${SRCDIR}/../../lib/windows-x64 -lkylinmask.dll
 #cgo android,arm64 LDFLAGS: -L${SRCDIR}/../../lib/android-arm64 -lkylinmask
-#cgo LDFLAGS: -L${SRCDIR}/../../lib -lkylinmask -lpthread -ldl -lm
+// Windows links the DLL import library (`kylinmask.dll.lib`): pulling the
+// staticlib into a mingw consumer would drag in MSVC's CRT/SDK symbols.
+#cgo !windows LDFLAGS: -L${SRCDIR}/../../lib -lkylinmask
+// POSIX-only system libs; mingw-w64 has no libdl (dlopen lives in the CRT).
+#cgo !windows LDFLAGS: -lpthread -ldl -lm
+#cgo windows LDFLAGS: -lpthread -lm
 #include <stdlib.h>
 #include "kylinmask.h"
 */
@@ -99,6 +104,10 @@ func (e *Engine) MaskJSON(json string) (string, error) {
 // MaskBatch masks many strings in one call.
 func (e *Engine) MaskBatch(texts []string) ([]string, error) {
 	n := len(texts)
+	if n == 0 {
+		// Nothing to mask; `&cstrs[0]` would index an empty slice.
+		return []string{}, nil
+	}
 	cstrs := make([]*C.char, n)
 	for i, t := range texts {
 		cstrs[i] = C.CString(t)

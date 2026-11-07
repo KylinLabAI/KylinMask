@@ -69,9 +69,11 @@ steps:
       # appended per-command guard from aborting on rmdir's exit code.
       - cmd /c "if exist build\dist rmdir /s /q build\dist & exit /b 0"
       # smoke + conformance for the toolchains this agent's Windows-side matrix needs
-      # (rust/cpp/python). The other wrappers are host-bound: `go`/`dart`/`node` are
-      # exercised on the macOS builder, and both JVM modules there too (see below).
-      - python %SCRIPT% test --lang rust,cpp,python --version "%TAG%" --strict
+      # (rust/cpp/python/node). Each --lang entry also runs its platform sample
+      # (sampleWin{Rust,Cpp,Python,Node}Test) — one NDJSON record per E2E case.
+      # `go` is deliberately absent: cgo needs mingw-w64, which this agent does not
+      # carry; the GitHub windows row provisions MSYS2 and runs it there.
+      - python %SCRIPT% test --lang rust,cpp,python,node --version "%TAG%" --strict
       - python %SCRIPT% build --platform windows-x64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
       - python %SCRIPT% package --platform windows-x64 --version "%TAG%" --allow-cross --strict
       # OHOS (arm64) is cross-built on the windows agent (DevEco OHOS SDK; the
