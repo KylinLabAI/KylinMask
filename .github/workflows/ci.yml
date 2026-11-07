@@ -178,18 +178,18 @@ jobs:
 
       # --strict is mandatory in CI (SC §3.4) and makes a MISSING toolchain
       # fatal, so --lang must list exactly what this runner provisions:
-      # g++ (cpp), go, dart, node (node/js-lite), gradle+jdk (java/kotlin);
+      # g++ (cpp), rust, go, dart, node (node/js-lite), gradle+jdk (java/kotlin);
       # python is always present. `swift` is macOS-only and therefore not listed
       # here — it is built and tested on the macOS row of `build-libs`.
       - name: Build all language wrappers (script-owned)
         run: |
           python3 "$SCRIPT" build --platform linux-x64 \
-            --lang cpp,python,go,dart,node,js-lite,java,kotlin \
+            --lang rust,cpp,python,go,dart,node,js-lite,java,kotlin \
             --version "${{ github.event.inputs.RELEASE_TAG }}" --allow-cross --strict
       - name: Language smoke + conformance (script-owned)
         run: |
           python3 "$SCRIPT" test --platform linux-x64 \
-            --lang cpp,python,go,dart,node,js-lite,java,kotlin \
+            --lang rust,cpp,python,go,dart,node,js-lite,java,kotlin \
             --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
 
   # ------------------------------------------------------------------

@@ -1,0 +1,11 @@
+name: sample_kylinmask_dart_linux
+description: KylinMask Dart SDK Linux end-to-end sample used by scripts/e2e.py.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  kylinmask:
+    path: ../../wrappers/dart
