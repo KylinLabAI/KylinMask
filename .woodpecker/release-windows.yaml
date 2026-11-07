@@ -63,7 +63,12 @@ steps:
       # there into the hub's build/dist/, which the public Release upload globs). The child
       # shell keeps the appended per-command guard from aborting on rmdir's exit code.
       - cmd /c "if exist build\dist rmdir /s /q build\dist & exit /b 0"
-      - python %SCRIPT% test --lang rust,cpp,python --version "%TAG%" --strict
+      # P7 release gate: the nightly profile (E2E-23/32/33 + the 100 MiB soak) must
+      # pass BEFORE any deliverable is staged — a red E2E row fails this step, so the
+      # bridge push (and therefore the hub's publish) is never reached. The matrix
+      # report lands under build\e2e, which is NOT pushed to the hub.
+      - set "KYLINMASK_E2E_ARGS=--nightly --report build\e2e\matrix-windows-x64.json"
+      - python %SCRIPT% test --lang rust,cpp,python,node --version "%TAG%" --strict
       - python %SCRIPT% build --platform windows-x64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
       - python %SCRIPT% package --platform windows-x64 --version "%TAG%" --allow-cross --strict
       # OHOS (arm64) is cross-built on the windows agent (DevEco OHOS SDK; the
@@ -80,8 +85,9 @@ steps:
       # is already populated by the steps above and WSL reaches it through /mnt/c — pointing
       # CARGO_HOME at it makes the Linux build need no downloads at all (verified once with
       # `cargo fetch --locked` finding nothing to fetch).
-      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% test --lang rust,cpp,python --version %TAG% --strict"
+      # Build FIRST: the sample smoke inside `test` consumes the linux stage.
       - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% build --platform linux-x64 --lang rust,cpp,python --version %TAG% --allow-cross --strict"
+      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; export KYLINMASK_E2E_ARGS='--nightly --report build/e2e/matrix-linux-x64.json'; python3 %SCRIPT% test --lang rust,cpp,python --version %TAG% --strict"
       - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% package --platform linux-x64 --version %TAG% --allow-cross --strict"
       # NO JVM wrapper is built here: `java` and `kotlin` are both Gradle modules and this
       # agent has no `gradle` on PATH (JDK 21 only) while the repo ships no gradlew, so

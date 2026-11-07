@@ -60,8 +60,11 @@ steps:
       # build/dist/kylinmask-node/ so the compiler-free hub can assemble ts-any without npm.
       - python3 "$SCRIPT" build --lang node --version "$TAG" --strict
       # smoke + conformance for every language this host produces — the same gate the
-      # pre-release macOS builder runs (ci-macos.yaml), whose JVM half is here too
-      - python3 "$SCRIPT" test --lang rust,cpp,python,go,swift,dart,node,js-lite,kotlin,java --version "$TAG" --strict
+      # pre-release macOS builder runs (ci-macos.yaml), whose JVM half is here too.
+      # P7 release gate: nightly profile (E2E-23/32/33 + the 100 MiB soak) +
+      # the matrix report. A red row fails this step, so no deliverable is staged
+      # and the bridge push / hub publish is never reached.
+      - KYLINMASK_E2E_ARGS='--nightly --report build/e2e/matrix-darwin-arm64.json' python3 "$SCRIPT" test --lang rust,cpp,python,go,swift,dart,node,js-lite,kotlin,java --version "$TAG" --strict
       # compile BOTH JVM wrappers (kotlin + java — each its own Gradle module) on THIS agent:
       # it is the only builder that can. scripts/local.py resolves a wrapper through
       # wrappers/<module>/gradlew first and otherwise falls back to a `gradle` on PATH, and
