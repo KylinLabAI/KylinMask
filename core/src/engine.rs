@@ -121,6 +121,19 @@ impl Engine {
         self.mask_bytes(text.as_bytes())
     }
 
+    /// Start offset of the earliest match that straddles `limit`, if any.
+    ///
+    /// The streaming masker flushes a prefix only up to a byte offset that no
+    /// match crosses; masking a prefix that cut a patch in half would emit the
+    /// first part unmasked and lose the rest for the next window.
+    pub fn crossing_match_start(&self, input: &[u8], limit: usize) -> Option<usize> {
+        self.rules
+            .regex
+            .find_iter(input)
+            .find(|m| m.start() < limit && m.end() > limit)
+            .map(|m| m.start())
+    }
+
     /// Whether this engine carries a structured (key-based) masking config.
     /// The C-FFI `kylinmask_mask_json` uses this to report "unsupported" via
     /// NULL instead of silently echoing unmasked JSON.

@@ -51,10 +51,15 @@ impl StreamMasker {
         // This must hold for SHORT chunks too (n <= overlap): emitting them
         // whole is what loses a span split across a chunk boundary, and short
         // chunks are the common case (log lines). Only end-of-stream flushes.
+        let limit = n.saturating_sub(self.overlap);
+        // Never cut through a match: masking a prefix that splits a span
+        // emits its head unmasked (the tail is then no longer matchable).
         let cut = if is_end {
             n
         } else {
-            n.saturating_sub(self.overlap)
+            self.engine
+                .crossing_match_start(&self.pending, limit)
+                .unwrap_or(limit)
         };
         let seg = self.pending[..cut].to_vec();
         let masked = self.engine.mask_bytes(&seg);
@@ -64,5 +69,48 @@ impl StreamMasker {
             self.pending.clear();
         }
         masked
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stream_all(engine: &Engine, text: &[u8], chunk: usize) -> String {
+        let mut s = engine.stream();
+        let mut out = String::new();
+        for part in text.chunks(chunk) {
+            out.push_str(&s.push(part));
+        }
+        out.push_str(&s.finish());
+        out
+    }
+
+    #[test]
+    fn short_chunks_match_single_shot() {
+        let e = Engine::default();
+        let text = b"contact 13812345678 or 13900001111 now";
+        for chunk in [1usize, 2, 4, 8, 16] {
+            assert_eq!(stream_all(&e, text, chunk), e.mask_bytes(text),
+                       "chunk size {chunk}");
+        }
+    }
+
+    #[test]
+    fn span_straddling_the_flush_boundary_survives() {
+        let e = Engine::default();
+        let mut text = vec![b'x'; 120];
+        text.extend_from_slice(b"13812345678");
+        text.extend_from_slice(&vec![b'y'; 125]);
+        assert_eq!(stream_all(&e, &text, text.len()), e.mask_bytes(&text));
+        assert_eq!(stream_all(&e, &text, 17), e.mask_bytes(&text));
+    }
+
+    #[test]
+    fn late_push_after_finish_is_masked() {
+        let e = Engine::default();
+        let mut s = e.stream();
+        assert_eq!(s.finish(), "");
+        assert_eq!(s.push(b"13812345678"), "138****5678");
     }
 }

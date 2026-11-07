@@ -104,8 +104,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | C++ | `wrappers/cpp/` | ✅ Verified | Header + link `libkylinmask` |
 | Python | `wrappers/python/` | ✅ Verified | Load dynamic lib via `ctypes` |
 | Node‑TS | `wrappers/node/` | ✅ Verified | NAPI native plugin (`npm run build`) |
-| Go | `wrappers/go/` | 📦 Source ready | `cgo` link `libkylinmask` |
-| Java | `wrappers/java/` | 📦 Source ready | Load `libkylinmask` via JNA |
+| Go | `wrappers/go/` | ✅ Verified | `cgo` link `libkylinmask` |
+| Java | `wrappers/java/` | ✅ Verified | Load `libkylinmask` via JNA |
 | Swift | `wrappers/swift/` | ✅ Verified | SPM package, C-FFI (`CKylinMask`) |
 | Kotlin | `wrappers/kotlin/` | ✅ Verified | Kotlin facade + JNA (reuses Java SDK) |
 | Dart | `wrappers/dart/` | ✅ Verified | `dart:ffi` over `libkylinmask`; native lib required (hard error if absent) |
