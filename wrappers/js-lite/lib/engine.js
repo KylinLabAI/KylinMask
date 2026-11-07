@@ -65,6 +65,11 @@ export class LiteEngine {
       throw new SyntaxError(msg || 'kylinmask: mask_json failed');
     }
   }
+
+  /** Release the WASM engine immediately instead of waiting for GC. */
+  destroy() {
+    this._wasm.free();
+  }
 }
 
 export default LiteEngine;

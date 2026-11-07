@@ -61,6 +61,10 @@ export class Engine {
   stats(): Stats {
     return this.handle.stats();
   }
+  /** Release the native engine immediately instead of waiting for GC. */
+  destroy(): void {
+    this.handle.destroy();
+  }
 }
 
 /** Library version string. */
