@@ -19,6 +19,7 @@ import json
 import os
 import platform as platform_mod
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -568,7 +569,7 @@ def assert_publishable_name(name, version):
                  "(Engine §3 'build-time vs publish-time')" % (name, slug))
 
 
-def target_platforms(args, allow_explicit_any=False):
+def target_platforms(args, allow_explicit_any=False, for_build=False):
     """The native platform list for this invocation, resolved and authorized.
 
     `package` and `build` MUST agree here — `package` only collects what `build`
@@ -583,6 +584,10 @@ def target_platforms(args, allow_explicit_any=False):
     `allow_explicit_any` exists for `package` alone: `--platform any` there means
     "do not package native tarballs, only assemble the bindings from whatever is
     already staged", which is a legitimate instruction rather than a typo.
+
+    `for_build` lets `build` accept the iOS simulator slugs: they are compiled
+    into XCFramework inputs, yet they must never become a publishable asset name,
+    so `package` still refuses them.
     """
     explicit = args.platform not in (None, "", "auto")
     slugs = []
@@ -594,6 +599,12 @@ def target_platforms(args, allow_explicit_any=False):
             if explicit and not allow_explicit_any:
                 fail("--platform any is not a native build target for KylinMask "
                      "(PackageConfig §2: `any` labels platform-independent assets)")
+            continue
+        # The iOS simulator slices ARE compiled (they are XCFramework inputs) but
+        # still produce no publishable tarball, so `build` accepts them while
+        # `package` keeps refusing them (Engine §3 "build-time vs publish-time").
+        if slug in BUILD_STAGE_ONLY and for_build and slug.startswith("ios-sim-"):
+            slugs.append(slug)
             continue
         if slug in BUILD_STAGE_ONLY:
             # wasm32 / ios-sim-* have no native tarball (Engine §3 "build-time vs
@@ -616,7 +627,7 @@ def cmd_build(args):
     """ScriptContract §2.1: by default build only the host platform; artifacts land in build/<p>/<c>/."""
     assert_engine_config(args.config)
     langs = select_langs(args.lang, args.strict)
-    platforms = target_platforms(args)
+    platforms = target_platforms(args, for_build=True)
     if not platforms:
         fail("nothing to build for --platform '%s' (Engine §3 matrix)" % args.platform)
     if not langs:
@@ -669,6 +680,26 @@ def cmd_build(args):
     return 0
 
 
+MOBILE_PLATFORMS = ("ios-arm64", "android-arm64", "ohos-arm64")
+
+
+def run_mobile_e2e(plat, langs, strict):
+    """Drive an on-device/emulator E2E suite through `scripts/e2e.py`.
+
+    Host wrapper tests are meaningless for a mobile slug (the wrapper binary
+    must run on the target), so `test --platform <mobile>` dispatches straight
+    to the sample's own instrumented test suite instead of `local.py test`.
+    """
+    runner = REPO_ROOT / "scripts" / "e2e.py"
+    cmd = [sys.executable, str(runner), "--platform", plat]
+    for lang in langs:
+        cmd += ["--lang", lang]
+    cmd += shlex.split(os.environ.get("KYLINMASK_E2E_ARGS", ""))
+    if strict:
+        cmd.append("--strict")
+    return run(cmd, cwd=REPO_ROOT)
+
+
 def cmd_test(args):
     """ScriptContract §2.2: per-language smoke + cross-language conformance (mandatory CI gate)."""
     assert_engine_config(args.config)
@@ -682,6 +713,14 @@ def cmd_test(args):
     if not platforms:
         fail("nothing to test for --platform '%s' (Engine §3 matrix)" % args.platform)
     host = host_native()
+    mobile = [p for p in platforms if p in MOBILE_PLATFORMS]
+    if mobile and host not in platforms:
+        if not langs:
+            fail("nothing to test: every requested --lang was skipped")
+        for plat in mobile:
+            log("test %s %s (%s): instrumented suite" % (PRODUCT, plat, ",".join(langs)))
+            run_mobile_e2e(plat, langs, args.strict)
+        return 0
     ensure_layout(host, args.config)
     log("test %s on %s (%s; --platform resolved to %s)"
         % (PRODUCT, host, args.config, ", ".join(platforms)))

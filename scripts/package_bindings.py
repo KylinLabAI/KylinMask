@@ -661,6 +661,12 @@ class Packer:
         embeds NO core. The previous form — an XCFramework built from every
         platform's libkylinmask.a (lipo-merged per OS family) — was exactly the
         fat bundle the layered model removes.
+
+        iOS is the one exception in KIND, not shape: its core slice
+        (`kylinmask-<v>-ios-arm64.tar.gz`) now carries a per-platform
+        `KylinMask.xcframework` assembled from the device + simulator static
+        archives (scripts/local.py `package`). The Swift asset itself stays
+        source-only and embeds nothing.
         """
         src = WRAPPERS / "swift"
         if not (src / "Package.swift").is_file():

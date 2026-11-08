@@ -1,0 +1,13 @@
+// Swift-visible name for the core C ABI in the sample's Xcode build.
+//
+// `kylinmask.h` is copied here by `scripts/e2e.py --platform ios-arm64` from
+// wrappers/swift/Sources/CKylinMask/include/kylinmask.h, so the header stays a
+// single-source-of-truth copy of core/include/kylinmask.h.
+//
+// No `link "kylinmask"` directive: the XCFramework is an explicit Xcode
+// dependency (Link Binary With Libraries), which selects the right slice for
+// the device/simulator being built.
+module CKylinMask {
+    header "kylinmask.h"
+    export *
+}

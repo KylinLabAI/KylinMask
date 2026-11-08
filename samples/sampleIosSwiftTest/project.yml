@@ -1,0 +1,85 @@
+# XcodeGen spec for the iOS app-level E2E sample.
+#
+# The project is GENERATED, never committed: `scripts/e2e.py --platform
+# ios-arm64` renders it into the system temp folder and drives `xcodebuild
+# test`. Generating keeps the repo free of a 3k-line pbxproj that no Linux/Windows
+# host can validate, while the declarative spec is reviewable and diffable.
+#
+# Inputs prepared by the runner before generation:
+#   Frameworks/KylinMask.xcframework        from the packaged ios-arm64 slice
+#   Support/CKylinMask/kylinmask.h          copied from wrappers/swift (single source)
+#   Resources/{lite,logger-v1}.json         copied from configs/profiles (single source)
+name: sampleIosSwiftTest
+options:
+  bundleIdPrefix: ai.kylinlab.kylinmask
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    CODE_SIGNING_ALLOWED: "NO"
+
+targets:
+  # The shipped Swift wrapper, compiled as a STATIC framework module so the
+  # sample consumes it exactly like an app would (`import KylinMask`), with the
+  # XCFramework providing the C symbols.
+  KylinMask:
+    type: framework
+    platform: iOS
+    sources:
+      - path: ../../wrappers/swift/Sources/KylinMask
+      - path: Support/CKylinMask/module.modulemap
+        buildPhase: none
+    settings:
+      base:
+        PRODUCT_MODULE_NAME: KylinMask
+        MACH_O_TYPE: staticlib
+        DEFINES_MODULE: "YES"
+        SKIP_INSTALL: "YES"
+        SWIFT_INCLUDE_PATHS: "$(SRCROOT)/Support/CKylinMask"
+    dependencies:
+      - framework: Frameworks/KylinMask.xcframework
+        embed: false
+
+  sampleIosSwiftTest:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/App
+    resources:
+      - path: Resources
+    settings:
+      base:
+        INFOPLIST_FILE: Sources/App/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: ai.kylinlab.kylinmask.sampleios
+    dependencies:
+      - target: KylinMask
+        embed: false
+
+  sampleIosSwiftTestTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+      - path: Sources/App/E2ECases.swift
+    resources:
+      - path: Resources
+    dependencies:
+      - target: KylinMask
+        embed: false
+
+schemes:
+  sampleIosSwiftTest:
+    build:
+      targets:
+        sampleIosSwiftTest: all
+        sampleIosSwiftTestTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - sampleIosSwiftTestTests

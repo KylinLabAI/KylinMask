@@ -41,15 +41,26 @@ BUILD_ROOT = REPO_ROOT / "build"
 CONFIG = "release"
 
 # platform slug -> Rust triple. Mirrors scripts/local.py PLATFORM_TARGETS.
+#
+# The `ios-sim-*` slugs are BUILD-STAGE-ONLY (Engine §3): they exist so an
+# XCFramework can carry simulator slices, but they never produce a published
+# native tarball of their own (`build.py` refuses to package them).
 PLATFORM_TARGETS = {
     "darwin-arm64": "aarch64-apple-darwin",
     "darwin-x64": "x86_64-apple-darwin",
     "ios-arm64": "aarch64-apple-ios",
+    "ios-sim-arm64": "aarch64-apple-ios-sim",
+    "ios-sim-x64": "x86_64-apple-ios",
     "linux-x64": "x86_64-unknown-linux-gnu",
     "windows-x64": "x86_64-pc-windows-msvc",
     "android-arm64": "aarch64-linux-android",
     "ohos-arm64": "aarch64-unknown-linux-ohos",
 }
+
+# iOS ships a STATIC library. A `.dylib` is not a legal/valid App Store delivery
+# form and SwiftPM cannot embed one; the device + simulator static archives are
+# assembled into one XCFramework by scripts/local.py `package` (P4).
+IOS_PLATFORMS = ("ios-arm64", "ios-sim-arm64", "ios-sim-x64")
 
 # ── OHOS SDK wiring (ohos-arm64 cross builds) ────────────────────────────────
 # The aarch64-unknown-linux-ohos tier-2 target needs the OpenHarmony SDK's clang
@@ -239,6 +250,10 @@ def stage(platform_slug: str, target: str | None) -> Path:
     include_dir.mkdir(parents=True)
 
     for name in LIB_NAMES:
+        # iOS ships the static archive only (see IOS_PLATFORMS): a dylib is not a
+        # valid App Store delivery form. The two libs are otherwise the same build.
+        if platform_slug in IOS_PLATFORMS and name.endswith(".dylib"):
+            continue
         src = tdir / name
         if src.exists():
             shutil.copy2(src, lib_dir / name)

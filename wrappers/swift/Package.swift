@@ -15,6 +15,13 @@ import PackageDescription
 
 let package = Package(
     name: "KylinMask",
+    // iOS apps link the STATIC slices wrapped in KylinMask.xcframework (a dylib
+    // cannot be embedded/shipped); the macOS path keeps using the same
+    // systemLibrary target against libkylinmask.dylib.
+    platforms: [
+        .macOS(.v11),
+        .iOS(.v13),
+    ],
     products: [
         .library(name: "KylinMask", targets: ["KylinMask"]),
     ],
