@@ -74,6 +74,26 @@ samples/sampleAndroidDartTest/android/gradlew
 samples/sampleAndroidDartTest/android/gradlew.bat
 samples/sampleAndroidDartTest/android/gradle/wrapper/gradle-wrapper.jar
 
+# ---- OHOS build inputs / caches (prepared by scripts/e2e.py --platform ohos-arm64) ----
+# The NAPI bridge and the profile rawfiles are single-source copies from build/
+# and configs/profiles; hvigor/ohpm caches are tool state, never sources.
+wrappers/arkts/.hvigor/
+wrappers/arkts/oh_modules/
+wrappers/arkts/build/
+wrappers/arkts/native/build/
+samples/sampleOhosArkTsTest/.hvigor/
+samples/sampleOhosArkTsTest/oh_modules/
+samples/sampleOhosArkTsTest/entry/.preview/
+samples/sampleOhosArkTsTest/entry/build/
+samples/sampleOhosArkTsTest/entry/libs/
+samples/sampleOhosArkTsTest/entry/src/main/resources/rawfile/*.json
+samples/sampleOhosArkTsTest/AppScope/resources/rawfile/*.json
+samples/sampleOhosArkTsTest/local.properties
+# ohpm/hvigor generate their own launchers inside the project.
+samples/sampleOhosArkTsTest/hvigorw
+samples/sampleOhosArkTsTest/hvigorw.bat
+samples/sampleOhosArkTsTest/hvigor/hvigor-wrapper.js
+
 # ---- local dev build/package scope (Engine §3.1) ----
 # Per-developer policy that narrows the build/package scope during development.
 # Copy configs/build.local.example.json to this path and edit for your machine.

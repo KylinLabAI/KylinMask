@@ -1,0 +1,10 @@
+{
+  "name": "@kylinlab/kylinmask",
+  "version": "0.1.0",
+  "description": "KylinMask PII masking SDK for ArkTS — thin NAPI bridge over the Rust core.",
+  "main": "src/main/ets/index.ets",
+  "authors": "KylinLab",
+  "license": "LicenseRef-Proprietary",
+  "keywords": ["kylinmask", "masking", "pii", "arkts"],
+  "dependencies": {}
+}

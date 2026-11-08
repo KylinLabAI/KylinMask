@@ -31,13 +31,15 @@ Rust and Go remain the registry-forced source exceptions):
     kotlin    kylinmask-<v>-kotlin-android-arm64.aar  Android AAR (classes.jar + jni/arm64-v8a/libkylinmask.so); `--lang kotlin`
     go        kylinmask-<v>-go-any.tar.gz           cgo source (thin)
     swift     kylinmask-<v>-swift-any.zip           thin source SwiftPM package (CKylinMask links <version>/lib/<slug>)
+    arkts     kylinmask-<v>-arkts-ohos-arm64.tgz    OpenHarmony HAR (.ets facade + libs/arm64-v8a/libkylinmask_napi.so); `--lang arkts`
 
 Every language package is thin: it carries wrapper sources only. The core libs
 are pulled on demand from the assembled `<version>/lib/<slug>/` (js-lite is the
 exception in kind, not in shape — it ships a single `.wasm` built from
 `core/`). The Android AAR is the second exception in kind: the APK loader can
 only read native code from `jniLibs`, so `kotlin-android-arm64.aar` embeds
-`jni/arm64-v8a/libkylinmask.so` and deliberately skips `assert_thin`.
+`jni/arm64-v8a/libkylinmask.so` and deliberately skips `assert_thin`. The ArkTS
+HAR is the same exception in kind (`libs/arm64-v8a/libkylinmask_napi.so`).
 `js-lite` is the WASM binding, not a JS port. The native
 `kylinmask-<version>-<platform>.tar.gz` tarballs (built on per-OS runners, in
 build/dist/) are the core slices that are assembled into the store.
@@ -100,7 +102,7 @@ WASM_TARGET_DIR = REPO_ROOT / "build" / "wasm32"
 # in git status (same policy as scripts/package.py).
 os.environ["CARGO_TARGET_DIR"] = str(WASM_TARGET_DIR)
 
-LANGS = ["python", "dart", "node", "js-lite", "java", "kotlin", "go", "swift"]
+LANGS = ["python", "dart", "node", "js-lite", "java", "kotlin", "go", "swift", "arkts"]
 
 # Apple platforms an XCFramework covers (label: swift-apple-universal).
 SWIFT_UNIVERSAL_PLATFORMS = ["darwin-arm64", "darwin-x64", "ios-arm64"]
@@ -679,6 +681,52 @@ class Packer:
                 zf.write(so, "jni/arm64-v8a/libkylinmask.so")
         self.done(lang, dest)
 
+    def pack_arkts(self):
+        """ArkTS HAR: the `.ets` facade + the NAPI bridge for ohos-arm64.
+
+        This is the second package that intentionally CARRIES the core (after the
+        Android AAR): a HAP loads native code only from its own package, so the
+        wrapper cannot be thin. `libs/arm64-v8a/libkylinmask_napi.so` is the NAPI
+        bridge with the ohos-arm64 core linked in statically (the core has no
+        SONAME, so a shared-lib link would embed a build-time path). Only the
+        published ABI is included, and `assert_thin` therefore does not apply.
+        """
+        lang = "arkts-ohos"
+        src = WRAPPERS / "arkts"
+        pkg = src / "oh-package.json5"
+        if not pkg.is_file():
+            return self.skip(lang, f"{pkg} missing")
+        so = (REPO_ROOT / "build" / "ohos-arm64" / "release" / "pkg" / "arkts"
+              / "arm64-v8a" / "libkylinmask_napi.so")
+        if not so.is_file():
+            return self.skip(lang, f"no NAPI bridge at {so} (build it with "
+                                   f"`build.py build --platform ohos-arm64 --lang arkts`)")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            for item in ("build-profile.json5", "hvigorfile.ts", "hvigor",
+                         "src", "native", "README.md"):
+                s2 = src / item
+                if not s2.exists():
+                    continue
+                if s2.is_dir():
+                    shutil.copytree(s2, tmp / item,
+                                    ignore=shutil.ignore_patterns(
+                                        ".hvigor", "oh_modules", "__pycache__"))
+                else:
+                    shutil.copy2(s2, tmp / item)
+            # The HAR version IS the release version (semver, so the `v` is dropped;
+            # a `-rcN` suffix is a valid semver prerelease and stays).
+            text = pkg.read_text(encoding="utf-8")
+            text = re.sub(r'("version"\s*:\s*")[^"]*(")', r"\g<1>%s\g<2>"
+                          % self.version.lstrip("v"), text, count=1)
+            (tmp / "oh-package.json5").write_text(text, encoding="utf-8")
+            libs = tmp / "libs" / "arm64-v8a"
+            libs.mkdir(parents=True)
+            shutil.copy2(so, libs / so.name)
+            dest = self.asset_path("arkts-ohos-arm64")
+            tar_tree(tmp, dest)
+        self.done(lang, dest)
+
     # ── link-time packages (embed ALL platforms' native bits in one -any) ────
     def pack_go(self):
         if not (WRAPPERS / "go" / "go.mod").is_file():
@@ -812,6 +860,8 @@ def main():
             pk.pack_go()
         elif lang == "swift":
             pk.pack_swift()
+        elif lang == "arkts":
+            pk.pack_arkts()
 
     print("\n==> binding packaging done.")
     if pk.produced:
