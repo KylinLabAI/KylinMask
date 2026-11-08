@@ -718,8 +718,9 @@ def cmd_test(args):
         if not langs:
             fail("nothing to test: every requested --lang was skipped")
         for plat in mobile:
-            log("test %s %s (%s): instrumented suite" % (PRODUCT, plat, ",".join(langs)))
-            run_mobile_e2e(plat, langs, args.strict)
+            for lang in langs:
+                log("test %s %s (%s): instrumented suite" % (PRODUCT, plat, lang))
+                run_mobile_e2e(plat, [lang], args.strict)
         return 0
     ensure_layout(host, args.config)
     log("test %s on %s (%s; --platform resolved to %s)"

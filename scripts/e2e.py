@@ -73,6 +73,8 @@ SAMPLES = {
     ("linux-x64", "java"): "sampleLinuxJavaTest",
     ("linux-x64", "kotlin"): "sampleLinuxKotlinTest",
     ("ios-arm64", "swift"): "sampleIosSwiftTest",
+    ("android-arm64", "kotlin"): "sampleAndroidKotlinTest",
+    ("android-arm64", "dart"): "sampleAndroidDartTest",
 }
 
 # Platforms whose proof is an instrumented/on-device suite, not NDJSON emitted
@@ -884,6 +886,114 @@ def run_ios_swift(args, manifest):
     return 0
 
 
+def _android_device_abi():
+    """Measured ABI of the first attached device, or None when no adb/device."""
+    if tool_missing("adb"):
+        return None
+    r = invoke(["adb", "shell", "getprop", "ro.product.cpu.abi"], os.environ.copy())
+    if r.returncode != 0:
+        return None
+    abi = (r.stdout or "").strip()
+    return abi or None
+
+
+def _prepare_android_assets(sample, stage):
+    """Copy the staged .so and the profiles the sample consumes (gitignored)."""
+    so = stage / "lib" / "libkylinmask.so"
+    dest = sample / "app" / "src" / "main" / "jniLibs" / "arm64-v8a" if \
+        (sample / "app").is_dir() else sample / "android" / "app" / "src" / "main" / "jniLibs" / "arm64-v8a"
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(so, dest / "libkylinmask.so")
+    assets = sample / "app" / "src" / "main" / "assets" if \
+        (sample / "app").is_dir() else sample / "assets"
+    assets.mkdir(parents=True, exist_ok=True)
+    for name in ("lite", "logger-v1"):
+        shutil.copy2(REPO_ROOT / "configs" / "profiles" / f"{name}.json",
+                     assets / f"{name}.json")
+
+
+def run_android_kotlin(args, manifest):
+    lang, plat = "kotlin", "android-arm64"
+    sample = (Path(args.sample).resolve() if args.sample
+              else REPO_ROOT / "samples" / SAMPLES[(plat, lang)])
+    stage = stage_dir(args, plat)
+    if not (stage / "lib" / "libkylinmask.so").is_file():
+        return mobile_skip(args, lang, plat,
+                           f"no libkylinmask.so at {stage} — build android-arm64 first")
+    if tool_missing("gradle") and not (sample / "gradlew").exists():
+        return mobile_skip(args, lang, plat, "gradle not on PATH and no gradlew in the sample")
+    abi = _android_device_abi()
+    if abi is None:
+        return mobile_skip(args, lang, plat, "no adb device attached (adb missing or empty `adb devices`)")
+    if abi != "arm64-v8a":
+        return mobile_skip(args, lang, plat,
+                           f"device ABI is {abi}; the published core is arm64-v8a only "
+                           "(arm64 device/emulator required)")
+    _prepare_android_assets(sample, stage)
+    nightly = ["-Pandroid.testInstrumentationRunnerArguments.nightly=1"] if args.nightly else []
+    log("gradle :app:connectedAndroidTest")
+    r = invoke(tool_cmd("gradle") + [":app:connectedAndroidTest", "--no-daemon", *nightly],
+               os.environ.copy(), cwd=sample)
+    text = (r.stdout or "") + "\n" + (r.stderr or "")
+    results_dir = sample / "app" / "build" / "outputs" / "androidTest-results" / "connected"
+    failed_ids = set()
+    for xml in results_dir.rglob("*.xml") if results_dir.is_dir() else []:
+        try:
+            root = ET.parse(xml).getroot()
+        except ET.ParseError:
+            continue
+        for case in root.iter("testcase"):
+            bad = [c for c in case if c.tag in ("failure", "error")]
+            if bad:
+                failed_ids |= set(re.findall(r"E2E-\d{2}", " ".join((b.text or "") for b in bad)))
+    if r.returncode != 0 and not failed_ids:
+        failed_ids = set(re.findall(r"E2E-\d{2}", text))
+    results = mobile_results(args, manifest, failed_ids)
+    report_mobile(args, lang, plat, results, sum(1 for _, f, _ in results if f), text)
+
+
+def run_android_dart(args, manifest):
+    lang, plat = "dart", "android-arm64"
+    sample = (Path(args.sample).resolve() if args.sample
+              else REPO_ROOT / "samples" / SAMPLES[(plat, lang)])
+    stage = stage_dir(args, plat)
+    if not (stage / "lib" / "libkylinmask.so").is_file():
+        return mobile_skip(args, lang, plat,
+                           f"no libkylinmask.so at {stage} — build android-arm64 first")
+    if tool_missing("flutter"):
+        return mobile_skip(args, lang, plat, "flutter not on PATH")
+    abi = _android_device_abi()
+    if abi is None:
+        return mobile_skip(args, lang, plat, "no adb device attached")
+    if abi != "arm64-v8a":
+        return mobile_skip(args, lang, plat,
+                           f"device ABI is {abi}; the published core is arm64-v8a only")
+
+    # Flutter app layout: android/app + assets/ at the package root.
+    so_dir = sample / "android" / "app" / "src" / "main" / "jniLibs" / "arm64-v8a"
+    so_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(stage / "lib" / "libkylinmask.so", so_dir / "libkylinmask.so")
+    assets = sample / "assets"
+    assets.mkdir(exist_ok=True)
+    for name in ("lite", "logger-v1"):
+        shutil.copy2(REPO_ROOT / "configs" / "profiles" / f"{name}.json",
+                     assets / f"{name}.json")
+
+    devices = invoke(["adb", "devices"], os.environ.copy())
+    serial = next((l.split("\t")[0] for l in (devices.stdout or "").splitlines()[1:]
+                   if l.strip().endswith("device")), None)
+    define = ["--dart-define=KYLINMASK_E2E_NIGHTLY=1"] if args.nightly else []
+    log("flutter test integration_test/e2e_test.dart")
+    r = invoke(tool_cmd("flutter") + ["test", "integration_test/e2e_test.dart",
+                                      "-d", serial or "android", *define],
+               os.environ.copy(), cwd=sample)
+    text = (r.stdout or "") + "\n" + (r.stderr or "")
+    fail_lines = [l for l in text.splitlines() if "fail" in l.lower() or "error" in l.lower()]
+    failed_ids = set(re.findall(r"E2E-\d{2}", "\n".join(fail_lines)) or re.findall(r"E2E-\d{2}", text))
+    results = mobile_results(args, manifest, failed_ids)
+    report_mobile(args, lang, plat, results, sum(1 for _, f, _ in results if f), text)
+
+
 def run_mobile(args, plat, manifest):
     langs = [l for l in args.lang if l in MOBILE_PLATFORMS[plat]]
     unsupported = [l for l in args.lang if l not in MOBILE_PLATFORMS[plat]]
@@ -893,6 +1003,10 @@ def run_mobile(args, plat, manifest):
         sys.exit(f"error: no sample for {plat} among {', '.join(args.lang)}")
     if plat == "ios-arm64":
         return run_ios_swift(args, manifest)
+    if plat == "android-arm64" and "kotlin" in langs:
+        return run_android_kotlin(args, manifest)
+    if plat == "android-arm64" and "dart" in langs:
+        return run_android_dart(args, manifest)
     return mobile_skip(args, langs[0], plat, "instrumented suite not implemented")
 
 
