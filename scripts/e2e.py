@@ -23,6 +23,7 @@ import argparse
 import json
 import os
 import platform as _platform
+import re
 import shutil
 import subprocess
 import sys
@@ -71,6 +72,15 @@ SAMPLES = {
     ("linux-x64", "dart"): "sampleLinuxDartTest",
     ("linux-x64", "java"): "sampleLinuxJavaTest",
     ("linux-x64", "kotlin"): "sampleLinuxKotlinTest",
+    ("ios-arm64", "swift"): "sampleIosSwiftTest",
+}
+
+# Platforms whose proof is an instrumented/on-device suite, not NDJSON emitted
+# by a host-executed CLI. Each maps to the languages it can verify.
+MOBILE_PLATFORMS = {
+    "ios-arm64": ("swift",),
+    "android-arm64": ("kotlin", "dart"),
+    "ohos-arm64": ("arkts",),
 }
 
 # How the sample reaches the core: "runtime" resolves the shared library at
@@ -756,6 +766,136 @@ def write_report(path: Path, plat: str, per_lang: dict, soak: list | None):
     log(f"matrix report: {path}")
 
 
+# ── mobile platforms: instrumented suites ────────────────────────────────────
+# Desktop samples emit NDJSON from a CLI. Mobile proof is an XCTest / instrumented
+# suite that runs the SAME manifest on a simulator/emulator, so the runner drives
+# the platform toolchain instead of the NDJSON loop below.
+def mobile_skip(args, lang, plat, reason):
+    """Report a deferred mobile verification (non-strict) or fail (--strict)."""
+    print(f"-- skip [{lang}] {plat}: {reason}")
+    cases = load_manifest()["cases"]
+    if args.case:
+        cases = [c for c in cases if c["id"] in args.case]
+    results = [(c, [] if not args.strict else [reason], reason) for c in cases]
+    if not args.strict:
+        for c, _, r in results:
+            print(f"SKIP {c['id']} {c['title']}: {r}")
+    if args.junit:
+        write_junit(Path(args.junit), lang, plat, results)
+    if args.report:
+        write_report(Path(args.report), plat, {lang: {
+            "total": len(cases), "failed": 0 if not args.strict else len(cases),
+            "skipped": 0 if args.strict else len(cases),
+            "passed": 0}}, None)
+    return 0 if not args.strict else 1
+
+
+def mobile_results(args, manifest, failed_ids):
+    """Per-case result tuples for a mobile suite that reported failing ids."""
+    cases = manifest["cases"]
+    if args.case:
+        cases = [c for c in cases if c["id"] in args.case]
+    elif not args.nightly:
+        cases = [c for c in cases if not c.get("nightly")]
+    results = []
+    for case in cases:
+        fails = [f"{case['id']} failed in the instrumented suite"] if case["id"] in failed_ids else []
+        results.append((case, fails, None))
+    return results
+
+
+def report_mobile(args, lang, plat, results, failures, tail):
+    total = len(results)
+    skipped = sum(1 for _, _, r in results if r)
+    print(f"\n==> [{lang}] {plat}: {total - failures - skipped}/{total} passed"
+          f"{f', {skipped} skipped' if skipped else ''}")
+    if failures and tail:
+        print("    " + "\n    ".join(tail.splitlines()[-8:]))
+    if args.junit:
+        write_junit(Path(args.junit), lang, plat, results)
+    sys.exit(0 if failures == 0 else 1)
+
+
+def run_ios_swift(args, manifest):
+    """XCTest on an iOS simulator, driven by samples/sampleIosSwiftTest.
+
+    Inputs: the XCFramework packaged from the device + simulator static slices
+    (`scripts/build.py package --platform ios-arm64`). Everything generated at
+    run time goes to the system temp folder, never the repo tree.
+    """
+    lang = "swift"
+    plat = "ios-arm64"
+    sample = (Path(args.sample).resolve() if args.sample
+              else REPO_ROOT / "samples" / SAMPLES[(plat, lang)])
+    stage = stage_dir(args, plat)
+    xcf = stage / "lib" / "KylinMask.xcframework"
+    if not xcf.is_dir():
+        return mobile_skip(args, lang, plat,
+                           f"no XCFramework at {xcf} — package it on a macOS builder")
+    missing = [t for t in ("xcodegen", "xcodebuild", "xcrun") if tool_missing(t)]
+    if missing:
+        return mobile_skip(args, lang, plat,
+                           "Apple toolchain missing: " + ", ".join(missing))
+
+    work = Path(tempfile.mkdtemp(prefix="kylinmask-ios-"))
+    frameworks = sample / "Frameworks"
+    if frameworks.exists():
+        shutil.rmtree(frameworks)
+    frameworks.mkdir(parents=True)
+    shutil.copytree(xcf, frameworks / xcf.name)
+    # Single-source inputs (gitignored in the sample): the vendored C header and
+    # the profiles the case engine loads from its bundle.
+    shutil.copy2(REPO_ROOT / "wrappers" / "swift" / "Sources" / "CKylinMask"
+                 / "include" / "kylinmask.h",
+                 sample / "Support" / "CKylinMask" / "kylinmask.h")
+    resources = sample / "Resources"
+    resources.mkdir(exist_ok=True)
+    for name in ("lite", "logger-v1"):
+        shutil.copy2(REPO_ROOT / "configs" / "profiles" / f"{name}.json",
+                     resources / f"{name}.json")
+
+    proj_dir = work / "project"
+    proj_dir.mkdir()
+    log(f"xcodegen generate ({sample.name})")
+    gen = invoke(tool_cmd("xcodegen") + ["generate", "--spec", str(sample / "project.yml"),
+                                         "--project", str(proj_dir)],
+                 os.environ.copy(), check=True)
+    project = proj_dir / "sampleIosSwiftTest.xcodeproj"
+    if not project.is_dir():
+        sys.exit(f"error: xcodegen did not generate {project}\n{gen.stderr[-2000:]}")
+
+    destination = os.environ.get("KYLINMASK_IOS_DESTINATION",
+                                 "platform=iOS Simulator,name=iPhone 15")
+    log(f"xcodebuild test ({destination})")
+    r = invoke(tool_cmd("xcodebuild") + [
+        "test", "-project", str(project), "-scheme", "sampleIosSwiftTest",
+        "-destination", destination, "-derivedDataPath", str(work / "DerivedData"),
+        "CODE_SIGNING_ALLOWED=NO"], os.environ.copy())
+    text = (r.stdout or "") + "\n" + (r.stderr or "")
+    # The XCTest target reports one XCTFail per failing manifest id, e.g.
+    # "E2E-04 ..." — collect every id mentioned on a failure line.
+    fail_lines = [l for l in text.splitlines() if "failed" in l.lower() or "error:" in l.lower()]
+    failed_ids = set(re.findall(r"E2E-\d{2}", "\n".join(fail_lines)))
+    if r.returncode != 0 and not failed_ids:
+        failed_ids = set(re.findall(r"E2E-\d{2}", text))
+    results = mobile_results(args, manifest, failed_ids)
+    failures = sum(1 for _, f, _ in results if f)
+    report_mobile(args, lang, plat, results, failures, text)
+    return 0
+
+
+def run_mobile(args, plat, manifest):
+    langs = [l for l in args.lang if l in MOBILE_PLATFORMS[plat]]
+    unsupported = [l for l in args.lang if l not in MOBILE_PLATFORMS[plat]]
+    for lang in unsupported:
+        print(f"-- skip [{lang}] {plat}: no instrumented suite for this pairing")
+    if not langs:
+        sys.exit(f"error: no sample for {plat} among {', '.join(args.lang)}")
+    if plat == "ios-arm64":
+        return run_ios_swift(args, manifest)
+    return mobile_skip(args, langs[0], plat, "instrumented suite not implemented")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--lang", nargs="+", required=True, help="sample language(s)")
@@ -776,6 +916,10 @@ def main():
         sys.exit("error: --case and --all are mutually exclusive")
 
     plat = args.platform or host_platform()
+    if plat in MOBILE_PLATFORMS:
+        # Instrumented suite (XCTest / connectedAndroidTest / ohosTest) — the
+        # NDJSON CLI loop below cannot run on a simulator/emulator.
+        sys.exit(run_mobile(args, plat, load_manifest()))
     stage = store_stage(args.store, plat) if args.store else stage_dir(args, plat)
     lib = stage / "lib" / lib_filename(plat)
     if not lib.is_file():

@@ -239,7 +239,9 @@ jobs:
             platforms: 'linux-x64'
           - os: macos-latest
             host: apple
-            platforms: 'darwin-arm64 darwin-x64 ios-arm64 android-arm64'
+            # ios-sim-* are BUILD-STAGE-ONLY inputs to the XCFramework: built,
+            # never packaged as standalone native tarballs.
+            platforms: 'darwin-arm64 darwin-x64 ios-arm64 ios-sim-arm64 ios-sim-x64 android-arm64'
           - os: windows-latest
             host: windows
             platforms: 'windows-x64 ohos-arm64'
@@ -267,7 +269,7 @@ jobs:
           gradle-version: '8.10.1'
       - name: Add Apple cross targets (macOS host builds the whole Apple set)
         if: runner.os == 'macOS'
-        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin aarch64-apple-ios
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
       # android-arm64 (macOS host): the tier-2 rustup target plus the NDK clang
       # that scripts/package.py links with once ANDROID_NDK_ROOT is exported.
       - name: Add the Android cross target (macOS host builds android-arm64)
@@ -310,8 +312,13 @@ jobs:
       - name: Build and package native assets (kylinmask-tag-<platform>.tar.gz)
         shell: bash
         run: |
+          # Build everything first: the ios-arm64 package step assembles the
+          # XCFramework from the already-staged simulator slices.
           for p in ${{ matrix.platforms }}; do
             python3 "$SCRIPT" build --platform "$p" --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+          done
+          for p in ${{ matrix.platforms }}; do
+            case "$p" in ios-sim-*) continue;; esac
             python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross --strict
           done
       - name: Build Node and JVM transport inputs on the builder
@@ -327,6 +334,20 @@ jobs:
         run: |
           python3 "$SCRIPT" build --lang swift --version "$TAG" --allow-cross --strict
           python3 "$SCRIPT" test --lang swift --version "$TAG" --strict
+      # The iOS delivery form is only exercised by a real Xcode build: generate
+      # the sample project (XcodeGen) and run the XCTest bundle against the
+      # XCFramework that the package step above assembled from the device +
+      # simulator static slices.
+      - name: Install XcodeGen (iOS sample project generator)
+        if: runner.os == 'macOS'
+        run: brew install xcodegen
+      - name: iOS sample E2E (XCTest on a simulator)
+        if: runner.os == 'macOS'
+        env:
+          KYLINMASK_E2E_ARGS: "--nightly --report build/e2e/matrix-ios-arm64.json"
+        run: |
+          python3 "$SCRIPT" test --platform ios-arm64 --lang swift \
+            --version "$TAG" --strict
       - name: Debug list artifacts
         shell: bash
         run: ls -l build/dist/

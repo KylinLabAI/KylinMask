@@ -32,9 +32,23 @@ cd wrappers/swift
 swift test
 ```
 
-For apps, ship `libkylinmask` as an XCFramework and link it into the app
-bundle; the `link "kylinmask"` directive in the modulemap resolves against the
-loaded library.
+## iOS
+
+iOS has no embeddable dylib: the published `ios-arm64` slice is a
+**`KylinMask.xcframework`** built from the device (`aarch64-apple-ios`) and
+simulator (`aarch64-apple-ios-sim`, `x86_64-apple-ios`) static archives,
+produced by `scripts/local.py package --platform ios-arm64` on a macOS builder:
+
+```bash
+python3 scripts/build.py build --platform ios-arm64 ios-sim-arm64 ios-sim-x64
+python3 scripts/build.py package --platform ios-arm64
+# -> build/ios-arm64/release/stage/lib/KylinMask.xcframework
+```
+
+An app (or Xcode project) adds that XCFramework to *Link Binary With Libraries*
+and links the Swift wrapper sources; the modulemap's `link "kylinmask"` finds
+the archive in the selected slice. See `samples/sampleIosSwiftTest` for the
+complete app + XCTest wiring.
 
 ## Quick start
 

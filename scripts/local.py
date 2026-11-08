@@ -122,6 +122,10 @@ PLATFORM_TARGETS = {
     "darwin-arm64": "aarch64-apple-darwin",
     "darwin-x64": "x86_64-apple-darwin",
     "ios-arm64": "aarch64-apple-ios",
+    # Simulator slices: BUILD-STAGE-ONLY (they are XCFramework inputs, never a
+    # published native tarball — see scripts/build.py BUILD_STAGE_ONLY).
+    "ios-sim-arm64": "aarch64-apple-ios-sim",
+    "ios-sim-x64": "x86_64-apple-ios",
     "linux-x64": "x86_64-unknown-linux-gnu",
     "windows-x64": "x86_64-pc-windows-msvc",
     "android-arm64": "aarch64-linux-android",
@@ -651,6 +655,72 @@ def ensure_rust_target(triple):
                  f"`rustup target add {triple}`")
 
 
+# ── iOS delivery form (P4) ───────────────────────────────────────────────────
+# iOS consumers must link a static archive; a dylib is neither embeddable nor
+# App-Store valid. The device archive plus the simulator archives are wrapped in
+# ONE XCFramework, which is the slice published for `ios-arm64`.
+IOS_DEVICE = "ios-arm64"
+IOS_SIM_PLATFORMS = (("ios-sim-arm64", "ios-arm64-simulator"),
+                     ("ios-sim-x64", "ios-x86_64-simulator"))
+IOS_STATIC_LIB = "libkylinmask.a"
+IOS_XCFRAMEWORK = "KylinMask.xcframework"
+
+
+def ios_xcframework_inputs():
+    """(device_input, [sim_inputs]) as (static lib, headers dir) pairs.
+
+    A simulator slice contributes only when its own `build --platform` ran; a
+    macOS builder builds ios-arm64 + at least one ios-sim-* before packaging.
+    """
+    device = stage_dir_for(IOS_DEVICE)
+    dev_lib = device / "lib" / IOS_STATIC_LIB
+    sims = []
+    for slug, _label in IOS_SIM_PLATFORMS:
+        sim = stage_dir_for(slug)
+        sim_lib = sim / "lib" / IOS_STATIC_LIB
+        if sim_lib.is_file():
+            sims.append((sim_lib, sim / "include"))
+    device_input = (dev_lib, device / "include") if dev_lib.is_file() else None
+    return device_input, sims
+
+
+def assemble_ios_xcframework(dry_run=False):
+    """Build `KylinMask.xcframework` from the staged device/simulator static libs.
+
+    Missing Xcode or missing simulator slices is a WARNING, not a failure: the
+    packaging engine also runs on Windows/Linux hosts where this step cannot
+    execute. The macOS builder that owns iOS packaging must produce the archive
+    (recorded as deferred verification in the plan).
+    """
+    device, sims = ios_xcframework_inputs()
+    out = stage_dir_for(IOS_DEVICE) / "lib" / IOS_XCFRAMEWORK
+    if device is None:
+        print(f"-- [ios] no device static lib staged ({IOS_STATIC_LIB}) — "
+              "XCFramework skipped")
+        return None
+    if not sims:
+        print("-- [ios] no simulator static lib staged — XCFramework skipped "
+              "(build ios-sim-arm64 / ios-sim-x64 first)")
+        return None
+    if not have("xcodebuild"):
+        print("-- [ios] xcodebuild not on PATH — XCFramework assembly deferred "
+              "to a macOS builder (see the plan's deferred-verification section)")
+        return None
+    cmd = ["xcodebuild", "-create-xcframework"]
+    for lib, inc in [device] + sims:
+        cmd += ["-library", str(lib), "-headers", str(inc)]
+    cmd += ["-output", str(out)]
+    print(f"==> {' '.join(cmd)}")
+    if dry_run:
+        return out
+    if out.exists():
+        shutil.rmtree(out)
+    r = subprocess.run(cmd)
+    if r.returncode != 0:
+        sys.exit(f"error: xcodebuild -create-xcframework failed (rc={r.returncode})")
+    return out
+
+
 def cmd_package(args):
     """Archive an already-built install prefix as
     `kylinmask-<version>-<platform>.tar.gz` in build/dist/.
@@ -669,9 +739,17 @@ def cmd_package(args):
     if not lib_dir.is_dir() or not any(lib_dir.iterdir()):
         sys.exit(f"error: no libraries staged under {lib_dir} — "
                  "run `scripts/build.py build` for this platform first")
+    # iOS delivery form (P4): replace the loose static archive with the
+    # XCFramework that carries the device + simulator slices. The archive itself
+    # stays in lib/ (SwiftPM `-l kylinmask` consumers still resolve it).
+    if plat == IOS_DEVICE:
+        assemble_ios_xcframework(dry_run=getattr(args, "dry_run", False))
     # build/ is gitignored, so it is absent on a fresh checkout / after a clean.
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     tgz = OUT_DIR / f"{PRODUCT}-{version}-{plat}.tar.gz"
+    if getattr(args, "dry_run", False):
+        print(f"==> [dry-run] would package {tgz.name} (in {OUT_DIR})")
+        return
     with tarfile.open(tgz, "w:gz") as tf:
         tf.add(staged / "lib", arcname="lib")
         tf.add(staged / "include", arcname="include")
@@ -709,6 +787,9 @@ def main():
     pp.add_argument("--version", default=None,
                     help="version for the asset name, the EXACT v-prefixed tag "
                          "in CI (e.g. v0.1.0-rc1); default: v<Cargo.toml version>")
+    pp.add_argument("--dry-run", action="store_true",
+                    help="print the packaging commands (incl. the iOS "
+                         "XCFramework assembly) without writing the archive")
     pp.set_defaults(func=cmd_package)
 
 

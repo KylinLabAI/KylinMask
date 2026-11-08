@@ -20,7 +20,7 @@ Recommended path: `scripts/build.py` (the ONLY accepted filename — Engine §2 
 | Parameter | Rule | Anchor |
 |-----------|------|--------|
 | `--lang` | language subset; full value set: ScriptContract §3.1; the value → asset-token mapping in this section is the sole authority (copy: `app-release-build-script-creator/references/lang-token-map.md`). `package` accepts only languages that ship a **binding asset** (`python dart node js-lite java go swift kotlin`) — `rust` / `cpp` are build languages whose deliverables ship inside the native tarball. `java` and `kotlin` are each a BUILD language with its **own Gradle module** (`wrappers/java`, `wrappers/kotlin`) | §3.1 |
-| `--platform` | `any` or `<os>-<arch>`; `build` / `package` also accept a comma-separated list (one CI matrix row); **must be explicitly pinned**; anything outside the set errors directly, no silent downgrade. `any` is a platform-independent label, not a build target: it produces no native tarball, the link-time bindings (`go`, `swift`) reject it, `build` rejects it, and `package` accepts it only as "do not package native tarballs". A build-time-only slug (`wasm32` / `ios-sim-*`) or an org-policy-disabled slug (`linux-arm64` / `windows-arm64`) is refused at argument time when asked for explicitly — except when that slug IS the host's own native one, which is always legal | §3.2 |
+| `--platform` | `any` or `<os>-<arch>`; `build` / `package` also accept a comma-separated list (one CI matrix row); **must be explicitly pinned**; anything outside the set errors directly, no silent downgrade. `any` is a platform-independent label, not a build target: it produces no native tarball, the link-time bindings (`go`, `swift`) reject it, `build` rejects it, and `package` accepts it only as "do not package native tarballs". A build-time-only slug (`wasm32` / `ios-sim-*`) or an org-policy-disabled slug (`linux-arm64` / `windows-arm64`) is refused at argument time when asked for explicitly — except when that slug IS the host's own native one, which is always legal. `build` alone accepts the `ios-sim-*` slugs (they are XCFramework inputs); `package` still refuses them, so they never enter an asset name | §3.2 |
 | `--config` | **top-level** parameter: it must precede the subcommand (`build.py --config <c> build …`), not follow it. Only `release` is implemented — the engine (`scripts/local.py`) pins `CONFIG="release"`, so any other value fails loudly instead of emitting release artifacts under a differently named directory | §3.3 |
 | `--version` | CI passes an exact v-prefixed version, strictly consistent with the source tag; when omitted, read the repo package manifest (a `dev` fallback is an anti-pattern) | §3.3 |
 | `--strict` | **required for CI**: missing toolchain = fatal; local best-effort (prints `skip [lang]`). `package` forwards it to `scripts/package_bindings.py` | §3.4 |
@@ -271,7 +271,9 @@ Notes:
 - `ios-arm64` / `android-arm64` are cross-built from a macOS host and require
   `--allow-cross` (plus `rustup target add …`); of the two Darwin slugs, whichever is not
   the host's own (`darwin-x64` on an Intel Mac, `darwin-arm64` on Apple Silicon) is the
-  cross one and needs `--allow-cross` too.
+  cross one and needs `--allow-cross` too. iOS also builds the `ios-sim-arm64` /
+  `ios-sim-x64` slices (build-only, never packaged); `package --platform ios-arm64`
+  then wraps device + simulator static archives in `KylinMask.xcframework`.
 - `publish` resolves the KylinArtifacts CLI from env `KYLINARTIFACTS_DIR`, else
   `$KYLIN_OPC_DIR/KylinArtifacts` (it is not a package-manager install), and derives
   `--platform` from the asset filename.
