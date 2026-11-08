@@ -263,7 +263,7 @@ jobs:
           KYLINMASK_E2E_ARGS: "--nightly --report build/e2e/matrix-android-arm64.json"
         run: |
           python3 "$SCRIPT" test --platform android-arm64 --lang kotlin \
-            --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
+            --version "${{ github.event.inputs.RELEASE_TAG }}" --allow-cross --strict
 
       # Flutter 3.47 REFUSES Gradle < 8.14.0 ("lower than Flutter's minimum
       # supported version") while the wrapper it generates for AGP 8.6 is 8.7.
@@ -279,7 +279,7 @@ jobs:
           KYLINMASK_E2E_ARGS: "--nightly"
         run: |
           python3 "$SCRIPT" test --platform android-arm64 --lang dart \
-            --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
+            --version "${{ github.event.inputs.RELEASE_TAG }}" --allow-cross --strict
 
       - name: Publish E2E matrix report
         if: always()
@@ -323,7 +323,7 @@ jobs:
         shell: bash
         run: |
           python3 "$SCRIPT" test --platform ohos-arm64 --lang arkts \
-            --version "$TAG" --strict
+            --version "$TAG" --allow-cross --strict
       - name: Publish E2E matrix report
         if: always()
         uses: actions/upload-artifact@v4
@@ -490,7 +490,7 @@ jobs:
           KYLINMASK_E2E_ARGS: "--nightly --report build/e2e/matrix-ios-arm64.json"
         run: |
           python3 "$SCRIPT" test --platform ios-arm64 --lang swift \
-            --version "$TAG" --strict
+            --version "$TAG" --allow-cross --strict
       - name: Debug list artifacts
         shell: bash
         run: ls -l build/dist/
