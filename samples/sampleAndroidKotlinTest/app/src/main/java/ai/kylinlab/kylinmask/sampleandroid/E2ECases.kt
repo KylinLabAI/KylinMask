@@ -52,7 +52,7 @@ class E2ECases(private val assets: AssetManager) {
                     eq(id, "this is ###### data",
                         MaskEngine(cfg).use { it.mask("this is SECRET data") })
                 }
-                "E2E-14", "E2E-15" ->
+                "E2E-14", "E2E-15", "E2E-27", "E2E-28" ->
                     CaseResult(id, true, "the Kotlin SDK surfaces typed exceptions, not numeric codes", true)
                 "E2E-16" -> {
                     val pii = MaskEngine().use { it.mask("联系 13812345678") }

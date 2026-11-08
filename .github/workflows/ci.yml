@@ -290,6 +290,49 @@ jobs:
           if-no-files-found: ignore
 
   # ------------------------------------------------------------------
+  # OHOS on-device gate — DEFERRED: no GitHub-hosted runner has an OHOS device,
+  # `hdc`, or hvigor. The job stays inert until a self-hosted OHOS host is
+  # registered and the repo variable OHOS_DEVICE_HOST is set to its runner label
+  # (e.g. `ohos-arm64`); scripts/e2e.py records the measured `hdc list targets`
+  # count as the skip reason everywhere else, so this is the only place the
+  # ArkTS sample can be proven. Signing material for the HAP is a host concern
+  # (see samples/sampleOhosArkTsTest/README.md).
+  # ------------------------------------------------------------------
+  ohos-device:
+    name: ohos-arm64 (self-hosted device)
+    needs: verify-version
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc') && vars.OHOS_DEVICE_HOST != ''
+    runs-on: [self-hosted, "${{ vars.OHOS_DEVICE_HOST }}"]
+    env:
+      TAG: ${{ github.event.inputs.RELEASE_TAG }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-ohos
+      - name: Build ohos-arm64 core + ArkTS NAPI bridge (script-owned)
+        shell: bash
+        run: |
+          python3 "$SCRIPT" build --platform ohos-arm64 --lang rust,arkts \
+            --version "$TAG" --allow-cross --strict
+      - name: OHOS ArkTS sample E2E (hypium on device)
+        env:
+          KYLINMASK_E2E_ARGS: "--nightly --report build/e2e/matrix-ohos-arm64.json"
+        shell: bash
+        run: |
+          python3 "$SCRIPT" test --platform ohos-arm64 --lang arkts \
+            --version "$TAG" --strict
+      - name: Publish E2E matrix report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-matrix-ohos-arm64
+          path: build/e2e/matrix-*.json
+          if-no-files-found: ignore
+
+  # ------------------------------------------------------------------
   # Phase 1: test packages — release-shaped native libs per host (native assets
   # only) plus the language-binding assets, using the EXACT same command as
   # release.yml's build-libs. Each host emits
@@ -405,6 +448,22 @@ jobs:
             case "$p" in ios-sim-*) continue;; esac
             python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross --strict
           done
+      # ohos-arm64 (Windows host): the NAPI bridge is the only binary the ArkTS
+      # wrapper ships; it is linked against the core archive the loop above staged.
+      # The HAR must be assembled on THIS host — build/dist/ is what travels between
+      # jobs, and the bridge lives under build/ohos-arm64/release/pkg/arkts/.
+      - name: Build the ArkTS NAPI bridge (ohos-arm64)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python3 "$SCRIPT" build --platform ohos-arm64 --lang arkts \
+            --version "$TAG" --allow-cross --strict
+      - name: Package the ArkTS HAR (arkts-ohos-arm64)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python3 scripts/package_bindings.py --version "$TAG" --allow-cross --strict \
+            --lang arkts
       - name: Build Node and JVM transport inputs on the builder
         if: runner.os == 'macOS'
         run: |

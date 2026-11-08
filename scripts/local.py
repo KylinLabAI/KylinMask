@@ -59,6 +59,13 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+# This file's own directory holds the sibling toolchain modules (package.py owns
+# the OHOS SDK discovery, shared with the ArkTS NAPI build). Insert it explicitly
+# so the import below resolves even when this module is imported rather than run.
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
 # Unified artifact root (OutputFolder §0 / §9): `build/` is the ONLY one — no
 # second root (`out/` / `dist/` / `target/`) may exist. Everything below is
 # derived from it.
@@ -110,7 +117,7 @@ SWIFT_HEADER = (REPO_ROOT / "wrappers" / "swift" / "Sources" /
 # kotlin module additionally re-uses the java sources via sourceSets, so it stays
 # self-contained for Android.
 ALL_LANGS = ["rust", "cpp", "python", "go", "swift", "dart",
-             "node", "js-lite", "java", "kotlin"]
+             "node", "js-lite", "java", "kotlin", "arkts"]
 
 PRODUCT = "kylinmask"
 
@@ -496,15 +503,97 @@ def test_kotlin():
         cwd=REPO_ROOT / "wrappers" / "kotlin")
 
 
+# ── OHOS / ArkTS (P6) ───────────────────────────────────────────────────────
+# The ArkTS wrapper is two artifacts, not one: the `.ets` facade (source that
+# ships in the HAR, nothing to compile here) and the NAPI bridge, a real
+# aarch64-ohos shared object linked against the OHOS core. The bridge is staged
+# under the platform's OWN pkg/ tree, NOT stage/lib: stage/ is the core install
+# prefix that becomes the published native tarball, and a binding must never ride
+# inside the core slice (AGENTS.md "Distribution Policy").
+ARKTS_PLATFORM = "ohos-arm64"
+ARKTS_SRC = REPO_ROOT / "wrappers" / "arkts"
+ARKTS_NAPI_SRC = ARKTS_SRC / "native" / "kylinmask_napi.c"
+ARKTS_NAPI_LIB = "libkylinmask_napi.so"
+ARKTS_NAPI_ABI = "arm64-v8a"
+
+
+def arkts_napi_dir(platform_slug=ARKTS_PLATFORM) -> Path:
+    """Where build_arkts() stages the bridge, in the HAR's own `libs/<abi>` shape."""
+    return BUILD_ROOT / platform_slug / CONFIG / "pkg" / "arkts" / ARKTS_NAPI_ABI
+
+
+def _ohos_toolchain():
+    """OHOS cross toolchain; scripts/package.py is the ONE SDK locator."""
+    from package import ohos_toolchain
+    return ohos_toolchain(PLATFORM_TARGETS[ARKTS_PLATFORM])
+
+
+def build_arkts():
+    """Compile the NAPI bridge for ohos-arm64 against the staged OHOS core.
+
+    A host without the OHOS SDK (or without the `ohos-arm64` core) SKIPS — the
+    bridge only runs on an OHOS device, so its absence is never a masking defect
+    here (the plan records the deferred on-device proof).
+    """
+    print("-- [arkts] .ets facade is source (ships in the HAR); compiling the NAPI bridge")
+    if not ARKTS_NAPI_SRC.is_file():
+        sys.exit(f"error: missing NAPI bridge source {ARKTS_NAPI_SRC}")
+    tc = _ohos_toolchain()
+    if tc is None:
+        print("-- skip [arkts] — OpenHarmony SDK not found (set OHOS_SDK_ROOT, or "
+              "install DevEco Studio)")
+        return
+    stage = stage_dir_for(ARKTS_PLATFORM)
+    # The static archive, not the .so: the core carries no SONAME, so linking the
+    # shared lib would embed a build-time path in DT_NEEDED.
+    core_static = stage / "lib" / "libkylinmask.a"
+    if not core_static.is_file():
+        print(f"-- skip [arkts] — no {ARKTS_PLATFORM} core staged at {core_static}; "
+              f"run `scripts/build.py build --platform {ARKTS_PLATFORM} --lang rust` first")
+        return
+    sysroot = tc["sysroot"]
+    # OHOS loads NAPI via libace_napi.z.so; it is resolved from the sysroot per-ABI
+    # dir (never by bare `-lace_napi.z`, which clang mis-parses).
+    napi_runtime = sysroot / "usr" / "lib" / "aarch64-linux-ohos" / "libace_napi.z.so"
+    if not napi_runtime.is_file():
+        sys.exit(f"error: OHOS NAPI runtime not found: {napi_runtime}")
+    out_dir = arkts_napi_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / ARKTS_NAPI_LIB
+    run([tc["cc"],
+         "--target=" + PLATFORM_TARGETS[ARKTS_PLATFORM],
+         "--sysroot=" + str(sysroot),
+         "-shared", "-fPIC", "-O2", "-Wall", "-Wextra",
+         "-I", str(stage / "include"),
+         "-I", str(sysroot / "usr" / "include"),
+         str(ARKTS_NAPI_SRC),
+         str(core_static),
+         str(napi_runtime),
+         "-o", str(out)])
+    print(f"==> staged {out.relative_to(REPO_ROOT)}")
+
+
+def test_arkts():
+    """No host-side test exists: the bridge is an aarch64 OHOS module.
+
+    Its proof is the on-device `ohosTest` suite in samples/sampleOhosArkTsTest,
+    driven by `scripts/build.py test --platform ohos-arm64 --lang arkts`.
+    """
+    print("-- skip [arkts] — the NAPI bridge runs only on an OHOS device; the suite "
+          "is `build.py test --platform ohos-arm64 --lang arkts`")
+
+
 BUILD = {
     "rust": build_rust, "cpp": build_cpp, "python": build_python, "go": build_go,
     "swift": build_swift, "dart": build_dart, "node": build_node,
     "js-lite": build_js_lite, "java": build_java, "kotlin": build_kotlin,
+    "arkts": build_arkts,
 }
 TEST = {
     "rust": test_rust, "cpp": test_cpp, "python": test_python, "go": test_go,
     "swift": test_swift, "dart": test_dart, "node": test_node,
     "js-lite": test_js_lite, "java": test_java, "kotlin": test_kotlin,
+    "arkts": test_arkts,
 }
 
 
@@ -526,7 +615,11 @@ def sample_smoke(lang):
     run([sys.executable, str(runner), "--lang", lang] + extra, env=lib_env())
 
 
-SAMPLE_TEST = {lang: (lambda l=lang: sample_smoke(l)) for lang in ALL_LANGS}
+# ArkTS has no host sample: the only sample is the on-device OHOS suite, which
+# scripts/e2e.py drives through its mobile path. Running it here would just
+# report "no sample scheduled" for every case on a dev host.
+SAMPLE_TEST = {lang: (lambda l=lang: sample_smoke(l))
+               for lang in ALL_LANGS if lang != "arkts"}
 
 
 # ── commands ──────────────────────────────────────────────────────────────────
@@ -555,11 +648,12 @@ def cmd_build(args):
     if plat != HOST_PLATFORM:
         triple = rust_target(plat)
         ensure_rust_target(triple)
-        unsupported = [lang for lang in langs if lang not in ("rust", "cpp", "python")]
+        unsupported = [lang for lang in langs
+                       if lang not in ("rust", "cpp", "python", "arkts")]
         if unsupported:
-            sys.exit("error: cross-target build only supports the native core and "
-                     "source-only cpp/python wrappers; unsupported: "
-                     + ", ".join(unsupported))
+            sys.exit("error: cross-target build only supports the native core, the "
+                     "source-only cpp/python wrappers and the arkts NAPI bridge; "
+                     "unsupported: " + ", ".join(unsupported))
     # The native lib is a prerequisite for every FFI wrapper.
     build_rust(plat)
     for l in langs:
@@ -583,7 +677,8 @@ def cmd_test(args):
     for l in langs:
         print(f"\n=== test [{l}] ===")
         TEST[l]()
-        SAMPLE_TEST[l]()
+        if l in SAMPLE_TEST:
+            SAMPLE_TEST[l]()
     # Cross-language conformance (byte-identical golden fixtures) for the
     # languages that opt in (AGENTS.md "Quality Bar").
     conformance = [l for l in langs if l in ("python", "node", "dart", "js-lite")]

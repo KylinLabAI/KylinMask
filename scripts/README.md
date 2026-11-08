@@ -246,10 +246,12 @@ Notes:
   step of `package`, reached only with an explicit `--lang`, *does* compile when the
   delivery form needs it: `--lang js-lite` builds the wasm, `--lang swift` runs
   `xcodebuild`/`lipo`, and `--lang node|java|kotlin` falls back to npm/Gradle when no
-  pre-built transport input was staged.) For a cross target only `rust,cpp,python` can be
-  produced, so any other requested language is dropped with a log line (it is host-bound);
-  build it on its own host with `--lang node,java,kotlin,…` and no `--platform`, as the CI
-  builders do.
+  pre-built transport input was staged.) For a cross target only `rust,cpp,python,arkts`
+  can be produced, so any other requested language is dropped with a log line (it is
+  host-bound); build it on its own host with `--lang node,java,kotlin,…` and no
+  `--platform`, as the CI builders do. `arkts` is cross-producible because its only
+  binary is the NAPI bridge, which the OHOS SDK's clang compiles for aarch64-ohos
+  regardless of the build host (its `.ets` facade is source).
 - `--lang` defaults to `all`, which means **native-only** for `package` — the
   language bindings are a per-host subset (a host can only build a wrapper whose
   toolchain it has), so CI passes them explicitly from its matrix. **In the private-network
@@ -274,6 +276,15 @@ Notes:
   cross one and needs `--allow-cross` too. iOS also builds the `ios-sim-arm64` /
   `ios-sim-x64` slices (build-only, never packaged); `package --platform ios-arm64`
   then wraps device + simulator static archives in `KylinMask.xcframework`.
+- `ohos-arm64` + `--lang arkts` builds the ArkTS NAPI bridge (`libkylinmask_napi.so`,
+  staged under the platform's own `pkg/arkts/arm64-v8a/` — deliberately NOT in `stage/`,
+  which is the core install prefix that becomes the native tarball). It links the staged
+  `libkylinmask.a` statically, because the core has no SONAME and a shared link would
+  embed a build-time path in `DT_NEEDED`. The SDK is found by `scripts/package.py`
+  (`OHOS_SDK_ROOT` → `~/dev-tools/ohos-sdk` → a DevEco Studio install); no SDK means the
+  step SKIPS locally and fails under `--strict`. `package_bindings.py --lang arkts`
+  then assembles `kylinmask-<version>-arkts-ohos-arm64.tgz` (a HAR) and must run on the
+  host that built the bridge, since `build/dist/` is what travels between CI jobs.
 - `publish` resolves the KylinArtifacts CLI from env `KYLINARTIFACTS_DIR`, else
   `$KYLIN_OPC_DIR/KylinArtifacts` (it is not a package-manager install), and derives
   `--platform` from the asset filename.

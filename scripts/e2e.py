@@ -75,6 +75,7 @@ SAMPLES = {
     ("ios-arm64", "swift"): "sampleIosSwiftTest",
     ("android-arm64", "kotlin"): "sampleAndroidKotlinTest",
     ("android-arm64", "dart"): "sampleAndroidDartTest",
+    ("ohos-arm64", "arkts"): "sampleOhosArkTsTest",
 }
 
 # Platforms whose proof is an instrumented/on-device suite, not NDJSON emitted
@@ -98,6 +99,7 @@ LOADER = {
     "java": "runtime",
     "kotlin": "runtime",
     "swift": "link",
+    "arkts": "runtime",
 }
 
 TOOLCHAIN = {
@@ -111,6 +113,7 @@ TOOLCHAIN = {
     "java": ["javac", "java"],
     "kotlin": ["kotlinc"],
     "swift": ["swift"],
+    "arkts": ["hvigorw", "hdc"],
 }
 
 # Capability tokens used by the manifest's `requires` lists. A case runs only
@@ -139,6 +142,10 @@ CAPABILITIES = {
                "c-abi", "lib-override", "raw-bytes", "desktop"},
     "swift": {"native-load", "version", "default-config", "stream", "stats",
               "concurrency", "desktop"},
+    # ArkTS: the facade surfaces failures as thrown Errors (no numeric error
+    # codes), so `error-codes` is absent; everything else is reachable.
+    "arkts": {"native-load", "runtime-loader", "version", "default-config",
+              "stream", "stats", "concurrency", "desktop"},
 }
 
 LIB_MISSING = "__kylinmask-missing-lib__"
@@ -994,6 +1001,147 @@ def run_android_dart(args, manifest):
     report_mobile(args, lang, plat, results, sum(1 for _, f, _ in results if f), text)
 
 
+OHOS_BUNDLE = "ai.kylinlab.kylinmask.sample"
+OHOS_MODULE = "entry"
+OHOS_TEST_MODULE = "entry_test"
+# DevEco Studio installs the OHOS command line tools outside PATH; the runner
+# finds them here when they are not exported (override with DEVECO_STUDIO).
+DEVECO_STUDIO = Path(os.environ.get(
+    "DEVECO_STUDIO", r"C:\Program Files\Huawei\DevEco Studio"))
+
+
+def ohos_tool(name):
+    """Absolute path of an OHOS command line tool, or None.
+
+    Checks PATH first, then the DevEco install (hvigor/hdc/ohpm all ship there
+    under different subtrees). Never returns a bare name, because invoke() would
+    then fail with an unhelpful "not found" on a host that simply lacks the SDK.
+    """
+    found = shutil.which(name)
+    if found:
+        return found
+    for sub in (("tools", "hvigor", "bin"), ("tools", "ohpm", "bin"),
+                ("sdk", "default", "openharmony", "toolchains")):
+        base = DEVECO_STUDIO.joinpath(*sub)
+        for ext in ("", ".exe", ".bat", ".cmd"):
+            cand = base / (name + ext)
+            if cand.is_file():
+                return str(cand)
+    return None
+
+
+def _ohos_targets():
+    """Attached OHOS devices/emulators, as reported by `hdc list targets`.
+
+    A count of 0 is the skip reason recorded for the on-device suite, so this is
+    measured rather than assumed.
+    """
+    hdc = ohos_tool("hdc")
+    r = invoke([hdc, "list", "targets"], os.environ.copy())
+    out = (r.stdout or "").strip()
+    # `hdc list targets` prints "[Empty]" when nothing is connected.
+    if not out or out.startswith("[Empty]"):
+        return []
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def run_ohos_arkts(args, manifest):
+    """hypium (ohosTest) suite on an OHOS device, driven by sampleOhosArkTsTest.
+
+    Inputs: the staged ohos-arm64 core and the NAPI bridge
+    (`build/ohos-arm64/release/pkg/arkts/arm64-v8a/libkylinmask_napi.so`, built by
+    `build.py build --platform ohos-arm64 --lang arkts`). Everything generated at
+    run time stays under build/ or the system temp folder — never the repo tree.
+    """
+    lang, plat = "arkts", "ohos-arm64"
+    sample = (Path(args.sample).resolve() if args.sample
+              else REPO_ROOT / "samples" / SAMPLES[(plat, lang)])
+    stage = stage_dir(args, plat)
+    if not (stage / "lib" / "libkylinmask.so").is_file():
+        return mobile_skip(args, lang, plat,
+                           f"no libkylinmask.so at {stage} — build ohos-arm64 first")
+    bridge = (BUILD_ROOT / plat / "release" / "pkg" / "arkts" / "arm64-v8a"
+              / "libkylinmask_napi.so")
+    if not bridge.is_file():
+        return mobile_skip(args, lang, plat,
+                           f"no NAPI bridge at {bridge} — build it with "
+                           "`build.py build --platform ohos-arm64 --lang arkts`")
+    missing = [t for t in ("hvigorw", "hdc") if ohos_tool(t) is None]
+    if missing:
+        return mobile_skip(args, lang, plat,
+                           "DevEco command line tools missing: " + ", ".join(missing))
+    targets = _ohos_targets()
+    if not targets:
+        return mobile_skip(args, lang, plat,
+                           "no OHOS device/emulator attached (`hdc list targets` "
+                           "reported 0 targets; an arm64 device or emulator is required)")
+    log(f"OHOS targets: {', '.join(targets)}")
+
+    # Single-source inputs (gitignored in the sample): the NAPI bridge goes where
+    # the HAP loader looks for native code; the profiles go into BOTH rawfile
+    # roots — AppScope's is app-level (what the hypium suite's app context reads)
+    # and entry's is module-level (what the ArkUI page reads).
+    libs = sample / "entry" / "libs" / "arm64-v8a"
+    libs.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(bridge, libs / "libkylinmask_napi.so")
+    for raw_dir in (sample / "AppScope" / "resources" / "rawfile",
+                    sample / "entry" / "src" / "main" / "resources" / "rawfile"):
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("lite", "logger-v1"):
+            shutil.copy2(REPO_ROOT / "configs" / "profiles" / f"{name}.json",
+                         raw_dir / f"{name}.json")
+
+    hvigor = ohos_tool("hvigorw")
+    hdc = ohos_tool("hdc")
+    env = os.environ.copy()
+    # hypium is a devDependency of the sample (fetched from the OHPM registry); a
+    # missing ohpm is not fatal — the deps may already be in oh_modules.
+    ohpm = ohos_tool("ohpm")
+    if ohpm:
+        log("ohpm install --all")
+        invoke([ohpm, "install", "--all"], env, cwd=sample)
+
+    outputs = sample / "entry" / "build" / "default" / "outputs"
+    text = ""
+    haps = []
+    for target in ("default", "ohosTest"):
+        log(f"hvigorw assembleHap ({OHOS_MODULE}@{target})")
+        r = invoke([hvigor, "assembleHap", "--mode", "module",
+                    "-p", f"module={OHOS_MODULE}@{target}", "-p", "product=default",
+                    "-p", "buildMode=debug", "--no-daemon"], env, cwd=sample)
+        text += f"\n== {target} rc={r.returncode} ==\n" + (r.stdout or "") + (r.stderr or "")
+        target_haps = sorted((outputs / target).glob("*.hap"))
+        if r.returncode != 0 or not target_haps:
+            # A missing HAP means nothing ran: report every scheduled case as
+            # failed so a broken build can never look like a pass.
+            report_mobile(args, lang, plat,
+                          mobile_results(args, manifest,
+                                         {c["id"] for c in manifest["cases"]}),
+                          len(manifest["cases"]), text)
+        haps.extend(target_haps)
+
+    for hap in haps:
+        log(f"hdc install {hap.name}")
+        install = invoke([hdc, "install", "-r", str(hap)], env)
+        text += "\n" + (install.stdout or "") + (install.stderr or "")
+
+    nightly = ["-s", "nightly", "1"] if args.nightly else []
+    log(f"aa test ({OHOS_TEST_MODULE} / OpenHarmonyTestRunner)")
+    t = invoke([hdc, "shell", "aa", "test",
+                "-b", OHOS_BUNDLE, "-m", OHOS_TEST_MODULE,
+                "-s", "unittest", "OpenHarmonyTestRunner",
+                "-s", "timeout", "20000", *nightly], env)
+    text += "\n" + (t.stdout or "") + (t.stderr or "")
+    # hypium prints one line per test with the E2E id in its name; a failing test
+    # is the only place an id must be attributed, so look at failure lines first.
+    fail_lines = [l for l in text.splitlines()
+                  if "fail" in l.lower() or "error" in l.lower() or "assert" in l.lower()]
+    failed_ids = set(re.findall(r"E2E-\d{2}", "\n".join(fail_lines))
+                     or re.findall(r"E2E-\d{2}", text))
+    results = mobile_results(args, manifest, failed_ids)
+    report_mobile(args, lang, plat, results, sum(1 for _, f, _ in results if f), text)
+
+
 def run_mobile(args, plat, manifest):
     langs = [l for l in args.lang if l in MOBILE_PLATFORMS[plat]]
     unsupported = [l for l in args.lang if l not in MOBILE_PLATFORMS[plat]]
@@ -1007,6 +1155,8 @@ def run_mobile(args, plat, manifest):
         return run_android_kotlin(args, manifest)
     if plat == "android-arm64" and "dart" in langs:
         return run_android_dart(args, manifest)
+    if plat == "ohos-arm64" and "arkts" in langs:
+        return run_ohos_arkts(args, manifest)
     return mobile_skip(args, langs[0], plat, "instrumented suite not implemented")
 
 

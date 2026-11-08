@@ -1,0 +1,2 @@
+# Obfuscation is disabled for this sample (build-profile.json5 ruleOptions.enable=false).
+# The file exists because the module profile references it.

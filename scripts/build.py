@@ -32,7 +32,7 @@ CACHE_ROOT = BUILD_ROOT / ".cache"
 DIST_ROOT = BUILD_ROOT / "dist"
 
 # ScriptContract §3.1: full set of --lang values
-LANGS = ("rust", "cpp", "python", "go", "swift", "dart", "node", "js-lite", "java", "kotlin", )
+LANGS = ("rust", "cpp", "python", "go", "swift", "dart", "node", "js-lite", "java", "kotlin", "arkts", )
 
 # Runtime switches -- set from args in main(). Kept module-level so the thin
 # wrappers below stay signature-stable (ScriptContract §0: zero business logic).
@@ -50,13 +50,18 @@ DRY_RUN = False      # --dry-run: print every command, execute nothing
 # compiled on the macOS agent — the Windows agent has a JDK but no `gradle` on PATH and
 # the repo commits no `gradlew`); both are also BINDING languages (`package --lang
 # java|kotlin` ships the jar).
-BINDING_LANGS = ("python", "dart", "node", "js-lite", "java", "kotlin", "go", "swift")
+# The `arkts` binding is a HAR (OpenHarmony's library package): the `.ets` facade
+# plus the NAPI bridge that statically links the ohos-arm64 core, so it ships one
+# asset per ABI (`-arkts-ohos-arm64`), like the Android `-kotlin-android-arm64` AAR.
+BINDING_LANGS = ("python", "dart", "node", "js-lite", "java", "kotlin", "go", "swift", "arkts")
 
-# Languages a CROSS-target `build` can produce: the native Rust core plus the two
-# wrappers that are pure source for the consumer (cpp = header-only, python =
-# ctypes). Every other wrapper compiles against the BUILD host's toolchain, so it
-# is host-bound and is built without `--platform` on its own host (Engine §3).
-CROSS_TARGET_LANGS = ("rust", "cpp", "python")
+# Languages a CROSS-target `build` can produce: the native Rust core plus the wrappers
+# that are pure source for the consumer (cpp = header-only, python = ctypes) and the
+# arkts NAPI bridge, which is compiled with the OHOS SDK's clang for aarch64-ohos
+# regardless of the build host (its .ets facade is source). Every other wrapper
+# compiles against the BUILD host's toolchain, so it is host-bound and is built
+# without `--platform` on its own host (Engine §3).
+CROSS_TARGET_LANGS = ("rust", "cpp", "python", "arkts")
 
 # OutputFolder §3.1: full set of platform slugs — the whole addressable set, i.e.
 # the Engine §3 capability envelope plus the platform-independent label (`any`)
@@ -276,6 +281,13 @@ def toolchain_present(lang):
     if lang in ("java", "kotlin"):
         module = REPO_ROOT / "wrappers" / lang
         return (module / "gradlew").is_file() or shutil.which("gradle") is not None
+    if lang == "arkts":
+        # ArkTS needs the OHOS SDK (aarch64-ohos clang + NAPI headers); a plain host
+        # clang cannot produce the module. scripts/package.py owns that discovery —
+        # no second copy of the SDK paths here.
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        from package import ohos_sdk_root
+        return ohos_sdk_root() is not None
     probes = LANG_TOOL_PROBES.get(lang, ())
     return any(shutil.which(tool) for tool in probes)
 

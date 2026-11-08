@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "KylinMask OHOS sample entry module",
+  "main": "",
+  "author": "kylinlab",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@kylinlab/kylinmask": "file:../../../wrappers/arkts"
+  }
+}

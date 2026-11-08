@@ -71,53 +71,108 @@ OHOS_TRIPLE = PLATFORM_TARGETS["ohos-arm64"]
 
 
 def ohos_sdk_root() -> Path | None:
-    """Locate the OpenHarmony SDK native toolchain (env override first)."""
+    """Locate the OpenHarmony SDK (env override first, then known installs).
+
+    Returns the SDK root, which is either the directory holding `native/`
+    (command-line SDK) or the native directory itself (DevEco Studio).
+    """
     env = os.environ.get("OHOS_SDK_ROOT", "").strip()
-    if env and Path(env).is_dir():
-        return Path(env)
-    for cand in (Path.home() / "dev-tools" / "ohos-sdk",
-                 Path.home() / "dev-tools" / "ohos_sdk"):
+    cands = [Path(env)] if env else []
+    cands += [Path.home() / "dev-tools" / "ohos-sdk",
+              Path.home() / "dev-tools" / "ohos_sdk"]
+    if sys.platform.startswith("win"):
+        # DevEco Studio's bundled command-line SDK.
+        cands += [Path(r"C:\Program Files\Huawei\DevEco Studio\sdk\default\openharmony"),
+                  Path(r"C:\Program Files\Huawei\DevEco Studio\sdk\default\openharmony\native")]
+    for cand in cands:
+        if not cand.is_dir():
+            continue
+        if any((cand / sub / "llvm" / "bin").is_dir()
+               for sub in ("", "native")):
+            return cand
+    return None
+
+
+def _ohos_llvm_bin(sdk: Path) -> Path | None:
+    for cand in (sdk / "native" / "llvm" / "bin", sdk / "llvm" / "bin",
+                 sdk / "toolchains" / "llvm" / "bin"):
         if cand.is_dir():
             return cand
     return None
 
 
-def ohos_linker_env(target: str) -> dict[str, str]:
-    """Cargo/cc env pointing the cross build at the SDK's LLVM toolchain.
+def _ohos_sysroot(sdk: Path) -> Path | None:
+    for cand in (sdk / "native" / "sysroot", sdk / "sysroot"):
+        if (cand / "usr" / "include" / "node_api.h").is_file():
+            return cand
+    return None
 
-    The SDK ships per-target clang wrappers (`<triple>-clang`, `.cmd` on the
-    Windows SDK) that carry the sysroot/--target flags, so cargo only needs the
-    linker path. AR/CC/CXX are set for the cc crate's build scripts.
+
+def ohos_toolchain(target: str = OHOS_TRIPLE) -> dict[str, Path] | None:
+    """Paths of the OHOS cross toolchain, or None when no SDK is installed.
+
+    Keys: `ld` (the cargo linker, carrying --target/--sysroot), `cc` / `cxx`
+    (plain compilers, usable directly), `ar`, `sysroot`.
+
+    The SDK ships per-target clang wrappers that already carry the flags.
+    DevEco's Windows SDK ships those only as extension-less shell scripts for
+    the Unix host plus `clang.exe`, so a `.cmd` linker wrapper is generated
+    under build/.cache/ (never the repo tree) — cargo can point at a launcher,
+    but it cannot pass flags alongside the linker path.
     """
     sdk = ohos_sdk_root()
     if sdk is None:
-        sys.exit("error: ohos-arm64 cross build requires the OpenHarmony SDK — "
-                 "install it under ~/dev-tools/ohos-sdk (or set OHOS_SDK_ROOT)")
-    llvm = None
-    for cand in (sdk / "native" / "llvm" / "bin", sdk / "llvm" / "bin",
-                 sdk / "toolchains" / "llvm" / "bin"):
-        if cand.is_dir():
-            llvm = cand
-            break
-    if llvm is None:
-        sys.exit(f"error: no llvm/bin found under OHOS SDK {sdk} "
-                 "(expected native/llvm/bin)")
+        return None
+    llvm = _ohos_llvm_bin(sdk)
+    sysroot = _ohos_sysroot(sdk)
+    if llvm is None or sysroot is None:
+        sys.exit(f"error: OHOS SDK at {sdk} has no llvm/bin or sysroot — "
+                 "install the native toolchain, or set OHOS_SDK_ROOT")
     exe = ".exe" if sys.platform.startswith("win") else ""
     wrapper_ext = ".cmd" if sys.platform.startswith("win") else ""
-    linker = llvm / f"{target}-clang{wrapper_ext}"
-    if not linker.exists():
-        sys.exit(f"error: OHOS linker not found: {linker} — the SDK's "
-                 f"native/llvm/bin must carry the {target} clang wrapper")
-    prefix = "CARGO_TARGET_" + target.upper().replace("-", "_")
-    env = {f"{prefix}_LINKER": str(linker)}
+    ld = llvm / f"{target}-clang{wrapper_ext}"
+    if not ld.exists() and sys.platform.startswith("win"):
+        ld = _ohos_wrapper(llvm / f"clang{exe}", target, sysroot, "clang")
+    if not ld.exists():
+        sys.exit(f"error: OHOS linker not found: {ld} — the SDK's llvm/bin "
+                 f"must carry the {target} clang wrapper")
+    cc = llvm / f"clang{exe}"
+    cxx = llvm / f"clang++{exe}"
     ar = llvm / f"llvm-ar{exe}"
-    if ar.exists():
-        env[f"{prefix}_AR"] = str(ar)
+    return {"ld": ld,
+            "cc": cc if cc.exists() else ld,
+            "cxx": cxx if cxx.exists() else ld,
+            "ar": ar, "sysroot": sysroot}
+
+
+def _ohos_wrapper(compiler: Path, target: str, sysroot: Path, name: str) -> Path:
+    """(Windows) Generate a cargo-linkable wrapper adding the OHOS target flags."""
+    out = BUILD_ROOT / ".cache" / "ohos-toolchain" / f"{target}-{name}.cmd"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(
+        "@echo off\r\n"
+        f"\"{compiler}\" --target={target} --sysroot=\"{sysroot}\" %*\r\n",
+        encoding="utf-8")
+    return out
+
+
+def ohos_linker_env(target: str) -> dict[str, str]:
+    """Cargo/cc env pointing the cross build at the SDK's LLVM toolchain.
+
+    AR/CC/CXX are set for the cc crate's build scripts; the linker carries the
+    sysroot/--target flags itself (see ohos_toolchain).
+    """
+    tc = ohos_toolchain(target)
+    if tc is None:
+        sys.exit("error: ohos-arm64 cross build requires the OpenHarmony SDK — "
+                 "install it under ~/dev-tools/ohos-sdk (or set OHOS_SDK_ROOT)")
+    prefix = "CARGO_TARGET_" + target.upper().replace("-", "_")
+    env = {f"{prefix}_LINKER": str(tc["ld"])}
+    if tc["ar"].exists():
+        env[f"{prefix}_AR"] = str(tc["ar"])
     cc_base = "CC_" + target.replace("-", "_")
-    cxx = llvm / f"{target}-clang++{wrapper_ext}"
-    env[cc_base] = str(linker)
-    if cxx.exists():
-        env["CXX_" + target.replace("-", "_")] = str(cxx)
+    env[cc_base] = str(tc["ld"])
+    env["CXX_" + target.replace("-", "_")] = str(tc["cxx"])
     return env
 
 
