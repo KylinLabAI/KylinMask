@@ -25,8 +25,17 @@ gradle test -PkylinmaskLibDir=../../build/<platform>/release/stage/lib
 
 ## Android integration
 
-Ship the per-ABI `libkylinmask.so` in your app's `jniLibs/` — JNA extracts and
-loads them automatically:
+Use the dedicated Android library module `android/` — it compiles this facade +
+the Java binding and publishes an AAR with the core under `jniLibs`:
+
+```bash
+python3 scripts/package_bindings.py --lang kotlin
+# -> build/dist/kylinmask-<v>-kotlin-android-arm64.aar
+```
+
+See `android/README.md`. For a manual integration, ship the per-ABI
+`libkylinmask.so` in your app's `jniLibs/` — JNA extracts and loads them
+automatically:
 
 ```
 app/src/main/jniLibs/

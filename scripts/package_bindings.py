@@ -27,14 +27,18 @@ Rust and Go remain the registry-forced source exceptions):
     node      kylinmask-<v>-ts-any.tar.gz          npm pack (dist JS + addon source, thin); `--lang node`
     js-lite   kylinmask-<v>-wasm-any.tar.gz         npm pack (WASM binding over the Rust core; single .wasm); `--lang js-lite`
     java      kylinmask-<v>-java-any.tar.gz        JVM jar (pure Java JNA, server integration, thin); `--lang java`
-    kotlin    kylinmask-<v>-kotlin-any.tar.gz      JVM jar (Kotlin facade over the Java binding, Android, thin); `--lang kotlin`
+    kotlin    kylinmask-<v>-kotlin-any.tar.gz      JVM jar (Kotlin facade over the Java binding, thin); `--lang kotlin`
+    kotlin    kylinmask-<v>-kotlin-android-arm64.aar  Android AAR (classes.jar + jni/arm64-v8a/libkylinmask.so); `--lang kotlin`
     go        kylinmask-<v>-go-any.tar.gz           cgo source (thin)
     swift     kylinmask-<v>-swift-any.zip           thin source SwiftPM package (CKylinMask links <version>/lib/<slug>)
 
 Every language package is thin: it carries wrapper sources only. The core libs
 are pulled on demand from the assembled `<version>/lib/<slug>/` (js-lite is the
 exception in kind, not in shape — it ships a single `.wasm` built from
-`core/`). `js-lite` is the WASM binding, not a JS port. The native
+`core/`). The Android AAR is the second exception in kind: the APK loader can
+only read native code from `jniLibs`, so `kotlin-android-arm64.aar` embeds
+`jni/arm64-v8a/libkylinmask.so` and deliberately skips `assert_thin`.
+`js-lite` is the WASM binding, not a JS port. The native
 `kylinmask-<version>-<platform>.tar.gz` tarballs (built on per-OS runners, in
 build/dist/) are the core slices that are assembled into the store.
 
@@ -635,6 +639,45 @@ class Packer:
                     tf.add(entry, arcname=entry.name)
         self.assert_thin(dest, "kotlin-any")
         self.done("kotlin", dest)
+        self.pack_kotlin_android()
+
+    def pack_kotlin_android(self):
+        """Android AAR: classes.jar + AndroidManifest + jni/<abi>/libkylinmask.so.
+
+        This is the one package that intentionally CARRIES the core archive:
+        Android loads native code from the APK's jniLibs, so a thin wrapper
+        cannot work there (unlike desktop, where the store assembles
+        <version>/lib/<slug>/). `assert_thin` therefore does not apply — the
+        embedded `.so` IS the delivery form, and it is the only ABI published
+        (`android-arm64`).
+        """
+        lang = "kotlin-android"
+        manifest = WRAPPERS / "kotlin" / "android" / "AndroidManifest.xml"
+        if not manifest.is_file():
+            return self.skip(lang, f"{manifest} missing")
+        native = find_native_tarball(self.version, "android-arm64")
+        if native is None:
+            return self.skip(lang, f"no android-arm64 native tarball in {OUT} "
+                                   "(build it on the Android host first)")
+        jars, reason = jvm_jars("kotlin", "kotlin", self.release_dir, self.platform,
+                                self.version, self.strict)
+        if not jars:
+            return self.skip(lang, reason)
+        dest = self.asset_path("kotlin-android-arm64", "aar")
+        with tempfile.TemporaryDirectory() as staging:
+            staging = Path(staging)
+            with tarfile.open(native, "r:gz") as tf:
+                member = next((m for m in tf.getmembers()
+                               if m.name == "lib/libkylinmask.so" and m.isfile()), None)
+                if member is None:
+                    return self.skip(lang, f"{native.name} has no lib/libkylinmask.so")
+                tf.extract(member, staging)
+            so = staging / "lib" / "libkylinmask.so"
+            with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.write(manifest, "AndroidManifest.xml")
+                zf.write(jars[0], "classes.jar")
+                zf.write(so, "jni/arm64-v8a/libkylinmask.so")
+        self.done(lang, dest)
 
     # ── link-time packages (embed ALL platforms' native bits in one -any) ────
     def pack_go(self):

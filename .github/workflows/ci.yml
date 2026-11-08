@@ -206,6 +206,90 @@ jobs:
           if-no-files-found: ignore
 
   # ------------------------------------------------------------------
+  # Android arm64: the published core is `android-arm64` only, so the sample
+  # gate needs an arm64 emulator (an x86_64 AVD cannot load the .so). Two
+  # language paths run here: the Kotlin/Compose connectedAndroidTest suite and
+  # the Flutter integration test.
+  android:
+    name: android-arm64 (arm64 emulator)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.1"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Provision the Android SDK + arm64 emulator
+        shell: bash
+        run: |
+          SDK="$ANDROID_HOME"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK/emulator" >> "$GITHUB_PATH"
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager "platform-tools" "emulator" "platforms;android-35" \
+                     "build-tools;35.0.0" "system-images;android-31;default;arm64-v8a"
+          echo no | avdmanager create avd -n km-arm64 \
+                     -k "system-images;android-31;default;arm64-v8a" --force
+          nohup emulator -avd km-arm64 -no-window -no-audio -no-boot-anim > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          adb wait-for-device
+          for i in $(seq 1 180); do
+            [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+            sleep 5
+          done
+          adb shell getprop ro.product.cpu.abi
+
+      - name: Build android-arm64 core (script-owned)
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_HOME }}
+        run: |
+          python3 "$SCRIPT" build --platform android-arm64 --lang rust,cpp,python \
+            --version "${{ github.event.inputs.RELEASE_TAG }}" --allow-cross --strict
+
+      - name: Android samples E2E — Kotlin (connectedAndroidTest)
+        env:
+          KYLINMASK_E2E_ARGS: "--nightly --report build/e2e/matrix-android-arm64.json"
+        run: |
+          python3 "$SCRIPT" test --platform android-arm64 --lang kotlin \
+            --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
+
+      # Flutter 3.47 REFUSES Gradle < 8.14.0 ("lower than Flutter's minimum
+      # supported version") while the wrapper it generates for AGP 8.6 is 8.7.
+      # The sample pins 8.14.3 in its tracked gradle-wrapper.properties; this
+      # step additionally puts the same version on PATH for a PATH-based build.
+      # The Kotlin/AGP 8.6.1 path above keeps the repo-pinned 8.10.1.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Android samples E2E — Dart/Flutter (integration_test)
+        env:
+          KYLINMASK_E2E_ARGS: "--nightly"
+        run: |
+          python3 "$SCRIPT" test --platform android-arm64 --lang dart \
+            --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
+
+      - name: Publish E2E matrix report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-matrix-android-arm64
+          path: build/e2e/matrix-*.json
+          if-no-files-found: ignore
+
+  # ------------------------------------------------------------------
   # Phase 1: test packages — release-shaped native libs per host (native assets
   # only) plus the language-binding assets, using the EXACT same command as
   # release.yml's build-libs. Each host emits
