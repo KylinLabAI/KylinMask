@@ -44,6 +44,8 @@ SAMPLES = {
     ("windows-x64", "python"): "sampleWinPythonTest",
     ("windows-x64", "go"): "sampleWinGoTest",
     ("windows-x64", "node"): "sampleWinNodeTest",
+    ("windows-x64", "java"): "sampleWinJavaTest",
+    ("windows-x64", "kotlin"): "sampleWinKotlinTest",
     ("darwin-arm64", "cpp"): "sampleMacCppTest",
     ("darwin-x64", "cpp"): "sampleMacCppTest",
     ("darwin-arm64", "rust"): "sampleMacRustTest",
@@ -346,19 +348,24 @@ def jna_jar() -> Path | None:
     Resolved from $KYLINMASK_JNA_JAR, then any `jna*.jar` under build/jars or
     wrappers/java/build/libs. CI resolves it through Gradle and exports the env.
     """
+    def usable(p: Path) -> bool:
+        # Source/javadoc jars carry no classes and would poison the classpath.
+        return "-sources" not in p.name and "-javadoc" not in p.name
+
     env = os.environ.get("KYLINMASK_JNA_JAR")
     if env and Path(env).is_file():
         return Path(env)
     for base in (BUILD_ROOT / "jars", REPO_ROOT / "wrappers" / "java" / "build" / "libs"):
         if base.is_dir():
-            for candidate in sorted(base.glob("jna*.jar")):
+            for candidate in sorted(filter(usable, base.glob("jna*.jar"))):
                 return candidate
     # Last resort: the jar Gradle already resolved into its module cache. `build.py
     # build --lang java` resolves jna before the sample smoke runs, so CI finds it
-    # here without a network fetch of its own.
+    # here without a network fetch of its own. A dev machine's cache can also hold
+    # `-sources`/`-javadoc` artifacts (IDE downloads), hence the filter.
     cache = Path.home() / ".gradle" / "caches" / "modules-2" / "files-2.1" / "net.java.dev.jna" / "jna"
     if cache.is_dir():
-        for candidate in sorted(cache.rglob("jna-*.jar"), reverse=True):
+        for candidate in sorted(filter(usable, cache.rglob("jna-*.jar")), reverse=True):
             return candidate
     return None
 
@@ -375,7 +382,11 @@ def build_java(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
         # per-host Main.java is only an entry point.
         sources += sorted((REPO_ROOT / "samples" / "shared" / "java").rglob("*.java"))
         sources += sorted((REPO_ROOT / "wrappers" / "java" / "src" / "main" / "java").rglob("*.java"))
-        cmd = ["javac", "-encoding", "UTF-8", "-cp", str(jar), "-d", str(classes)]
+        # --release 17 pins the sample/wrapper bytecode to CI's temurin 17, so the
+        # JVM consumers (kotlinc's compiler and the `java` runner) see one class-file
+        # version everywhere instead of whatever the local JDK happens to emit.
+        cmd = ["javac", "--release", "17", "-encoding", "UTF-8", "-cp", str(jar),
+               "-d", str(classes)]
         cmd += [str(s) for s in sources]
         log(f"javac ({sample.name})")
         invoke(cmd, os.environ.copy(), check=True)
@@ -390,21 +401,28 @@ def build_kotlin(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
     jar = jna_jar()
     out = BUILD_E2E / plat / "kotlin"
     classes = out / "classes"
-    marker = classes / "MainKt.class"
+    # kotlinc CLEANS its -d directory at startup; pointing it at `classes`
+    # (the javac output AND a classpath entry) wipes the compiled wrapper and
+    # breaks the run with NoClassDefFoundError. Keep a separate output dir and
+    # put both on the runtime classpath.
+    kclasses = out / "classes-kt"
+    marker = kclasses / "MainKt.class"
     wrapper = REPO_ROOT / "wrappers" / "kotlin" / "src" / "main" / "kotlin"
     if not (no_build and marker.is_file()):
         classes.mkdir(parents=True, exist_ok=True)
         java_sources = sorted((REPO_ROOT / "wrappers" / "java" / "src" / "main" / "java").rglob("*.java"))
-        invoke(["javac", "-encoding", "UTF-8", "-cp", str(jar), "-d", str(classes)]
+        # --release 17: see build_java — bytecode parity with CI's temurin 17.
+        invoke(["javac", "--release", "17", "-encoding", "UTF-8", "-cp", str(jar),
+                "-d", str(classes)]
                + [str(s) for s in java_sources], os.environ.copy(), check=True)
         cmd = tool_cmd("kotlinc") + ["-cp", os.pathsep.join([str(classes), str(jar)])]
         cmd += [str(wrapper / "ai" / "kylinlab" / "kylinmask" / "MaskEngine.kt"),
                 # Platform-neutral case body; src/Main.kt is only the entry point.
                 str(REPO_ROOT / "samples" / "shared" / "kotlin" / "SampleMain.kt"),
-                str(sample / "src" / "Main.kt"), "-d", str(classes)]
+                str(sample / "src" / "Main.kt"), "-d", str(kclasses)]
         log(f"kotlinc ({sample.name})")
         invoke(cmd, os.environ.copy(), check=True)
-    cp = os.pathsep.join([str(classes), str(jar)])
+    cp = os.pathsep.join([str(classes), str(kclasses), str(jar)])
     return tool_cmd("kotlin") + ["-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
             "-Dstderr.encoding=UTF-8", "-cp", cp,
             f"-Djna.library.path={stage / 'lib'}",

@@ -98,8 +98,10 @@ jobs:
           - os: windows-latest
             platform: windows-x64
             # Native (out of WSL) sample sweep: MSVC for cpp, Node for node,
-            # Go+cgo over mingw-w64 for go, plus rust and python.
-            langs: rust,cpp,python,node,go
+            # Go+cgo over mingw-w64 for go, plus rust and python — and the JVM
+            # samples (java/kotlin) run natively too, on the provisioned
+            # JDK + Gradle + kotlinc below (no WSL substitution).
+            langs: rust,cpp,python,node,go,java,kotlin
     steps:
       - uses: actions/checkout@v4
         with:
@@ -129,6 +131,33 @@ jobs:
         if: runner.os == 'Windows'
         with:
           go-version: stable
+      # ---- Windows JVM provisioning (java/kotlin sample smoke) ----
+      # windows-latest ships a JDK but no `gradle` launcher and no `kotlinc`;
+      # without these, build.py's strict toolchain probe would fail the row.
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Windows'
+        with:
+          distribution: temurin
+          java-version: "17"
+      # Same pin as the bindings rows; the repo ships no gradlew, so local.py's
+      # JVM tests need a `gradle` on PATH. `gradle test` also resolves the JNA
+      # jar into the Gradle cache before the sample smoke looks for it there.
+      - uses: gradle/actions/setup-gradle@v4
+        if: runner.os == 'Windows'
+        with:
+          gradle-version: "8.10.1"
+      # kotlinc is not preinstalled on Windows runners and no action exists,
+      # so fetch the pinned compiler zip (same source the Gradle-free sample
+      # compile in scripts/e2e.py resolves on PATH).
+      - name: Install Kotlin compiler (kotlinc)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = "2.0.21"
+          $zip = "$env:RUNNER_TEMP\kotlin-compiler-$version.zip"
+          Invoke-WebRequest -Uri "https://github.com/JetBrains/kotlin/releases/download/v$version/kotlin-compiler-$version.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP\kotlin"
+          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\kotlin\kotlinc\bin"
       - name: Static checks + unit + integration (script-owned)
         run: |
           python3 "$SCRIPT" test --lang "${{ matrix.langs }}" \

@@ -39,6 +39,11 @@ steps:
     environment:
       PRODUCT: kylinmask
       SCRIPT: scripts/build.py
+      # Agent-provisioned toolchain root (dev-tools policy): the JVM probe below
+      # scans %DEVTOOLS%\gradle-* and %DEVTOOLS%\kotlinc-* for their launchers.
+      # Same precedent as OHOS_SDK_ROOT — a pointer at agent-side environment
+      # work, never an install performed by this workflow.
+      DEVTOOLS: 'C:\Users\kylin\dev-tools'
       # The local backend repoints HOME/USERPROFILE at a per-workflow temp dir (local.go), so
       # the engine's `~/dev-tools/ohos-sdk` fallback can NEVER resolve inside a step — it must
       # be told explicitly. The SDK itself is agent-provisioned (Step 5, dev-tools policy);
@@ -69,15 +74,43 @@ steps:
       # appended per-command guard from aborting on rmdir's exit code.
       - cmd /c "if exist build\dist rmdir /s /q build\dist & exit /b 0"
       # smoke + conformance for the toolchains this agent's Windows-side matrix needs
-      # (rust/cpp/python/node). Each --lang entry also runs its platform sample
-      # (sampleWin{Rust,Cpp,Python,Node}Test) — one NDJSON record per E2E case.
+      # (rust/cpp/python/node + the JVM cells probed below). Each --lang entry also
+      # runs its platform sample (sampleWin{Rust,Cpp,Python,Node,Java,Kotlin}Test) —
+      # one NDJSON record per E2E case.
       # `go` is deliberately absent: cgo needs mingw-w64, which this agent does not
       # carry; the GitHub windows row provisions MSYS2 and runs it there.
       # P7: -rc runs are gate-grade, so they use the nightly profile (E2E-23/32/33
       # + the 100 MiB soak) and emit the language x platform matrix report. The
       # report lands under build\e2e (never build\dist, which is pushed to the hub).
       - set "KYLINMASK_E2E_ARGS=--nightly --report build\e2e\matrix-windows-x64.json"
-      - python %SCRIPT% test --lang rust,cpp,python,node --version "%TAG%" --strict
+      # JVM cells (java/kotlin gradle test + native sample smoke — never WSL): enabled
+      # the moment %DEVTOOLS% carries a Gradle launcher AND kotlinc. The install is
+      # agent environment work (out of this workflow's scope); the pointer keeps the
+      # step reproducible on a freshly provisioned agent. Without them the line stays
+      # rust,cpp,python,node and a notice prints; with them build.py's strict
+      # toolchain probe passes (shutil.which resolves gradle.bat/kotlinc.bat via
+      # PATHEXT) and the wrappers' `gradle test` resolves the JNA jar into the Gradle
+      # cache before the sample smoke reads it there (scripts/e2e.py jna_jar()).
+      # Batch gotchas handled: `for /d %%x` is the batch-file form (valid — this step
+      # runs from a generated .cmd file); the `if not defined JVM_OFF` guard means a
+      # `%VAR%` on the PATH/LANGS lines expands at parse time but the set only
+      # EXECUTES when both probes hit; `set`/`for`/`if` leave ERRORLEVEL at 0 when a
+      # glob matches nothing, so the appended per-command guard never trips.
+      # Enabling the cells also presumes mavenCentral is reachable from the agent
+      # (the wrappers' Gradle dependencies are network-resolved with strict
+      # locking) — a provisioning caveat that fails loudly, never silently.
+      - set "LANGS=rust,cpp,python,node"
+      - set "GRADLE_HOME="
+      - set "KOTLINC_HOME="
+      - for /d %%G in ("%DEVTOOLS%\gradle-*") do if exist "%%G\bin\gradle.bat" set "GRADLE_HOME=%%G"
+      - for /d %%K in ("%DEVTOOLS%\kotlinc-*") do if exist "%%K\bin\kotlinc.bat" set "KOTLINC_HOME=%%K"
+      - set "JVM_OFF="
+      - if not defined GRADLE_HOME set "JVM_OFF=1"
+      - if not defined KOTLINC_HOME set "JVM_OFF=1"
+      - if defined JVM_OFF echo jvm samples off - install gradle + kotlinc under %DEVTOOLS% (dev-tools policy) to enable java,kotlin
+      - if not defined JVM_OFF set "PATH=%GRADLE_HOME%\bin;%KOTLINC_HOME%\bin;%PATH%"
+      - if not defined JVM_OFF set "LANGS=%LANGS%,java,kotlin"
+      - python %SCRIPT% test --lang "%LANGS%" --version "%TAG%" --strict
       - python %SCRIPT% build --platform windows-x64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
       - python %SCRIPT% package --platform windows-x64 --version "%TAG%" --allow-cross --strict
       # OHOS (arm64) is cross-built on the windows agent (DevEco OHOS SDK; the
@@ -101,11 +134,12 @@ steps:
       - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% build --platform linux-x64 --lang rust,cpp,python --version %TAG% --allow-cross --strict"
       - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; export KYLINMASK_E2E_ARGS='--nightly --report build/e2e/matrix-linux-x64.json'; python3 %SCRIPT% test --lang rust,cpp,python --version %TAG% --strict"
       - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% package --platform linux-x64 --version %TAG% --allow-cross --strict"
-      # NOTE: the `java` / `kotlin` JVM wrappers are NOT built here — this host has no `gradle`
-      # launcher on PATH and the repo ships no `gradlew`, so scripts/local.py cannot resolve one
-      # (it checks wrappers/<module>/gradlew first, then PATH). They are platform-independent
-      # jars, so ONE builder host is enough: ci-macos builds both (it has Gradle + a JDK) and
-      # they reach the compiler-free hub through the bridge.
+      # NOTE: the JVM `assemble` (wrapper jar production for the hub-side `-any`
+      # binding tarball) is still NOT run here — jars are platform-independent, so
+      # ONE builder host is enough: ci-macos builds both (it has Gradle + a JDK) and
+      # they reach the compiler-free hub through the bridge. What DOES run here since
+      # the JVM probe above is the wrappers' `gradle test` plus the native JVM sample
+      # smoke — as soon as the agent carries gradle + kotlinc under %DEVTOOLS%.
       - dir build\dist
       # Bridge push. The UNC prefix is assembled from a variable ON PURPOSE — the rewrite
       # happens BEFORE YAML parsing, inside the pipeline builder, not in this step's shell:

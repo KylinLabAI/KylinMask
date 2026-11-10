@@ -58,8 +58,10 @@ jobs:
           - os: windows-latest
             platform: windows-x64
             # Native (out of WSL) sample sweep: MSVC for cpp, Node for node,
-            # Go+cgo over mingw-w64 for go, plus rust and python.
-            langs: rust,cpp,python,node,go
+            # Go+cgo over mingw-w64 for go, plus rust, python — and the JVM
+            # samples (java/kotlin) on the provisioned JDK + Gradle + kotlinc
+            # below, mirroring ci.yml's windows row.
+            langs: rust,cpp,python,node,go,java,kotlin
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -112,6 +114,25 @@ jobs:
         if: runner.os == 'Windows'
         with:
           go-version: stable
+      # ---- Windows JVM provisioning (java/kotlin sample smoke; same as ci.yml) ----
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Windows'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        if: runner.os == 'Windows'
+        with:
+          gradle-version: "8.10.1"
+      - name: Install Kotlin compiler (kotlinc)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = "2.0.21"
+          $zip = "$env:RUNNER_TEMP\kotlin-compiler-$version.zip"
+          Invoke-WebRequest -Uri "https://github.com/JetBrains/kotlin/releases/download/v$version/kotlin-compiler-$version.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP\kotlin"
+          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\kotlin\kotlinc\bin"
 
       - name: Build all language wrappers (script-owned)
         run: |
