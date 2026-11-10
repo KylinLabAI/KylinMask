@@ -26,7 +26,7 @@ An **arm64** device/emulator plus Flutter stable are required:
 ```bash
 python3 scripts/build.py build --platform android-arm64 --allow-cross
 python3 scripts/build.py test --platform android-arm64 --lang dart --strict
-# nightly: KYLINMASK_E2E_ARGS="--nightly" python3 scripts/build.py test ...
+# nightly: python3 scripts/build.py test ... --e2e-args="--nightly" ...
 ```
 
 The runner copies the staged `.so` into `android/app/src/main/jniLibs/arm64-v8a/`

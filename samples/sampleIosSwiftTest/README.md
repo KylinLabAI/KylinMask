@@ -35,7 +35,7 @@ On a macOS host with Xcode 15+, Swift, and XcodeGen (`brew install xcodegen`):
 python3 scripts/build.py build --platform ios-arm64 ios-sim-arm64 ios-sim-x64
 python3 scripts/build.py package --platform ios-arm64   # builds KylinMask.xcframework
 python3 scripts/build.py test --platform ios-arm64 --lang swift --strict
-# nightly: KYLINMASK_E2E_ARGS="--nightly" python3 scripts/build.py test ...
+# nightly: python3 scripts/build.py test ... --e2e-args="--nightly" ...
 ```
 
 The runner copies the XCFramework/header/profiles, renders the project into the

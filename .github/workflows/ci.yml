@@ -74,13 +74,40 @@ jobs:
           echo "OK Version check passed"
 
   # ------------------------------------------------------------------
+  # Consumer E2E same-change-set gate (TODO-010): API / case-set / golden
+  # touches must land together with their app + case updates in ONE change
+  # set. On the rc-tag track the change set is everything since the previous
+  # tag. Invoked ONLY through scripts/build.py (test --e2e-changeset-gate).
+  # ------------------------------------------------------------------
+  e2e-changeset-gate:
+    name: Consumer E2E same-change-set gate
+    needs: verify-version
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+          fetch-depth: 0
+      - name: API / case-set / golden and app updates must land together
+        run: |
+          set -euo pipefail
+          BASE="$(git describe --tags --abbrev=0 "${RELEASE_TAG}^" 2>/dev/null || true)"
+          if [ -z "$BASE" ]; then
+            echo "OK no previous tag — the first candidate is its own change set"
+            exit 0
+          fi
+          echo "gate base: $BASE"
+          python3 "$SCRIPT" test --e2e-changeset-gate "$BASE"
+
+  # ------------------------------------------------------------------
   # Quality gate — `test` is script-owned (fmt + clippy + cargo test +
   # per-language smoke + cross-language conformance). The contract has NO
   # `lint` subcommand.
   # ------------------------------------------------------------------
   test:
     name: Test (${{ matrix.platform }})
-    needs: verify-version
+    needs: [verify-version, e2e-changeset-gate]
     if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ${{ matrix.os }}
     strategy:
@@ -260,13 +287,13 @@ jobs:
             --lang ${{ matrix.langs }} \
             --version "${{ github.event.inputs.RELEASE_TAG }}" --allow-cross --strict
       - name: Language smoke + conformance (script-owned)
-        env:
-          # -rc runs are gate-grade: run the nightly profile (slow concurrency +
-          # lifecycle cases) and emit the language x platform matrix report.
-          KYLINMASK_E2E_ARGS: "--nightly --report build/e2e/matrix-${{ matrix.platform }}.json"
         run: |
+          # -rc runs are gate-grade: the nightly profile extras (slow
+          # concurrency + lifecycle cases, language x platform matrix report)
+          # ride along as the sanctioned `--e2e-args` option of `test`.
           python3 "$SCRIPT" test --platform ${{ matrix.platform }} \
             --lang ${{ matrix.langs }} \
+            --e2e-args="--nightly --report build/e2e/matrix-${{ matrix.platform }}.json" \
             --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
       - name: Publish E2E matrix report
         if: always()
@@ -332,10 +359,9 @@ jobs:
             --version "${{ github.event.inputs.RELEASE_TAG }}" --allow-cross --strict
 
       - name: Android samples E2E — Kotlin (connectedAndroidTest)
-        env:
-          KYLINMASK_E2E_ARGS: "--nightly --report build/e2e/matrix-android-arm64.json"
         run: |
           python3 "$SCRIPT" test --platform android-arm64 --lang kotlin \
+            --e2e-args="--nightly --report build/e2e/matrix-android-arm64.json" \
             --version "${{ github.event.inputs.RELEASE_TAG }}" --allow-cross --strict
 
       # Flutter 3.47 REFUSES Gradle < 8.14.0 ("lower than Flutter's minimum
@@ -348,10 +374,9 @@ jobs:
           gradle-version: "8.14.3"
 
       - name: Android samples E2E — Dart/Flutter (integration_test)
-        env:
-          KYLINMASK_E2E_ARGS: "--nightly"
         run: |
           python3 "$SCRIPT" test --platform android-arm64 --lang dart \
+            --e2e-args="--nightly" \
             --version "${{ github.event.inputs.RELEASE_TAG }}" --allow-cross --strict
 
       - name: Publish E2E matrix report
@@ -391,11 +416,10 @@ jobs:
           python3 "$SCRIPT" build --platform ohos-arm64 --lang rust,arkts \
             --version "$TAG" --allow-cross --strict
       - name: OHOS ArkTS sample E2E (hypium on device)
-        env:
-          KYLINMASK_E2E_ARGS: "--nightly --report build/e2e/matrix-ohos-arm64.json"
         shell: bash
         run: |
           python3 "$SCRIPT" test --platform ohos-arm64 --lang arkts \
+            --e2e-args="--nightly --report build/e2e/matrix-ohos-arm64.json" \
             --version "$TAG" --allow-cross --strict
       - name: Publish E2E matrix report
         if: always()
@@ -586,10 +610,9 @@ jobs:
         run: brew install xcodegen
       - name: iOS sample E2E (XCTest on a simulator)
         if: runner.os == 'macOS'
-        env:
-          KYLINMASK_E2E_ARGS: "--nightly --report build/e2e/matrix-ios-arm64.json"
         run: |
           python3 "$SCRIPT" test --platform ios-arm64 --lang swift \
+            --e2e-args="--nightly --report build/e2e/matrix-ios-arm64.json" \
             --version "$TAG" --allow-cross --strict
       - name: Debug list artifacts
         shell: bash
