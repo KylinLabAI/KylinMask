@@ -78,6 +78,16 @@ steps:
       - python3 "$SCRIPT" package --platform darwin-arm64 --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" build --platform darwin-x64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform darwin-x64 --version "$TAG" --allow-cross --strict
+      # ios-sim-* are BUILD-STAGE-ONLY inputs to the XCFramework (Engine §3): the
+      # device+simulator framework is REQUIRED in the published slice, so both
+      # simulator slices are built here BEFORE `package --platform ios-arm64`
+      # (which fails closed on the owning macOS builder if one is missing).
+      # Woodpecker workspaces persist, so stale sim stages from an earlier run
+      # are wiped first — they must never satisfy the fail-closed check.
+      - rm -rf build/ios-sim-arm64 build/ios-sim-x64
+      - rustup target add aarch64-apple-ios-sim x86_64-apple-ios
+      - python3 "$SCRIPT" build --platform ios-sim-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" build --platform ios-sim-x64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" build --platform ios-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform ios-arm64 --version "$TAG" --allow-cross --strict
       # android-arm64 (NDK) is cross-built here (the linux agent is the hub and never

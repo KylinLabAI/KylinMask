@@ -785,25 +785,43 @@ def ios_xcframework_inputs():
 def assemble_ios_xcframework(dry_run=False):
     """Build `KylinMask.xcframework` from the staged device/simulator static libs.
 
-    Missing Xcode or missing simulator slices is a WARNING, not a failure: the
-    packaging engine also runs on Windows/Linux hosts where this step cannot
-    execute. The macOS builder that owns iOS packaging must produce the archive
-    (recorded as deferred verification in the plan).
+    The delivered iOS slice MUST carry the device+simulator framework (TODO-012:
+    the simulator build is the entry point for consumer device testing), so on
+    the owning macOS builder (darwin host) a missing device lib, a missing
+    simulator slice or a missing xcodebuild FAILS the packaging instead of
+    silently shipping a device-only framework. Non-macOS hosts (which can never
+    run this step) keep the warning-and-skip behaviour — they don't own iOS.
     """
     device, sims = ios_xcframework_inputs()
     out = stage_dir_for(IOS_DEVICE) / "lib" / IOS_XCFRAMEWORK
+    owns_ios = sys.platform == "darwin"
+
+    def fail_or_skip(msg):
+        # The macOS builder OWNS iOS packaging: fail closed. Other hosts (which
+        # can never run this step) keep the warning-and-skip behaviour.
+        if owns_ios:
+            sys.exit(f"error: [ios] {msg}")
+        print(f"-- [ios] {msg} — XCFramework skipped")
+
     if device is None:
-        print(f"-- [ios] no device static lib staged ({IOS_STATIC_LIB}) — "
-              "XCFramework skipped")
-        return None
-    if not sims:
-        print("-- [ios] no simulator static lib staged — XCFramework skipped "
-              "(build ios-sim-arm64 / ios-sim-x64 first)")
-        return None
+        fail_or_skip(f"no device static lib staged ({IOS_STATIC_LIB}) — run "
+                     "`build --platform ios-arm64` first")
+    if owns_ios:
+        # EVERY simulator slice is required, not merely one: the delivered
+        # framework must cover device + arm64-sim + x64-sim, so a partial set
+        # fails the build with the missing slug named (TODO-012).
+        missing = [slug for slug, _label in IOS_SIM_PLATFORMS
+                   if not (stage_dir_for(slug) / "lib" / IOS_STATIC_LIB).is_file()]
+        if missing:
+            fail_or_skip("simulator slice(s) not staged: " + ", ".join(missing)
+                         + " — the delivered XCFramework must carry device + "
+                           "both simulator slices (build them first)")
+    elif not sims:
+        fail_or_skip("no simulator static lib staged — the published iOS slice "
+                     "must carry the device+simulator XCFramework (build "
+                     "ios-sim-arm64 / ios-sim-x64 first)")
     if not have("xcodebuild"):
-        print("-- [ios] xcodebuild not on PATH — XCFramework assembly deferred "
-              "to a macOS builder (see the plan's deferred-verification section)")
-        return None
+        fail_or_skip("xcodebuild not on PATH — XCFramework assembly cannot run")
     cmd = ["xcodebuild", "-create-xcframework"]
     for lib, inc in [device] + sims:
         cmd += ["-library", str(lib), "-headers", str(inc)]
