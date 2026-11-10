@@ -91,6 +91,43 @@ jobs:
           fi
           echo "OK Version check passed"
 
+  # ─── Nightly gate: two consecutive green nightly E2E runs ─────────────────
+  # An official publish is refused until the two most recent COMPLETED runs of
+  # nightly.yml are green (two-consecutive-green rule). Fail-closed: fewer than
+  # two completed nightly runs also blocks the release — a fresh default branch
+  # must earn its gate (manually dispatch nightly.yml twice if needed). The
+  # workflow's run history is the record (scheduled runs always execute on the
+  # default branch; manual dispatches count toward the gate by design); nothing
+  # is committed to the repo to carry state.
+  nightly-gate:
+    name: Nightly gate (2 consecutive green)
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
+    needs: verify-version
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Require the two most recent nightly E2E runs to be green
+        run: |
+          set -euo pipefail
+          RUNS=$(gh run list --workflow nightly.yml --json status,conclusion,createdAt --limit 30)
+          TWO=$(echo "$RUNS" | jq '[
+            .[] | select(.status == "completed")
+          ] | sort_by(.createdAt) | reverse | .[0:2]')
+          COUNT=$(echo "$TWO" | jq 'length')
+          if [ "$COUNT" -lt 2 ]; then
+            echo "::error::Fewer than two COMPLETED nightly E2E runs found — the two-consecutive-green gate cannot pass. Run nightly.yml (schedule or manual dispatch) on this default branch first."
+            exit 1
+          fi
+          echo "$TWO" | jq -r '.[] | "nightly \(.createdAt): \(.conclusion)"'
+          BAD=$(echo "$TWO" | jq '[ .[] | select(.conclusion != "success") ] | length')
+          if [ "$BAD" -ne 0 ]; then
+            echo "::error::The two most recent nightly E2E runs are not both green — official publish blocked."
+            exit 1
+          fi
+          echo "OK the two most recent nightly E2E runs are green."
+
   # ─── Phase 1: build native libs per host (native assets only) ──────────────
   # Per-host policy (Engine §3.1 · github-ci): macOS builds the Apple set +
   # android-arm64; Ubuntu builds linux-x64 (the wasm deliverable — asset token `wasm-any` — is
@@ -194,6 +231,33 @@ jobs:
             python3 "$SCRIPT" build --platform "$p" --lang rust,cpp,python --version "$TAG" --allow-cross --strict
             python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross --strict
           done
+      # darwin-x64 is a CROSS build on this arm64 runner: prove the staged
+      # slices really carry the architectures their slugs promise before the
+      # packaged tarballs flow downstream (a wrong --target or a host-arch
+      # default would otherwise ship an x64 tarball full of arm64 code).
+      - name: Verify darwin slice architectures (macOS host)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          check() {
+            local slug="$1" want="$2"
+            local dir="build/${slug}/release/stage/lib"
+            local found=0 lib archs
+            for lib in "$dir/libkylinmask.dylib" "$dir/libkylinmask.a"; do
+              [ -f "$lib" ] || continue
+              found=1
+              archs="$(lipo -info "$lib" 2>&1)"
+              echo "$slug: $(basename "$lib") -> $archs"
+              case "$archs" in
+                *"$want"*) : ;;
+                *) echo "::error::$lib does not contain the '$want' architecture."; exit 1 ;;
+              esac
+            done
+            [ "$found" = "1" ] || { echo "::error::no staged library under $dir"; exit 1; }
+          }
+          check darwin-arm64 arm64
+          check darwin-x64 x86_64
       - name: Build Node and JVM transport inputs on the builder
         if: runner.os == 'macOS'
         run: |
@@ -328,7 +392,7 @@ jobs:
   publish-kylinartifacts:
     name: Publish to KylinArtifacts
     if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
-    needs: [build-libs, package-bindings, package-apple]
+    needs: [build-libs, package-bindings, package-apple, nightly-gate]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
@@ -401,7 +465,7 @@ jobs:
   publish-sdk-repo:
     name: Release on KylinMask-SDK
     if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
-    needs: [build-libs, package-bindings, package-apple]
+    needs: [build-libs, package-bindings, package-apple, nightly-gate]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
