@@ -26,10 +26,13 @@ gradle test -PkylinmaskLibDir=../../build/<platform>/release/stage/lib
 ## Packaging
 
 `scripts/package_bindings.py --lang java` builds this module and emits
-`kylinmask-<v>-java-any.tar.gz`, which bundles the core lib for every platform
-under `lib/<platform>/` next to the jar. The jar auto-discovers the right core
-lib for the current runtime target (see `KylinMask.java`'s static initializer),
-so a server on any supported OS/arch just needs this one package.
+`kylinmask-<v>-java-any.tar.gz` — a **thin** package (jar only, no bundled
+core). At consumption time the artifact store assembles the core slice for
+each host at `<version>/lib/<platform>/` next to the `java/` package root; the
+jar auto-discovers the core lib there (see `KylinMask.java`'s static
+initializer), overridable via `-Dkylinmask.native.dir` or
+`-Djna.library.path`. A missing core library is a hard error — there is no
+fallback implementation.
 
 ## Quick start
 
