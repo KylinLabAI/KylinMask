@@ -70,6 +70,7 @@ import argparse
 import ctypes
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -133,6 +134,32 @@ def _config_json(c: dict) -> str | None:
     if "config" in c and c["config"] is not None:
         return json.dumps(c["config"])
     return None
+
+
+def _assert_abi_major_tie(fixture: dict) -> None:
+    """The shared case set is TIED to the ABI major (TODO-013).
+
+    core/include/kylinmask.h is the single source of truth for the ABI major
+    (KYLINMASK_ABI_VERSION); cases.json records the major its goldens were
+    reviewed against. A breaking C-ABI change that bumps the macro without a
+    new, reviewed case-set version — or a drift between the two — fails the
+    conformance gate closed here, before any language is compared.
+    """
+    header = REPO_ROOT / "core" / "include" / "kylinmask.h"
+    match = re.search(r"^#define\s+KYLINMASK_ABI_VERSION\s+(\d+)\s*$",
+                      header.read_text(encoding="utf-8"), re.MULTILINE)
+    if match is None:
+        sys.exit(f"error: {header} does not define KYLINMASK_ABI_VERSION — "
+                 "the ABI major must be recorded in the canonical header")
+    recorded = fixture.get("abi_major")
+    if not isinstance(recorded, int):
+        sys.exit(f"error: {FIXTURES} does not record `abi_major` (int) — the "
+                 "shared case set must be tied to the ABI major (TODO-013)")
+    if recorded != int(match.group(1)):
+        sys.exit(f"error: ABI-major mismatch: {header} declares "
+                 f"KYLINMASK_ABI_VERSION={match.group(1)} but the shared case "
+                 f"set was reviewed against abi_major={recorded}. Bump the case "
+                 "set with reviewed goldens before shipping the breaking change.")
 
 
 def _native_lib() -> str | None:
@@ -460,6 +487,7 @@ def main() -> int:
     args = parser.parse_args()
 
     fixture = json.loads(FIXTURES.read_text(encoding="utf-8"))
+    _assert_abi_major_tie(fixture)
     cases = fixture["cases"]
     failures = 0
     skipped = 0

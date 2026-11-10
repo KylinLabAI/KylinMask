@@ -20,7 +20,7 @@ use crate::error::MaskErrorKind;
 use crate::stream::StreamMasker;
 use once_cell::sync::Lazy;
 use std::cell::RefCell;
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 use std::os::raw::{c_char, c_int, c_void};
 use std::thread_local;
 
@@ -278,14 +278,19 @@ pub struct KylinMaskStats {
     pub counts: *mut u64,
 }
 
-/// Mask a batch of `count` strings. `texts[i]` points to `lens[i]` UTF-8 bytes;
-/// when `lens` is null each element is treated as a NUL-terminated C string
-/// (its length taken via the NUL terminator). `err` may be null. Free with
+/// Mask a batch of `count` strings. `texts[i]` points to `lens[i]` UTF-8 bytes.
+/// `lens` MUST be non-null when `count > 0` — the former NUL-terminated fallback
+/// (taking each element's length via the NUL terminator when `lens` was null)
+/// was removed with the contract/ABI documentation pass (TODO-013): the shared
+/// case set exercises byte-exact lengths, and a silent length source cannot
+/// round-trip embedded NULs. `err` may be null. Free with
 /// [`kylinmask_free_string_array`].
 ///
 /// # Safety
-/// `e` valid engine; `texts` must point to `count` valid C strings (or be null
-/// when `count == 0`). When non-null, `lens` must point to `count` lengths.
+/// `e` valid engine; `texts` must point to `count` valid pointers (or be null
+/// when `count == 0`); `lens` must be non-null and point to `count` lengths
+/// when `count > 0`. A null ELEMENT pointer inside `texts` is masked as the
+/// empty string (documented behaviour, exercised by the case set).
 #[no_mangle]
 pub unsafe extern "C" fn kylinmask_mask_batch(
     e: *mut c_void,
@@ -294,8 +299,8 @@ pub unsafe extern "C" fn kylinmask_mask_batch(
     count: usize,
     err: *mut c_int,
 ) -> KylinMaskStringArray {
-    if e.is_null() || (count > 0 && texts.is_null()) {
-        record_error("null engine or inputs", err, KylinMaskErrorCode::InvalidArg);
+    if e.is_null() || (count > 0 && (texts.is_null() || lens.is_null())) {
+        record_error("null engine, inputs or lengths", err, KylinMaskErrorCode::InvalidArg);
         return KylinMaskStringArray {
             data: std::ptr::null_mut(),
             len: 0,
@@ -312,8 +317,6 @@ pub unsafe extern "C" fn kylinmask_mask_batch(
         let tp = slice[i];
         let bytes: &[u8] = if tp.is_null() {
             &[]
-        } else if lens.is_null() {
-            CStr::from_ptr(tp).to_bytes()
         } else {
             std::slice::from_raw_parts(tp as *const u8, *lens.add(i))
         };

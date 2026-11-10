@@ -232,10 +232,16 @@ final class FfiEngine implements MaskEngine {
   List<String> maskBatch(List<String> texts) {
     final h = _handle!;
     final ptrs = calloc<Pointer<Utf8>>(texts.length);
+    // `lens` is REQUIRED by the C-ABI (byte lengths; the NUL-terminated
+    // fallback was removed with TODO-013). size_t is 64-bit on every
+    // supported dart:ffi target (android-arm64 / darwin / windows / linux).
+    final lens = calloc<Uint64>(texts.length);
     for (var i = 0; i < texts.length; i++) {
-      ptrs[i] = texts[i].toNativeUtf8();
+      final s = texts[i].toNativeUtf8();
+      ptrs[i] = s;
+      lens[i] = s.length;
     }
-    final arr = _maskBatchFn(h, ptrs, nullptr, texts.length, nullptr);
+    final arr = _maskBatchFn(h, ptrs, lens, texts.length, nullptr);
     final out = <String>[];
     for (var i = 0; i < arr.len; i++) {
       final p = arr.data[i];
@@ -251,6 +257,7 @@ final class FfiEngine implements MaskEngine {
       malloc.free(ptrs[i]);
     }
     calloc.free(ptrs);
+    calloc.free(lens);
     return out;
   }
 

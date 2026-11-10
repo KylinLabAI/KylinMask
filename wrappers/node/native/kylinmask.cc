@@ -149,13 +149,17 @@ class EngineWrap : public Napi::ObjectWrap<EngineWrap> {
     Napi::Array arr = info[0].As<Napi::Array>();
     uint32_t n = arr.Length();
     std::vector<const char *> ptrs(n);
+    std::vector<size_t> lens(n);
     std::vector<std::string> owned(n);
     for (uint32_t i = 0; i < n; ++i) {
       owned[i] = arr.Get(i).As<Napi::String>().Utf8Value();
       ptrs[i] = owned[i].c_str();
+      // `lens` is REQUIRED by the C-ABI (byte lengths; the NUL-terminated
+      // fallback was removed with TODO-013).
+      lens[i] = owned[i].size();
     }
-    KylinMaskStringArray res =
-        kylinmask_mask_batch(engine_, ptrs.data(), nullptr, ptrs.size(), nullptr);
+    KylinMaskStringArray res = kylinmask_mask_batch(
+        engine_, ptrs.data(), lens.data(), ptrs.size(), nullptr);
     Napi::Array out = Napi::Array::New(info.Env(), res.len);
     for (size_t i = 0; i < res.len; ++i) {
       out.Set(i, res.data[i] ? Napi::String::New(info.Env(), res.data[i])

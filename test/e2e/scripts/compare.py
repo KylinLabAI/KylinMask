@@ -19,11 +19,24 @@ missing/unreadable result file.
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
 SUITE_ROOT = Path(__file__).resolve().parent.parent
 GOLDEN = SUITE_ROOT / "golden" / "v1.json"
+# The canonical header is the single ABI-major source of truth (TODO-013); the
+# e2e golden must be reviewed against the same major.
+HEADER = SUITE_ROOT.parent.parent / "core" / "include" / "kylinmask.h"
+
+
+def abi_major_of_header() -> int:
+    text = HEADER.read_text(encoding="utf-8")
+    m = re.search(r"^#define\s+KYLINMASK_ABI_VERSION\s+(\d+)\s*$", text,
+                  re.MULTILINE)
+    if m is None:
+        sys.exit(f"FAIL: {HEADER} does not define KYLINMASK_ABI_VERSION")
+    return int(m.group(1))
 
 
 def canonical(payload) -> str:
@@ -48,6 +61,15 @@ def main() -> int:
     args = ap.parse_args()
 
     golden = json.loads(args.golden.read_text(encoding="utf-8"))
+    # Fail closed BEFORE comparing: a golden reviewed against a different ABI
+    # major must never bless a run against the current core (TODO-013).
+    recorded = golden.get("abi_major")
+    current = abi_major_of_header()
+    if recorded != current:
+        sys.exit(f"FAIL: golden {args.golden.name} was reviewed against ABI "
+                 f"major {recorded} but the core declares "
+                 f"KYLINMASK_ABI_VERSION={current} — re-review and re-cut the "
+                 "golden after the breaking change.")
     gold = {"default": canonical(golden["default"]),
             "negative": canonical(golden["negative"])}
     gold_sha = {k: hashlib.sha256(v.encode()).hexdigest() for k, v in gold.items()}

@@ -152,10 +152,13 @@ fn ffi_batch_and_stats() {
             cstr("13812345678") as *const _,
             cstr("13900001111") as *const _,
         ];
+        // `lens` is REQUIRED (TODO-013 removed the NUL-terminated fallback):
+        // byte lengths, count elements.
+        let lens: [usize; 2] = [11, 11];
         let arr = kylinmask_mask_batch(
             e,
             inputs.as_ptr(),
-            std::ptr::null(),
+            lens.as_ptr(),
             inputs.len(),
             std::ptr::null_mut(),
         );
@@ -163,6 +166,14 @@ fn ffi_batch_and_stats() {
         let first = CStr::from_ptr(*arr.data).to_str().unwrap().to_string();
         assert_eq!(first, "138****5678");
         kylinmask_free_string_array(&arr as *const _ as *mut _);
+
+        // A null `lens` with a non-zero count is now an INVALID_ARG error and
+        // an empty result — never a silent NUL-terminated scan.
+        let bad = kylinmask_mask_batch(e, inputs.as_ptr(), std::ptr::null(), 2,
+                                       std::ptr::null_mut());
+        assert_eq!(bad.len, 0);
+        let msg = CStr::from_ptr(kylinmask_last_error()).to_str().unwrap();
+        assert!(msg.contains("length"), "unexpected last_error: {msg}");
 
         let st = kylinmask_stats(e);
         assert!(st.total >= 2);

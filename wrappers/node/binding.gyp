@@ -18,11 +18,11 @@
       #
       # A′ (V-4②): the wrapper is published at <version>/ts/, so the ASSEMBLED
       # version root is ONE LEVEL UP — the core lib lives at ../lib/<slug> and the
-      # headers at ../include. Those are tried FIRST, then the legacy bundled
-      # layout (lib/<slug>, from when one package carried every platform's core),
-      # then the repo build tree. Without the ../ entries a consumer build cannot
-      # find the core once the store assembles the version directory.
-      "libraries": ["<!@(node -e \"const p=require('path'),os=require('os'),fs=require('fs');const env=process.env.KYLINMASK_LIB_DIR;let d;if(env){d=p.resolve(env);}else{var arch=os.arch()==='arm64'?'arm64':'x64';var slug=os.platform()==='win32'?'windows-'+arch:os.platform()==='darwin'?'darwin-'+arch:'linux-'+arch;var cwd=process.cwd();var candidates=[p.resolve(cwd,'..','lib',slug),p.resolve(cwd,'lib',slug),p.resolve(cwd,'..','..','build',slug,'release','stage','lib')];d=candidates.find(function(c){return fs.existsSync(c);})||candidates[candidates.length-1];}const base=p.resolve(d);if(os.platform()==='win32'){process.stdout.write(p.join(base,'kylinmask.dll.lib').split(require('path').sep).join('/'));}else{process.stdout.write('-L'+base+' -lkylinmask');}\")"],
+      # headers at ../include. Those are tried FIRST, then the repo build tree
+      # (local dev). The legacy bundled candidate (lib/<slug> inside the package,
+      # from when one package carried the core) was removed with TODO-013: the
+      # package is thin, so no candidate means the link step fails loudly.
+      "libraries": ["<!@(node -e \"const p=require('path'),os=require('os'),fs=require('fs');const env=process.env.KYLINMASK_LIB_DIR;let d;if(env){d=p.resolve(env);}else{var arch=os.arch()==='arm64'?'arm64':'x64';var slug=os.platform()==='win32'?'windows-'+arch:os.platform()==='darwin'?'darwin-'+arch:'linux-'+arch;var cwd=process.cwd();var candidates=[p.resolve(cwd,'..','lib',slug),p.resolve(cwd,'..','..','build',slug,'release','stage','lib')];d=candidates.find(function(c){return fs.existsSync(c);})||candidates[candidates.length-1];}const base=p.resolve(d);if(os.platform()==='win32'){process.stdout.write(p.join(base,'kylinmask.dll.lib').split(require('path').sep).join('/'));}else{process.stdout.write('-L'+base+' -lkylinmask');}\")"],
       "cflags": ["-std=c++17"],
       # node-addon-api runs with NAPI_CPP_EXCEPTIONS, but node-gyp's common.gypi
       # compiles addons with -fno-exceptions; without re-enabling it the Linux/mac

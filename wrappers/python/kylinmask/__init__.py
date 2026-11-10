@@ -10,11 +10,14 @@ target from:
   2. the ASSEMBLED version root: `<version>/lib/<platform>/kylinmask.*` — the
      wrapper sits at `<version>/python/`, so that is ../lib/<platform>/ from here
      (A′; the core is the dependency layer, the wrapper is the developer layer)
-  3. a bundled `lib/<platform>/` inside the package (legacy fat package only)
-  4. a system-installed `kylinmask` on the loader path
+  3. a system-installed `kylinmask` on the loader path
 
 where `<platform>` is `<os>-<arch>` (e.g. `linux-x64`, `darwin-arm64`,
 `windows-x64`, `android-arm64`). All public entry points are documented in API.md.
+
+There is NO bundled-library fallback (removed with TODO-013): the wrapper
+never embeds the core, so a missing core binary is a hard OSError at import —
+never a silent stale load.
 """
 
 import ctypes
@@ -65,11 +68,8 @@ def _resolve_lib() -> ctypes.CDLL:
         os.path.join(pkg_root, "..", "lib", _platform_slug(), name))
     if os.path.exists(assembled):
         return ctypes.CDLL(assembled)
-    # 3) legacy bundled all-platform core lib: <pkg>/lib/<platform>/<name>
-    bundled = os.path.join(pkg_root, "lib", _platform_slug(), name)
-    if os.path.exists(bundled):
-        return ctypes.CDLL(bundled)
-    # 4) system loader path
+    # 3) system loader path — the loud end of the chain: no bundled fallback
+    #    exists, so a missing core binary raises OSError here (hard error).
     return ctypes.CDLL(name)
 
 
@@ -209,7 +209,10 @@ class Engine:
     def mask_batch(self, texts) -> list[str]:
         items = [t.encode("utf-8") for t in texts]
         arr = (ctypes.c_char_p * len(items))(*items)
-        res = _L.kylinmask_mask_batch(self._handle, arr, None, len(items), None)
+        # `lens` is REQUIRED by the C-ABI (byte lengths; no NUL-terminated
+        # fallback) — Python str may embed NUL after UTF-8 encoding.
+        lens = (ctypes.c_size_t * len(items))(*(len(b) for b in items))
+        res = _L.kylinmask_mask_batch(self._handle, arr, lens, len(items), None)
         out: list[str] = []
         if res.data:
             for i in range(res.len):

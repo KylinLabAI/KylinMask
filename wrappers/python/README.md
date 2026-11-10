@@ -16,8 +16,11 @@ python3 scripts/build.py build # -> build/<platform>/release/
 export PYTHONPATH=wrappers/python
 ```
 
-The loader resolves the core in this order: a library bundled next to this
-package, `PYTHON_KYLINMASK_LIB` (explicit path), then the system loader path.
+The loader resolves the core in this order: `PYTHON_KYLINMASK_LIB` (explicit
+path), the assembled version root (`../lib/<platform>/` next to the package),
+then the system loader path. There is NO bundled fallback — the package is
+thin and never embeds the core, so a missing core binary is a hard import
+error.
 `scripts/local.py test --lang python` sets `PYTHON_KYLINMASK_LIB` to
 `build/<platform>/release/<lib>` automatically — `build/` is the repo's only
 artifact root, there is no `target/`. You can also point it directly:
