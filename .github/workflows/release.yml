@@ -160,7 +160,9 @@ jobs:
             platforms: 'linux-x64'
           - os: macos-latest
             host: apple
-            platforms: 'darwin-arm64 darwin-x64 ios-arm64 android-arm64'
+            # ios-sim-* are BUILD-STAGE-ONLY inputs to the XCFramework (Engine §3):
+            # built on the owning macOS builder, never packaged as their own asset.
+            platforms: 'darwin-arm64 darwin-x64 ios-arm64 ios-sim-arm64 ios-sim-x64 android-arm64'
           - os: windows-latest
             host: windows
             platforms: 'windows-x64 ohos-arm64'
@@ -188,7 +190,7 @@ jobs:
           gradle-version: '8.10.1'
       - name: Add Apple cross targets (macOS host builds the whole Apple set)
         if: runner.os == 'macOS'
-        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin aarch64-apple-ios
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
       # android-arm64 (macOS host): the tier-2 rustup target plus the NDK clang
       # that scripts/package.py links with once ANDROID_NDK_ROOT is exported.
       - name: Add the Android cross target (macOS host builds android-arm64)
@@ -231,8 +233,14 @@ jobs:
       - name: Build and package native assets (kylinmask-tag-<platform>.tar.gz)
         shell: bash
         run: |
+          # Build everything first: the ios-arm64 package step assembles the
+          # XCFramework from the already-staged simulator slices (both REQUIRED
+          # on the owning macOS builder — a device-only framework fails closed).
           for p in ${{ matrix.platforms }}; do
             python3 "$SCRIPT" build --platform "$p" --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+          done
+          for p in ${{ matrix.platforms }}; do
+            case "$p" in ios-sim-*) continue;; esac
             python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross --strict
           done
       # darwin-x64 is a CROSS build on this arm64 runner: prove the staged
