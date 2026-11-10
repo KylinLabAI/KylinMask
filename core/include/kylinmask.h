@@ -28,12 +28,17 @@ typedef struct KylinMaskEngine KylinMaskEngine;
 typedef struct KylinMaskStream KylinMaskStream;
 
 /* Error codes: returned via the `err` out-parameter of fallible functions and
- * described in detail by kylinmask_last_error(). */
+ * described in detail by kylinmask_last_error(). The numbering is part of the
+ * ABI contract: values are never renumbered or removed across releases. */
 typedef enum KylinMaskErrorCode {
     KYLINMASK_OK = 0,
     KYLINMASK_ERR_INVALID_ARG = 1,
     KYLINMASK_ERR_CONFIG = 2,
     KYLINMASK_ERR_REGEX = 3,
+    /* Reserved/unreachable today: declared for ABI stability but no current
+     * core path emits it (invalid input JSON reports 1, malformed config 2,
+     * mask_json without a structured config reports 5). Do not repurpose
+     * casually — bump the ABI major version instead if the meaning changes. */
     KYLINMASK_ERR_JSON = 4,
     KYLINMASK_ERR_UNSUPPORTED = 5,
     KYLINMASK_ERR_INTERNAL = 6,
