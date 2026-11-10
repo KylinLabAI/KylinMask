@@ -55,6 +55,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -823,11 +824,23 @@ def cmd_package(args):
     `kylinmask-<version>-<platform>.tar.gz` in build/dist/.
 
     ScriptContract §2.4 requires `build` to run first; package never compiles.
+
+    In-package layout is the publish contract (kylin-sdk-architecture.md §5):
+    a platform-addressed `lib/<os>-<arch>/` (NEVER flat `lib/`), `include/`,
+    `LICENSE`, `README.md` and a `<product>.json` manifest listing every file
+    with its sha256 — and NO outer wrapper directory after extraction.
     """
     plat = args.platform or native_platform()
     if not args.allow_cross:
         check_platform(plat)
     version = args.version or f"v{read_version()}"
+    # Same normalization as build.py resolve_version: the official tag
+    # `kylinmask-v<version>` is accepted and reduced to the asset version token,
+    # so a direct engine call can never mint a double-prefixed asset name.
+    if version.startswith(f"{PRODUCT}-v"):
+        version = version[len(PRODUCT) + 1:]
+    if not version.startswith("v"):
+        version = f"v{version}"
     staged = stage_dir_for(plat)
     if not (staged / "include" / "kylinmask.h").is_file():
         sys.exit(f"error: header not staged: {staged / 'include' / 'kylinmask.h'} — "
@@ -847,10 +860,39 @@ def cmd_package(args):
     if getattr(args, "dry_run", False):
         print(f"==> [dry-run] would package {tgz.name} (in {OUT_DIR})")
         return
-    with tarfile.open(tgz, "w:gz") as tf:
-        tf.add(staged / "lib", arcname="lib")
-        tf.add(staged / "include", arcname="include")
-    print(f"==> packaged {tgz.name} (in {OUT_DIR})")
+    import hashlib
+    import json
+    with tempfile.TemporaryDirectory() as tmp:
+        # Stage the CONTRACT layout in a scratch payload, then tar it at the
+        # archive root (no outer directory). lib/ is re-addressed per platform;
+        # include/ stays at the root; LICENSE + README.md ride along; the
+        # product manifest lists every other file with its sha256.
+        payload = Path(tmp) / "payload"
+        (payload / "lib" / plat).mkdir(parents=True)
+        shutil.copytree(lib_dir, payload / "lib" / plat, dirs_exist_ok=True)
+        shutil.copytree(staged / "include", payload / "include")
+        for root_file in ("LICENSE", "README.md"):
+            src = REPO_ROOT / root_file
+            if src.is_file():
+                shutil.copy2(src, payload / root_file)
+        entries = sorted(p for p in payload.rglob("*") if p.is_file())
+        manifest = {
+            "product": PRODUCT,
+            "version": version,
+            "platforms": [plat],
+            "files": [
+                {"path": str(p.relative_to(payload)),
+                 "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
+                for p in entries
+            ],
+        }
+        (payload / f"{PRODUCT}.json").write_text(
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        with tarfile.open(tgz, "w:gz") as tf:
+            for entry in sorted(payload.iterdir()):
+                tf.add(entry, arcname=entry.name)
+    print(f"==> packaged {tgz.name} (in {OUT_DIR}) "
+          f"[lib/{plat}/ + include/ + LICENSE + README.md + {PRODUCT}.json]")
 
 
 def main():

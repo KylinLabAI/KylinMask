@@ -30,12 +30,14 @@ name: Release
 
 on:
   # Manual trigger ONLY — tag auto-trigger is disabled (app-ci-workflow-creator).
-  # The tag is checked out via `ref:` in the build jobs; create it first:
-  #   git tag -a vX.Y.Z -m 'release notes' && git push origin vX.Y.Z
+  # The tag is checked out via `ref:` in the build jobs; create it first (publish
+  # contract §13: the release tag is ANNOTATED and product-prefixed; a bare
+  # `vX.Y.Z` tag is forbidden and build.py publish refuses it):
+  #   git tag -a kylinmask-vX.Y.Z -m 'release notes' && git push origin kylinmask-vX.Y.Z
   workflow_dispatch:
     inputs:
       RELEASE_TAG:
-        description: 'Official release tag to build & publish, e.g. v1.2.0 (v*-rc* is rejected here)'
+        description: 'Official release tag to build & publish, e.g. kylinmask-v1.2.0 (v*-rc* is rejected here)'
         required: true
         type: string
 
@@ -51,17 +53,17 @@ env:
 jobs:
   # ─── Guard: skip expensive builds when RELEASE_TAG is not an official tag ───────────────────────────────
   no-tag-info:
-    if: ${{ !startsWith(github.event.inputs.RELEASE_TAG, 'v') || contains(github.event.inputs.RELEASE_TAG, '-rc') }}
+    if: ${{ !startsWith(github.event.inputs.RELEASE_TAG, 'kylinmask-v') || contains(github.event.inputs.RELEASE_TAG, '-rc') }}
     runs-on: ubuntu-latest
     steps:
       - name: Skipped — RELEASE_TAG is not an official tag
         run: |
-          echo "::warning::RELEASE_TAG '${{ github.event.inputs.RELEASE_TAG }}' is not an official tag (expected vX.Y.Z without -rcN) — build/publish skipped."
+          echo "::warning::RELEASE_TAG '${{ github.event.inputs.RELEASE_TAG }}' is not an official tag (expected kylinmask-vX.Y.Z without -rcN) — build/publish skipped."
           echo ""
-          echo "To cut a release:"
+          echo "To cut a release (publish contract §13: annotated, product-prefixed tag):"
           echo "  1. Bump [workspace.package] version in Cargo.toml."
-          echo "  2. git tag -a v1.2.0 -m 'Release notes here'"
-          echo "  3. git push origin v1.2.0"
+          echo "  2. git tag -a kylinmask-v1.2.0 -m 'Release notes here'"
+          echo "  3. git push origin kylinmask-v1.2.0"
 
   # ─── Version gate ─────────────────────────────────────────────────────────
   verify-version:
@@ -69,7 +71,7 @@ jobs:
     # `workflow_dispatch` on an existing `-rc` tag (or a re-run) would otherwise
     # walk the whole OFFICIAL path — KylinMask-SDK release + Gitee mirror — with a
     # pre-release version. Pre-releases belong to the KylinArtifacts-only ci track.
-    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'kylinmask-v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -77,7 +79,9 @@ jobs:
           ref: ${{ github.event.inputs.RELEASE_TAG }}
       - name: Cargo.toml version must match the tag
         run: |
-          TAG_VERSION="${RELEASE_TAG#v}"
+          TAG_VERSION="${RELEASE_TAG#kylinmask-}"
+          TAG_VERSION="${TAG_VERSION#v}"           # legacy bare tag v1.2.0-rc1 -> 1.2.0-rc1
+          TAG_VERSION="${TAG_VERSION%%-*}"
           CARGO_VERSION=$(python3 -c "
           import re
           text = open('Cargo.toml', encoding='utf-8').read().split('[workspace.package]', 1)[1]
@@ -101,7 +105,7 @@ jobs:
   # is committed to the repo to carry state.
   nightly-gate:
     name: Nightly gate (2 consecutive green)
-    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'kylinmask-v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: verify-version
     runs-on: ubuntu-latest
     env:
@@ -144,7 +148,7 @@ jobs:
   # SDK itself.
   build-libs:
     name: Build native (${{ matrix.host }})
-    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'kylinmask-v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: verify-version
     runs-on: ${{ matrix.os }}
     strategy:
@@ -317,7 +321,7 @@ jobs:
   # user gets one package per language that works everywhere.
   package-bindings:
     name: Package language bindings (any)
-    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'kylinmask-v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: build-libs
     runs-on: ubuntu-latest
     env:
@@ -343,7 +347,7 @@ jobs:
       - name: Package language bindings (kylinmask-<tag>-<language>-any)
         run: |
           python3 scripts/package_bindings.py --version "$TAG" --allow-cross --strict \
-            --lang python --lang dart --lang node --lang js-lite --lang java --lang kotlin --lang go
+            --lang python --lang rust --lang dart --lang node --lang js-lite --lang java --lang kotlin --lang go
       - name: Debug list artifacts
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
@@ -358,7 +362,7 @@ jobs:
   # ─── Phase 2b: package swift-any on macOS (XCFramework needs xcodebuild) ───
   package-apple:
     name: Package Swift (apple)
-    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'kylinmask-v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: build-libs
     runs-on: macos-latest
     env:
@@ -391,7 +395,7 @@ jobs:
   # ─── Destination 1: KylinArtifacts (Kylin internal) ───────────────────────
   publish-kylinartifacts:
     name: Publish to KylinArtifacts
-    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'kylinmask-v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: [build-libs, package-bindings, package-apple, nightly-gate]
     runs-on: ubuntu-latest
     env:
@@ -464,7 +468,7 @@ jobs:
   # ─── Destination 2: KylinMask-SDK Releases (external) ─────────────────────
   publish-sdk-repo:
     name: Release on KylinMask-SDK
-    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'kylinmask-v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: [build-libs, package-bindings, package-apple, nightly-gate]
     runs-on: ubuntu-latest
     env:
@@ -533,7 +537,7 @@ jobs:
   # ─── Mirror the SDK release to Gitee ──────────────────────────────────────
   mirror-gitee:
     name: Mirror to Gitee (KylinMask-SDK)
-    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'kylinmask-v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: publish-sdk-repo
     runs-on: ubuntu-latest
     env:
@@ -691,7 +695,7 @@ jobs:
   # provisioning against the published .so.
   store-mode:
     name: Store-mode verification (${{ matrix.platform }})
-    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'kylinmask-v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: [publish-kylinartifacts, publish-sdk-repo]
     runs-on: ${{ matrix.os }}
     strategy:
@@ -775,13 +779,13 @@ jobs:
         # runs), so the nightly profile and the matrix report are explicit CLI
         # arguments. This is the official-release smoke stage: the SAME
         # commands the rc track runs, with only the version pin pointed at the
-        # official asset (§7.1 cadence stage 4). TODO-003 rewires this direct
-        # helper call behind the sanctioned build entry once the store-mode
-        # subcommand exists.
+        # official asset (§7.1 cadence stage 4). The store is keyed by the
+        # v-prefixed VERSION token, not the full product-prefixed tag.
         shell: bash
         run: |
+          VERSION="${TAG#kylinmask-}"
           python3 scripts/e2e.py --lang ${{ matrix.lang }} \
-            --platform ${{ matrix.platform }} --store "$TAG" --nightly \
+            --platform ${{ matrix.platform }} --store "$VERSION" --nightly \
             --report "build/e2e/matrix-store-${{ matrix.platform }}.json" --strict
       - name: Publish store-mode E2E matrix report
         if: always()
@@ -798,7 +802,7 @@ jobs:
   # resolves from the store.
   store-mode-ohos:
     name: Store-mode verification (ohos-arm64, self-hosted device)
-    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc') && vars.OHOS_DEVICE_HOST != ''
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'kylinmask-v') && !contains(github.event.inputs.RELEASE_TAG, '-rc') && vars.OHOS_DEVICE_HOST != ''
     needs: [publish-kylinartifacts, publish-sdk-repo]
     runs-on: [self-hosted, "${{ vars.OHOS_DEVICE_HOST }}"]
     env:
@@ -834,11 +838,13 @@ jobs:
       - name: Store-mode E2E against the published package (script-owned)
         # Explicit --nightly/--report CLI arguments on e2e.py itself. This
         # direct helper call is TODO-003's to rewire behind the sanctioned
-        # build entry once the store-mode subcommand exists.
+        # build entry once the store-mode subcommand exists. The store is
+        # keyed by the v-prefixed VERSION token, not the full tag.
         shell: bash
         run: |
+          VERSION="${TAG#kylinmask-}"
           python3 scripts/e2e.py --lang arkts --platform ohos-arm64 \
-            --store "$TAG" --nightly \
+            --store "$VERSION" --nightly \
             --report "build/e2e/matrix-store-ohos-arm64.json" --strict
       - name: Publish store-mode E2E matrix report
         if: always()

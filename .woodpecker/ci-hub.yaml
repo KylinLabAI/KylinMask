@@ -57,6 +57,14 @@ steps:
         from_secret: GITEE_RELEASE_TOKEN
     commands:
       - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # Publish contract §13: tags are `<product>-v<version>`; the scripts'
+      # asset version token stays v-prefixed — strip the product prefix once,
+      # here (a bare `v*` manual input passes through unchanged).
+      - export VERSION="${TAG#kylinmask-}"
+      # The hub's default clone does not fetch tags; the release-note source
+      # (annotated `kylinmask-v<version>` tag) and rc-track tag warnings need
+      # the tag object locally. Best-effort — a missing tag is a warning here.
+      - git fetch --depth 1 origin "refs/tags/$TAG" || echo "  (tag $${TAG} not on origin — rc publish continues without the tag note)"
       # Gitee git access, supplied through git's env-config so nothing is written to disk
       # and no token reaches a command line; child git processes (kyart's own clone/push)
       # inherit it. `$${GITEE_RELEASE_TOKEN}` is escaped so the parse layer leaves it for
@@ -133,7 +141,7 @@ steps:
       # consolidated compiler-free -any bundles (each embeds every platform's core lib; see
       # the Rule 0 note). The JVM bundles are assembled HERE from the jars the builders
       # compiled — the hub itself never runs Gradle/JDK (Engine §3.1).
-      - python3 scripts/package_bindings.py --version "$TAG" --strict --lang python --lang dart --lang node --lang go --lang java --lang kotlin
+      - python3 scripts/package_bindings.py --version "$VERSION" --strict --lang python --lang rust --lang dart --lang node --lang go --lang java --lang kotlin
       - ls -l build/dist/
       # drop the transport inputs (the builder-compiled JVM jars + the node package tree):
       # they are NOT assets — each -any bundle already embeds the jar — and `publish` reads
@@ -154,4 +162,4 @@ steps:
       # minted the release against a branch tip.
       # thin caller: the script owns publish + release-type (derived from -rcN);
       # the caller NEVER passes --release-type (Engine §4.4 / PackageConfig §8).
-      - python3 "$SCRIPT" publish --version "$TAG" --strict
+      - python3 "$SCRIPT" publish --version "$VERSION" --strict
