@@ -1,0 +1,41 @@
+{
+  "schema_version": "2.0.0",
+  "locked_at": "2026-11-10T07:17:20Z",
+  "dependencies": [
+    {
+      "product": "kylinmask",
+      "version": "v0.1.0-rc4",
+      "platform": "auto",
+      "link": "vendor/kylinmask",
+      "link_mode": "softlink",
+      "store_entry": "store/kylinmask/v0.1.0-rc4",
+      "languages": [
+        "ts",
+        "python",
+        "go",
+        "java",
+        "kotlin",
+        "dart",
+        "swift",
+        "wasm"
+      ],
+      "direct": true,
+      "platforms": {
+        "darwin-x64": {
+          "sha256": "eeacf06e06f74df752853e600f4fd107ba2b2fb1acdba54e415a122eada61c2b",
+          "slots": [
+            "darwin-x64",
+            "ts-any",
+            "python-any",
+            "go-any",
+            "java-any",
+            "kotlin-any",
+            "dart-any",
+            "swift-any",
+            "wasm-any"
+          ]
+        }
+      }
+    }
+  ]
+}

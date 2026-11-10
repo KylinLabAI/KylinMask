@@ -1,0 +1,8 @@
+{
+  "modelVersion": "6.0.0",
+  "description": "Consumer E2E sample app — KylinMask on ohos-arm64 via ArkTS (cell P6)",
+  "dependencies": {},
+  "devDependencies": {
+    "@ohos/hypium": "1.0.19"
+  }
+}

@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>sampleMacWasmTest</title>
+  <!-- The published binding (lib/engine.js) imports 'node:fs' for its
+       Node-only dev branch; in a raw browser load that specifier needs an
+       import-map shim (it throws if ever called — the browser branch of the
+       binding never touches it). -->
+  <script type="importmap">
+    { "imports": { "node:fs": "/page/shims/node_fs.mjs" } }
+  </script>
+</head>
+<body>
+  <script type="module" src="app.mjs"></script>
+</body>
+</html>

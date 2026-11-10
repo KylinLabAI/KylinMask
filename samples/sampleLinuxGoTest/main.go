@@ -2,7 +2,7 @@
 //
 // Every case goes through the published cgo binding (wrappers/go/kylinmask)
 // into the C-ABI core. No masking logic lives here. One NDJSON record per case;
-// scripts/e2e.py diffs it against test/e2e/cases.json.
+// scripts/e2e.py diffs it against test/integration/e2e/cases.json.
 //
 // The stage prefix reaches cgo through CGO_CFLAGS/CGO_LDFLAGS (scripts/local.py),
 // and libkylinmask.so resolves at run time through LD_LIBRARY_PATH.

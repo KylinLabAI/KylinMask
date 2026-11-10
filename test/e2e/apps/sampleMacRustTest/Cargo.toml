@@ -1,0 +1,10 @@
+[package]
+name = "sample-mac-rust-test"
+version = "0.1.0"
+edition = "2021"
+publish = false
+build = "build.rs"
+
+# Standalone consumer crate — must not join the repo's cargo workspace.
+[workspace]
+

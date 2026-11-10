@@ -1,0 +1,19 @@
+{
+  "case_set": "v1",
+  "abi_major": 2,
+  "default": {
+    "results": [
+      {"case_id": "C01", "ok": true, "error_code": 0, "value": "kylinmask/0.1.0"},
+      {"case_id": "C02", "ok": true, "error_code": 0, "value": "联系 138****5678 或 139****1111"},
+      {"case_id": "C03", "ok": true, "error_code": 0, "value": "电话 138****5678・邮箱 a****@c.com café ☕"},
+      {"case_id": "C04", "ok": true, "error_code": 0, "value": "138****5678\u001f\u001fa\u001fxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001f联系 139****1111"},
+      {"case_id": "C05", "ok": true, "error_code": 5, "value": "5"},
+      {"case_id": "C06", "ok": true, "error_code": 0, "value": "100"}
+    ]
+  },
+  "negative": {
+    "results": [
+      {"case_id": "C08", "ok": true, "error_code": 0, "value": "load_failed"}
+    ]
+  }
+}

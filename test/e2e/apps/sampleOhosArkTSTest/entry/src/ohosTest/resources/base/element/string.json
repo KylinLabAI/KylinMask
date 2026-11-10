@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_test_desc",
+      "value": "KylinMask consumer E2E test module"
+    },
+    {
+      "name": "TestAbility_desc",
+      "value": "KylinMask consumer E2E test runner"
+    },
+    {
+      "name": "TestAbility_label",
+      "value": "KylinMask E2E Test"
+    }
+  ]
+}

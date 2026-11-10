@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "Consumer E2E entry module — drives the C01–C06 case set over the published ArkTS slot",
+  "main": "",
+  "author": "kylinlab",
+  "license": "LicenseRef-Proprietary",
+  "dependencies": {
+    "@kylinlab/kylinmask": "file:../../../vendor/kylinmask/arkts"
+  }
+}
