@@ -18,7 +18,8 @@ wrappers/swift/
 
 `Sources/CKylinMask/include/kylinmask.h` is a **byte-identical copy** of
 `core/include/kylinmask.h` (SPM cannot reference files outside the package
-root). CI verifies this with `cmp` — if the core header changes, re-copy it.
+root). `scripts/local.py` auto-syncs it (`sync_swift_header` — byte-compared,
+copied on drift); re-copy manually only outside local.py.
 
 ## Build & test
 
@@ -26,18 +27,31 @@ Build the native library first, then make it discoverable for the linker:
 
 ```bash
 python3 scripts/build.py build                                  # repo root
-export LIBRARY_PATH="$PWD/build/<platform>/release/stage/lib"   # ld finds libkylinmask.dylib/.so
+export LIBRARY_PATH="$PWD/build/<platform>/release/stage/lib"   # macOS: ld finds libkylinmask.dylib
 
 cd wrappers/swift
 swift test
 ```
 
+## Linking model (per platform)
+
+The module map carries **no** `link "kylinmask"` autolink. The library link is
+declared on the `KylinMask` target instead (Package.swift `linkerSettings`):
+
+- **macOS** — `.linkedLibrary("kylinmask", .when(platforms: [.macOS]))`: the
+  dynamic link exactly as before; point `LIBRARY_PATH` at the staged
+  `libkylinmask.dylib` (commands above).
+- **iOS (and every other platform)** — no dynamic link is declared. iOS has no
+  embeddable dylib: the app supplies the C symbols from the **static**
+  `KylinMask.xcframework` (Xcode *Link Binary With Libraries* or the app's own
+  SPM binary target), and SwiftPM resolves no library at all.
+
 ## iOS
 
-iOS has no embeddable dylib: the published `ios-arm64` slice is a
-**`KylinMask.xcframework`** built from the device (`aarch64-apple-ios`) and
-simulator (`aarch64-apple-ios-sim`, `x86_64-apple-ios`) static archives,
-produced by `scripts/local.py package --platform ios-arm64` on a macOS builder:
+The published `ios-arm64` slice is a **`KylinMask.xcframework`** built from the
+device (`aarch64-apple-ios`) and simulator (`aarch64-apple-ios-sim`,
+`x86_64-apple-ios`) static archives, produced by
+`scripts/local.py package --platform ios-arm64` on a macOS builder:
 
 ```bash
 python3 scripts/build.py build --platform ios-arm64 ios-sim-arm64 ios-sim-x64
@@ -45,10 +59,12 @@ python3 scripts/build.py package --platform ios-arm64
 # -> build/ios-arm64/release/stage/lib/KylinMask.xcframework
 ```
 
-An app (or Xcode project) adds that XCFramework to *Link Binary With Libraries*
-and links the Swift wrapper sources; the modulemap's `link "kylinmask"` finds
-the archive in the selected slice. See `samples/sampleIosSwiftTest` for the
-complete app + XCTest wiring.
+An app (or Xcode project) adds that XCFramework to *Link Binary With
+Libraries* and compiles the Swift wrapper sources — since the package declares
+no dynamic link for iOS, the static archive in the selected device/simulator
+slice provides the `kylinmask_*` symbols. See `samples/sampleIosSwiftTest`
+for the complete app + XCTest wiring (it consumes the packaged XCFramework
+directly, with no staged dynamic library).
 
 ## Quick start
 
