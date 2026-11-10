@@ -29,7 +29,7 @@ device/emulator:
 python scripts/build.py build --platform ohos-arm64 --lang rust --allow-cross
 python scripts/build.py build --platform ohos-arm64 --lang arkts --allow-cross
 python scripts/build.py test  --platform ohos-arm64 --lang arkts --strict
-# nightly: KYLINMASK_E2E_ARGS="--nightly" python scripts/build.py test ...
+# nightly: python scripts/build.py test ... --e2e-args="--nightly" ...
 ```
 
 The runner copies the staged bridge into `entry/libs/arm64-v8a/` and the

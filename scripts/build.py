@@ -519,6 +519,17 @@ ENGINE = REPO_ROOT / "scripts" / "local.py"
 # write straight into build/dist/ (OutputFolder §6.1), so there is no copy step.
 OUT_DIR = DIST_ROOT
 
+# Consumer E2E suite (test/e2e/ — TODO-009), driven through the sanctioned
+# `--e2e` option of the `build` / `test` subcommands (design doc
+# sdk-e2e-sample-app-matrix.md §7.1). run.py + compare.py are INTERNAL helpers
+# of this script: CI YAML and developer docs only ever call scripts/build.py.
+E2E_SUITE = REPO_ROOT / "test" / "e2e"
+E2E_RUNNER = E2E_SUITE / "scripts" / "run.py"
+E2E_COMPARER = E2E_SUITE / "scripts" / "compare.py"
+E2E_DECL = E2E_SUITE / "kylinartifacts.json"
+E2E_OUT_RESULTS = BUILD_ROOT / "e2e" / "results"
+E2E_CHANGESET_GATE = REPO_ROOT / "scripts" / "check_e2e_changeset.py"
+
 
 def assert_engine_config(config):
     """The engine implements ONE config; any other value would silently mislabel output."""
@@ -528,13 +539,15 @@ def assert_engine_config(config):
              "(OutputFolder §3.3)" % (config, config))
 
 
-def run_step(langs, phase, platform_slug=None, allow_cross=False):
+def run_step(langs, phase, platform_slug=None, allow_cross=False, e2e_args=""):
     """Run one build/test phase through the repository's shared engine.
 
     All masking compute lives in core/; every wrapper is thin glue, so the
     per-language toolchain calls already implemented by local.py are reused
     rather than re-authored here. Build receives the validated target platform;
-    test intentionally exercises the host artifacts.
+    test intentionally exercises the host artifacts. `e2e_args` carries the
+    `test --e2e-args` profile extras to the engine's sample-smoke path (the
+    sanctioned channel — never an env var).
     """
     for lang in langs:
         if lang not in LANGS:
@@ -546,6 +559,8 @@ def run_step(langs, phase, platform_slug=None, allow_cross=False):
         cmd += ["--platform", platform_slug]
         if allow_cross:
             cmd.append("--allow-cross")
+    if phase == "test" and e2e_args:
+        cmd += ["--e2e-args", e2e_args]
     run(cmd, cwd=REPO_ROOT)
 
 
@@ -637,6 +652,8 @@ def target_platforms(args, allow_explicit_any=False, for_build=False):
 
 def cmd_build(args):
     """ScriptContract §2.1: by default build only the host platform; artifacts land in build/<p>/<c>/."""
+    if getattr(args, "e2e", False):
+        return cmd_build_e2e(args)
     assert_engine_config(args.config)
     langs = select_langs(args.lang, args.strict)
     platforms = target_platforms(args, for_build=True)
@@ -695,25 +712,140 @@ def cmd_build(args):
 MOBILE_PLATFORMS = ("ios-arm64", "android-arm64", "ohos-arm64")
 
 
-def run_mobile_e2e(plat, langs, strict):
+def run_mobile_e2e(plat, langs, strict, extra_args=""):
     """Drive an on-device/emulator E2E suite through `scripts/e2e.py`.
 
     Host wrapper tests are meaningless for a mobile slug (the wrapper binary
     must run on the target), so `test --platform <mobile>` dispatches straight
     to the sample's own instrumented test suite instead of `local.py test`.
+    Profile extras come from the `test --e2e-args` option (the sanctioned
+    replacement of the removed KYLINMASK_E2E_ARGS env side channel).
     """
     runner = REPO_ROOT / "scripts" / "e2e.py"
     cmd = [sys.executable, str(runner), "--platform", plat]
     for lang in langs:
         cmd += ["--lang", lang]
-    cmd += shlex.split(os.environ.get("KYLINMASK_E2E_ARGS", ""))
+    cmd += shlex.split(extra_args or "")
     if strict:
         cmd.append("--strict")
     return run(cmd, cwd=REPO_ROOT)
 
 
+# ── Consumer E2E suite (design doc sdk-e2e-sample-app-matrix.md §7.1) ─────────
+def e2e_pin():
+    """The committed E2E SDK pin (test/e2e/kylinartifacts.json): the single
+    authoritative version for the `--e2e` stages. Auto-latest is forbidden —
+    `kyart install --frozen` from the committed lock is the only restore path
+    (§7.1), so the declared version IS the contract."""
+    try:
+        data = json.loads(E2E_DECL.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        fail("cannot read %s — the consumer E2E suite declaration is missing or "
+             "invalid" % E2E_DECL)
+    deps = data.get("dependencies", []) if isinstance(data, dict) else []
+    versions = sorted({str(d.get("version", "")).strip()
+                       for d in deps if isinstance(d, dict)} - {""})
+    if not versions:
+        fail("no dependency version declared in %s — the consumer E2E suite "
+             "must pin exactly one SDK version" % E2E_DECL)
+    if len(versions) > 1:
+        fail("%s declares several SDK versions (%s) — the E2E suite consumes "
+             "ONE version" % (E2E_DECL, ", ".join(versions)))
+    return versions[0]
+
+
+def e2e_check_pin(version):
+    """`--version` must agree with the committed pin: the lock is authoritative
+    and a candidate pin update lands in the SAME change set as the version bump
+    (the same-change-set rule)."""
+    pin = e2e_pin()
+    if version and version != pin:
+        fail("--version %s does not match the committed E2E pin %s declared in "
+             "%s. The committed lock is authoritative (auto-latest is "
+             "forbidden): update the pin in the SAME change set as the version "
+             "bump, or omit --version to run against the committed pin"
+             % (version, pin, E2E_DECL))
+    return pin
+
+
+def e2e_selection(args):
+    """Map the standard parameters onto run.py's cell selection (§7.1).
+
+    `--app` names cells directly; `--platform` selects every app whose cell
+    lists the slug (validated against the full slug set only — the HOST matrix
+    does not apply to a declarative selection, run.py decides what the current
+    host can actually run); `--lang` selects by language token. No selector at
+    all = the full 11-app matrix (run.py's `--all`).
+    """
+    cmd = [sys.executable, str(E2E_RUNNER)]
+    apps = getattr(args, "app", None)
+    if apps:
+        for app in apps:
+            cmd += ["--app", app]
+    elif args.platform not in (None, "", "auto"):
+        for slug in [s.strip() for s in args.platform.split(",") if s.strip()]:
+            if slug not in PLATFORM_SLUGS:
+                fail("unknown --platform '%s' (full slug set: OutputFolder §3.1)" % slug)
+            cmd += ["--platform", slug]
+    elif args.lang not in (None, "", "all"):
+        for lang in [item.strip() for item in args.lang.split(",") if item.strip()]:
+            cmd += ["--lang", lang]
+    else:
+        cmd.append("--all")
+    return cmd
+
+
+def cmd_build_e2e(args):
+    """`build --e2e` (§7.1): restore each selected e2e app's ecosystem deps and
+    compile the sample apps — it never runs them. The SDK bytes come from the
+    committed lock (`kyart install --frozen` inside run.py), so the repo's own
+    version chain is not consulted; a `--version` that contradicts the
+    committed pin is refused."""
+    pin = e2e_check_pin(args.version)
+    cmd = e2e_selection(args) + ["--build-only"]
+    if args.strict:
+        cmd.append("--strict")
+    log("build %s e2e apps (pin %s)" % (PRODUCT, pin))
+    return run(cmd, cwd=REPO_ROOT)
+
+
+def cmd_test_e2e(args):
+    """`test --e2e` (§7.1): build + run the selected consumer apps against the
+    PUBLISHED SDK bytes restored from the committed lock, then run the
+    byte-identical compare gate. The sanctioned online exception to the
+    offline `test` gate — it runs as its own CI stage after a candidate
+    publish, never folded into `test --lang all`."""
+    pin = e2e_check_pin(args.version or "")
+    # This stage owns the results directory: a stale payload from an earlier
+    # run must never satisfy the compare gate.
+    if DRY_RUN:
+        log("  [dry-run] would clear " + str(E2E_OUT_RESULTS))
+    elif E2E_OUT_RESULTS.is_dir():
+        shutil.rmtree(str(E2E_OUT_RESULTS))
+    cmd = e2e_selection(args)
+    if args.strict:
+        cmd.append("--strict")
+    log("test %s e2e apps (pin %s%s)"
+        % (PRODUCT, pin, ", strict" if args.strict else ""))
+    rc = run(cmd, cwd=REPO_ROOT)
+    if rc != 0:
+        return rc
+    log("==> compare gate (byte-identical conformance)")
+    return run([sys.executable, str(E2E_COMPARER),
+                "--results", str(E2E_OUT_RESULTS)], cwd=REPO_ROOT)
+
+
 def cmd_test(args):
     """ScriptContract §2.2: per-language smoke + cross-language conformance (mandatory CI gate)."""
+    # The same-change-set gate (option of the `test` subcommand so CI only ever
+    # calls this script): API / case-set / golden touches must land together
+    # with their app + case updates in one diff.
+    gate_base = getattr(args, "e2e_changeset_gate", "")
+    if gate_base:
+        return run([sys.executable, str(E2E_CHANGESET_GATE), "--base", gate_base],
+                   cwd=REPO_ROOT)
+    if getattr(args, "e2e", False):
+        return cmd_test_e2e(args)
     assert_engine_config(args.config)
     langs = select_langs(args.lang, args.strict)
     # Validate `--platform` through the SAME validator `build`/`package` use, so an
@@ -732,13 +864,14 @@ def cmd_test(args):
         for plat in mobile:
             for lang in langs:
                 log("test %s %s (%s): instrumented suite" % (PRODUCT, plat, lang))
-                run_mobile_e2e(plat, [lang], args.strict)
+                run_mobile_e2e(plat, [lang], args.strict,
+                               getattr(args, "e2e_args", ""))
         return 0
     ensure_layout(host, args.config)
     log("test %s on %s (%s; --platform resolved to %s)"
         % (PRODUCT, host, args.config, ", ".join(platforms)))
     if langs:
-        run_step(langs, "test")
+        run_step(langs, "test", e2e_args=getattr(args, "e2e_args", ""))
     return 0
 
 
@@ -1131,8 +1264,30 @@ def main():
 
     p_build = subparsers.add_parser("build", help="build core + wrapper (ScriptContract §2.1)")
     add_common(p_build)
+    # E2E option of the EXISTING subcommands (§7.1) — never a new top-level
+    # flag, a second entry point or an env side channel.
+    p_build.add_argument("--e2e", action="store_true",
+                         help="restore the consumer e2e apps' deps and compile them "
+                              "(never run; design doc sdk-e2e-sample-app-matrix.md §7.1)")
+    p_build.add_argument("--app", action="append", metavar="NAME",
+                         help="e2e cell to select (repeatable); default with --e2e: all apps")
     p_test = subparsers.add_parser("test", help="smoke + conformance (ScriptContract §2.2)")
     add_common(p_test)
+    p_test.add_argument("--e2e", action="store_true",
+                        help="build + run the consumer e2e apps, then the byte-identical "
+                             "compare gate (the sanctioned online exception to the "
+                             "offline test gate; §7.1)")
+    p_test.add_argument("--app", action="append", metavar="NAME",
+                        help="e2e cell to select (repeatable); default with --e2e: all apps")
+    p_test.add_argument("--e2e-args", default="", metavar="'<extras>'",
+                        help="profile extras for the integration-harness e2e runner, e.g. "
+                             '--e2e-args="--nightly --report build/e2e/matrix.json" (use the '
+                             'equals form — the extras start with a dash; sanctioned '
+                             "replacement of the removed KYLINMASK_E2E_ARGS env channel)")
+    p_test.add_argument("--e2e-changeset-gate", default="", metavar="BASE_REF",
+                        help="run the same-change-set gate against git ref BASE_REF instead of "
+                             "testing: API / case-set / golden touches must land together with "
+                             "their app + case updates in one diff")
     p_clean = subparsers.add_parser("clean", help="graded cleanup (ScriptContract §2.3)")
     p_clean.add_argument("level", nargs="?", default="default",
                          help="artifact | obj | cache | all (default: clears build/<p>/<c> and "

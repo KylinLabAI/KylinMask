@@ -82,7 +82,8 @@ steps:
       # P7: -rc runs are gate-grade, so they use the nightly profile (E2E-23/32/33
       # + the 100 MiB soak) and emit the language x platform matrix report. The
       # report lands under build\e2e (never build\dist, which is pushed to the hub).
-      - set "KYLINMASK_E2E_ARGS=--nightly --report build\e2e\matrix-windows-x64.json"
+      # The nightly profile extras ride along as the sanctioned `--e2e-args`
+      # option of `test` (no env side channel).
       # JVM cells (java/kotlin gradle test + native sample smoke — never WSL): enabled
       # the moment %DEVTOOLS% carries a Gradle launcher AND kotlinc. The install is
       # agent environment work (out of this workflow's scope); the pointer keeps the
@@ -110,7 +111,7 @@ steps:
       - if defined JVM_OFF echo jvm samples off - install gradle + kotlinc under %DEVTOOLS% (dev-tools policy) to enable java,kotlin
       - if not defined JVM_OFF set "PATH=%GRADLE_HOME%\bin;%KOTLINC_HOME%\bin;%PATH%"
       - if not defined JVM_OFF set "LANGS=%LANGS%,java,kotlin"
-      - python %SCRIPT% test --lang "%LANGS%" --version "%TAG%" --strict
+      - python %SCRIPT% test --lang "%LANGS%" --e2e-args="--nightly --report build\e2e\matrix-windows-x64.json" --version "%TAG%" --strict
       - python %SCRIPT% build --platform windows-x64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
       - python %SCRIPT% package --platform windows-x64 --version "%TAG%" --allow-cross --strict
       # OHOS (arm64) is cross-built on the windows agent (DevEco OHOS SDK; the
@@ -132,7 +133,7 @@ steps:
       # Build FIRST: the sample smoke inside `test` consumes the linux stage, so a
       # test-before-build order would make every sample row red under --strict.
       - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% build --platform linux-x64 --lang rust,cpp,python --version %TAG% --allow-cross --strict"
-      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; export KYLINMASK_E2E_ARGS='--nightly --report build/e2e/matrix-linux-x64.json'; python3 %SCRIPT% test --lang rust,cpp,python --version %TAG% --strict"
+      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% test --lang rust,cpp,python --e2e-args='--nightly --report build/e2e/matrix-linux-x64.json' --version %TAG% --strict"
       - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 %SCRIPT% package --platform linux-x64 --version %TAG% --allow-cross --strict"
       # NOTE: the JVM `assemble` (wrapper jar production for the hub-side `-any`
       # binding tarball) is still NOT run here — jars are platform-independent, so

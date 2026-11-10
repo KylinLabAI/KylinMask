@@ -89,9 +89,9 @@ steps:
       # smoke + conformance for every language this agent hosts. The -rc
       # candidate track is gate-grade: run the nightly profile (slow
       # concurrency + lifecycle cases) and emit the language x platform matrix
-      # report (the env var is the channel `build.py test` forwards to the E2E
-      # runner; the host is Apple Silicon, so the platform is darwin-arm64).
-      - KYLINMASK_E2E_ARGS="--nightly --report build/e2e/matrix-darwin-arm64.json" python3 "$SCRIPT" test --lang rust,cpp,python,go,swift,dart,node,js-lite,kotlin,java --version "$TAG" --strict
+      # report — the extras ride along as the sanctioned `--e2e-args` option
+      # of `test` (the host is Apple Silicon, so the platform is darwin-arm64).
+      - python3 "$SCRIPT" test --lang rust,cpp,python,go,swift,dart,node,js-lite,kotlin,java --e2e-args="--nightly --report build/e2e/matrix-darwin-arm64.json" --version "$TAG" --strict
       # Compile BOTH JVM wrappers (kotlin + java — each its own Gradle module) on THIS agent:
       # it is the only builder with Gradle (8.10.1) and a JDK. The jars are platform-independent,
       # so ONE builder host is enough (the skill's own rule) and they ride the bridge to the

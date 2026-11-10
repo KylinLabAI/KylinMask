@@ -31,7 +31,7 @@ test/e2e/
 ```
 
 `scripts/build.py test --e2e` is the single entry that drives `run.py` +
-`compare.py` (wired in TODO-010); CI YAML only ever calls `scripts/build.py`.
+`compare.py`; CI YAML only ever calls `scripts/build.py`.
 
 ## The 11-app matrix (6 platform-primary + 5 language-primary)
 

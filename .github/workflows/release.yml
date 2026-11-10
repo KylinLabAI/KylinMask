@@ -287,8 +287,8 @@ jobs:
             apple)   PLAT=darwin-arm64; LANGS=rust,cpp,python,node ;;
             windows) PLAT=windows-x64; LANGS=rust,python ;;
           esac
-          export KYLINMASK_E2E_ARGS="--nightly --report build/e2e/matrix-${PLAT}.json"
           python3 "$SCRIPT" test --platform "$PLAT" --lang "$LANGS" \
+            --e2e-args="--nightly --report build/e2e/matrix-${PLAT}.json" \
             --version "$TAG" --strict
       - name: Upload E2E matrix report
         if: always()
@@ -772,9 +772,12 @@ jobs:
           adb shell getprop ro.product.cpu.abi
       - name: Store-mode E2E against the published package (script-owned)
         # e2e.py is called directly here (compiler-less hosts / sample-only
-        # runs), so the nightly profile and the matrix report must be explicit
-        # CLI arguments — the KYLINMASK_E2E_ARGS env channel is only forwarded
-        # by `build.py test`.
+        # runs), so the nightly profile and the matrix report are explicit CLI
+        # arguments. This is the official-release smoke stage: the SAME
+        # commands the rc track runs, with only the version pin pointed at the
+        # official asset (§7.1 cadence stage 4). TODO-003 rewires this direct
+        # helper call behind the sanctioned build entry once the store-mode
+        # subcommand exists.
         shell: bash
         run: |
           python3 scripts/e2e.py --lang ${{ matrix.lang }} \
@@ -829,8 +832,9 @@ jobs:
           python3 "$SCRIPT" build --platform ohos-arm64 --lang arkts \
             --version "$TAG" --allow-cross --strict
       - name: Store-mode E2E against the published package (script-owned)
-        # Explicit --nightly/--report arguments: e2e.py does not read the
-        # KYLINMASK_E2E_ARGS env channel (that is `build.py test`'s forwarder).
+        # Explicit --nightly/--report CLI arguments on e2e.py itself. This
+        # direct helper call is TODO-003's to rewire behind the sanctioned
+        # build entry once the store-mode subcommand exists.
         shell: bash
         run: |
           python3 scripts/e2e.py --lang arkts --platform ohos-arm64 \

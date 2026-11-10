@@ -597,29 +597,28 @@ TEST = {
 }
 
 
-def sample_smoke(lang):
+def sample_smoke(lang, e2e_args=""):
     """App-level E2E: build + run the published-wrapper sample for `lang`.
 
     The sample is an out-of-tree consumer (samples/<platform>-<lang>), so it
     catches integration defects the in-tree wrapper tests cannot — see
-    scripts/e2e.py and test/e2e/cases.json.
+    scripts/e2e.py and test/integration/e2e/cases.json.
 
-    CI can widen the run without a second script call by exporting
-    KYLINMASK_E2E_ARGS (e.g. "--nightly --report build/dist/matrix.md").
+    Profile extras arrive as the `test --e2e-args` option (forwarded by
+    scripts/build.py run_step) — never an environment side channel.
     """
     runner = REPO_ROOT / "scripts" / "e2e.py"
     if not runner.is_file():
         return
-    extra = shlex.split(os.environ.get("KYLINMASK_E2E_ARGS", ""))
     print(f"\n=== sample smoke [{lang}] ===")
-    run([sys.executable, str(runner), "--lang", lang] + extra, env=lib_env())
+    run([sys.executable, str(runner), "--lang", lang] + shlex.split(e2e_args or ""),
+        env=lib_env())
 
 
 # ArkTS has no host sample: the only sample is the on-device OHOS suite, which
 # scripts/e2e.py drives through its mobile path. Running it here would just
 # report "no sample scheduled" for every case on a dev host.
-SAMPLE_TEST = {lang: (lambda l=lang: sample_smoke(l))
-               for lang in ALL_LANGS if lang != "arkts"}
+SAMPLE_LANGS = [lang for lang in ALL_LANGS if lang != "arkts"]
 
 
 # ── commands ──────────────────────────────────────────────────────────────────
@@ -677,8 +676,8 @@ def cmd_test(args):
     for l in langs:
         print(f"\n=== test [{l}] ===")
         TEST[l]()
-        if l in SAMPLE_TEST:
-            SAMPLE_TEST[l]()
+        if l in SAMPLE_LANGS:
+            sample_smoke(l, getattr(args, "e2e_args", ""))
     # Cross-language conformance (byte-identical golden fixtures) for the
     # languages with a per-case runner in test/tools (AGENTS.md "Quality Bar").
     # Suite-backed languages (cpp/java/kotlin/swift) enforce the same fixture
@@ -871,6 +870,9 @@ def main():
     pt = sub.add_parser("test", help="run per-language smoke + cross-language conformance")
     pt.add_argument("--lang", nargs="+", default=["all"],
                     help="subset of: " + " ".join(ALL_LANGS) + " (default: all)")
+    pt.add_argument("--e2e-args", default="",
+                    help="profile extras forwarded to the sample-smoke e2e runner "
+                         "(set by scripts/build.py test --e2e-args; never an env var)")
     pt.set_defaults(func=cmd_test)
 
     sub.add_parser("clean", help="wipe build/dist/ staging + wrapper build caches").set_defaults(func=cmd_clean)

@@ -27,7 +27,7 @@ On a host with Android SDK (platform 35, build-tools), Gradle 8.10+, and an
 ```bash
 python3 scripts/build.py build --platform android-arm64 --allow-cross
 python3 scripts/build.py test --platform android-arm64 --lang kotlin --strict
-# nightly: KYLINMASK_E2E_ARGS="--nightly" python3 scripts/build.py test ...
+# nightly: python3 scripts/build.py test ... --e2e-args="--nightly" ...
 ```
 
 The runner copies the staged `.so` into `app/src/main/jniLibs/arm64-v8a/` and

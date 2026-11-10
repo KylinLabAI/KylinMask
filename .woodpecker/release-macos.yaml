@@ -64,7 +64,7 @@ steps:
       # P7 release gate: nightly profile (E2E-23/32/33 + the 100 MiB soak) +
       # the matrix report. A red row fails this step, so no deliverable is staged
       # and the bridge push / hub publish is never reached.
-      - KYLINMASK_E2E_ARGS='--nightly --report build/e2e/matrix-darwin-arm64.json' python3 "$SCRIPT" test --lang rust,cpp,python,go,swift,dart,node,js-lite,kotlin,java --version "$TAG" --strict
+      - python3 "$SCRIPT" test --lang rust,cpp,python,go,swift,dart,node,js-lite,kotlin,java --e2e-args="--nightly --report build/e2e/matrix-darwin-arm64.json" --version "$TAG" --strict
       # compile BOTH JVM wrappers (kotlin + java — each its own Gradle module) on THIS agent:
       # it is the only builder that can. scripts/local.py resolves a wrapper through
       # wrappers/<module>/gradlew first and otherwise falls back to a `gradle` on PATH, and
