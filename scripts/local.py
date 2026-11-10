@@ -303,7 +303,7 @@ def test_cpp():
     compiler = "cl" if sys.platform.startswith("win") and shutil.which("cl") else "g++"
     if skip("cpp", compiler):
         return
-    test_cpp_src = REPO_ROOT / "wrappers" / "cpp" / "test.cpp"
+    test_cpp_src = REPO_ROOT / "test" / "integration" / "cpp" / "test.cpp"
     if test_cpp_src.is_file():
         test_bin = cpp_test_bin("kylinmask_cpp_test")
         _cpp_build(test_cpp_src, test_bin,
@@ -326,7 +326,7 @@ def test_python():
     if skip("python", sys.executable):
         return
     env = lib_env({"PYTHON_KYLINMASK_LIB": str(lib_path())})
-    run([sys.executable, "wrappers/python/test_kylinmask.py"], env=env)
+    run([sys.executable, "test/integration/python/test_kylinmask.py"], env=env)
 
 
 def build_go():
@@ -680,10 +680,13 @@ def cmd_test(args):
         if l in SAMPLE_TEST:
             SAMPLE_TEST[l]()
     # Cross-language conformance (byte-identical golden fixtures) for the
-    # languages that opt in (AGENTS.md "Quality Bar").
-    conformance = [l for l in langs if l in ("python", "node", "dart", "js-lite")]
+    # languages with a per-case runner in test/tools (AGENTS.md "Quality Bar").
+    # Suite-backed languages (cpp/java/kotlin/swift) enforce the same fixture
+    # set inside their own suites; arkts runs on an OHOS device via the e2e path.
+    conformance = [l for l in langs
+                   if l in ("python", "node", "dart", "js-lite", "go", "rust")]
     if conformance and have(sys.executable):
-        runner = REPO_ROOT / "test" / "runners" / "conformance.py"
+        runner = REPO_ROOT / "test" / "tools" / "conformance.py"
         if runner.is_file():
             print("\n=== cross-language conformance ===")
             env = lib_env({"PYTHON_KYLINMASK_LIB": str(lib_path()),

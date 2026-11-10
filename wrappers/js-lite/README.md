@@ -34,5 +34,5 @@ loggerEng.maskJson('{"token":"abc"}');               // '{"token":"***"}'
 cd wrappers/js-lite
 npm test                          # 先构建 wasm，再跑金标准一致性
 # 跨语言一致性（仓库根目录）：
-python test/runners/conformance.py --lang js-lite
+python test/tools/conformance.py --lang js-lite
 ```

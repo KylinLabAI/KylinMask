@@ -39,7 +39,7 @@ func TestMask(t *testing.T) {
 
 // TestMaskJSON — structured (key-based) masking via the logger-v1 profile.
 // Output keys are re-serialized in sorted order: byte-identical to the other
-// language SDKs (matches wrappers/python/test_kylinmask.py).
+// language SDKs (matches test/integration/python/test_kylinmask.py).
 func TestMaskJSON(t *testing.T) {
 	profile := filepath.Join("..", "..", "..", "configs", "profiles", "logger-v1.json")
 	data, err := os.ReadFile(profile)

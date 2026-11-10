@@ -12,3 +12,9 @@ name = "kylinmask"
 path = "src/lib.rs"
 
 [dependencies]
+
+# dev-only: the conformance example parses test/fixtures/cases.json for the
+# orchestrator (test/tools/conformance.py). Pinned to the version already in
+# the workspace lock (repo-root Cargo.lock).
+[dev-dependencies]
+serde_json = "1.0.151"

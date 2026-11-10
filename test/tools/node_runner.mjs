@@ -1,6 +1,6 @@
 // node_runner.mjs — conformance runner for the Node/TS wrapper (ESM).
 //
-// Usage: node test/runners/node_runner.mjs <path-to-cases.json>
+// Usage: node test/tools/node_runner.mjs <path-to-cases.json>
 // Prints a JSON array of per-case results (one per case, same order) on
 // stdout: string for mask/stream/json, array for batch, {total, rules} for
 // stats, "code=<N>" for error, or null when the wrapper surface cannot
