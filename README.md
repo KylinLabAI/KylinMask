@@ -47,7 +47,7 @@ KylinMask is a **high-performance, low-resource, high-throughput** general-purpo
 |------|---------|
 | `core/` | Rust masking kernel crate `kylinmask`: rule compilation, engine, streaming, FFI, config |
 | `wrappers/` | Thin multi-language wrappers: `cpp/` `python/` `node/` `go/` `java/` `swift/` `kotlin/` `dart/` `js-lite/` (pure glue, zero compute) |
-| `test/` | Centralized cross-language consistency tests: `fixtures/cases.json` golden standard + `runners/` per-language runners |
+| `test/` | Centralized cross-language consistency tests: `fixtures/cases.json` golden standard + `tools/` per-language runners |
 | `examples/` | Minimal runnable examples: `core_only_rust/` (Rust path dependency), `cpp_with_core/` (links prebuilt libs from `build/<platform>/<config>/stage/`) |
 | `configs/` | Default rule config `default.json` and samples |
 | `build/` | The only artifact root: `scripts/package.py` stages libs and headers to `build/<platform>/<config>/stage/{lib,include}`, and `package` writes delivery tarballs to `build/dist/` (not committed) |

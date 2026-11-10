@@ -47,8 +47,8 @@ canonical files, not copies. Do not skip this step.
 ## Quality Bar
 
 - `python3 scripts/build.py test` green (unit + integration + FFI + doctest).
-- Per-SDK smoke tests green: `python3 wrappers/python/test_kylinmask.py`, `go test ./wrappers/go/kylinmask`, `node wrappers/node/test/kylinmask.test.js` (after `npm run build`).
-- Cross-language conformance green: `python3 test/runners/conformance.py --lang python --lang node` (see `test/README.md`).
+- Per-SDK smoke tests green: `python3 test/integration/python/test_kylinmask.py`, `go test ./wrappers/go/kylinmask`, `node wrappers/node/test/kylinmask.test.js` (after `npm run build`).
+- Cross-language conformance green: `python3 test/tools/conformance.py --lang python --lang node` (see `test/README.md`).
 - `CARGO_TARGET_DIR=$PWD/build/<platform> cargo clippy` clean; `cargo fmt --check` passes.
 - No compute leaks into a wrapper; FFI output byte-identical across languages.
 
@@ -98,7 +98,7 @@ wrappers. Module ownership (see `core_module_design.md` for contracts):
 ## Skeleton Rules
 
 - **One compute layer.** All masking logic lives in `core/`. Wrappers are glue.
-- **Stable C-FFI.** The C ABI in `core/src/ffi.rs` is the contract; wrapper output must be byte-identical across languages for the same input — enforced by the centralized conformance suite in `test/` (`fixtures/cases.json` + `runners/`).
+- **Stable C-FFI.** The C ABI in `core/src/ffi.rs` is the contract; wrapper output must be byte-identical across languages for the same input — enforced by the centralized conformance suite in `test/` (`fixtures/cases.json` + `tools/`).
 - **No network, no telemetry.** The core never calls out; no PII leaves the process.
 - **No hardcoded secrets.** Config/keys are never embedded.
 - **Tests are a gate.** Every acceptance criterion has a test. `python3 scripts/build.py test` (unit + integration + FFI + doctest) and per-SDK smoke tests must be green.
@@ -146,11 +146,11 @@ python3 scripts/build.py build  # core + libkylinmask (.so/.dylib/.dll/.a/.rlib)
 python3 scripts/build.py test   # unit + integration + FFI + doctest
 CARGO_TARGET_DIR=$PWD/build/<platform> cargo run --release --example bench
 # Per-SDK smoke (see each wrappers/<lang>/README.md)
-python3 wrappers/python/test_kylinmask.py
+python3 test/integration/python/test_kylinmask.py
 go test ./wrappers/go/kylinmask
 node wrappers/node/test/kylinmask.test.js   # after npm run build
 # Cross-language conformance (byte-identical golden fixtures)
-python3 test/runners/conformance.py --lang python --lang node
+python3 test/tools/conformance.py --lang python --lang node
 # Build a target, then archive its stage/ into build/dist/kylinmask-<ver>-<os-arch>.tar.gz
 # (`package` only collects — build must run first, ScriptContract §2.4)
 python3 scripts/build.py build --platform <os-arch> --lang rust,cpp,python --allow-cross --strict

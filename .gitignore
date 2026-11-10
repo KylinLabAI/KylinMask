@@ -98,3 +98,5 @@ samples/sampleOhosArkTsTest/hvigor/hvigor-wrapper.js
 # Per-developer policy that narrows the build/package scope during development.
 # Copy configs/build.local.example.json to this path and edit for your machine.
 configs/build.local.json
+samples/sampleOhosArkTsTest/entry/src/main/resources/rawfile/fixtures/
+samples/sampleOhosArkTsTest/AppScope/resources/rawfile/fixtures/

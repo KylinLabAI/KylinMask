@@ -89,9 +89,9 @@ Notes:
 
 ```bash
 python3 scripts/build.py build
-python wrappers/python/test_kylinmask.py
+python test/integration/python/test_kylinmask.py
 # or: python scripts/local.py test --lang python
 ```
 
 `scripts/local.py test` also runs the cross-language conformance fixtures
-(`test/runners/conformance.py --lang python`).
+(`test/tools/conformance.py --lang python`).

@@ -1,6 +1,6 @@
 // jslite_runner.mjs — conformance runner for the KylinMask WASM LiteEngine.
 //
-// Usage: node test/runners/jslite_runner.mjs <path-to-cases.json>
+// Usage: node test/tools/jslite_runner.mjs <path-to-cases.json>
 // Prints a JSON array of per-case results (one per case, same order) on
 // stdout: string for mask/json, array for batch, or null when the wasm
 // surface cannot perform the case (the orchestrator prints the

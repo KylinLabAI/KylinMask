@@ -1138,6 +1138,11 @@ def run_ohos_arkts(args, manifest):
         for name in ("lite", "logger-v1"):
             shutil.copy2(REPO_ROOT / "configs" / "profiles" / f"{name}.json",
                          raw_dir / f"{name}.json")
+        # The on-device fixture conformance suite (ohosTest FixtureConformance)
+        # reads the same canonical case set the desktop conformance gate uses.
+        (raw_dir / "fixtures").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPO_ROOT / "test" / "fixtures" / "cases.json",
+                     raw_dir / "fixtures" / "cases.json")
 
     hvigor = ohos_tool("hvigorw")
     hdc = ohos_tool("hdc")

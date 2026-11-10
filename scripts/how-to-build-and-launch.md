@@ -55,8 +55,8 @@ The contract is **same input → byte-identical output** across the Rust core an
 Run the fixture orchestrator directly (it auto-finds `build/<platform>/release/libkylinmask.*`; set `KYLINMASK_LIB` only to override):
 
 ```bash
-python3 test/runners/conformance.py --lang python
-python3 test/runners/conformance.py --lang python --lang node
+python3 test/tools/conformance.py --lang python
+python3 test/tools/conformance.py --lang python --lang node
 ```
 
 The Node runner needs its addon built first (`cd wrappers/node && npm install && npm run build`). Swift/Go/Kotlin/C++/Dart run the fixture cases inside their own test suites (`scripts/build.py test` drives them).

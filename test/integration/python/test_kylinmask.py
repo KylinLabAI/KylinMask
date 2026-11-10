@@ -1,7 +1,11 @@
 import sys
 import os
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# The wrapper package lives at <repo>/wrappers/python/kylinmask; this test is a
+# standalone script under test/integration/python/, so add the wrapper's parent
+# dir (three levels up from here) to sys.path.
+sys.path.insert(0, os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "wrappers", "python"))
 
 from kylinmask import Engine, version, default_config
 
@@ -38,7 +42,7 @@ def main():
     # other language SDKs.
     profile = os.path.join(
         os.path.dirname(os.path.abspath(__file__)),
-        "..", "..", "configs", "profiles", "logger-v1.json",
+        "..", "..", "..", "configs", "profiles", "logger-v1.json",
     )
     with open(profile, encoding="utf-8") as f:
         e3 = Engine(f.read())
