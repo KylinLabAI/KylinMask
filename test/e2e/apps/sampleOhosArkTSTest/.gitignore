@@ -1,0 +1,10 @@
+# DevEco/hvigor build output and installed packages (never committed).
+oh_modules/
+build/
+**/build/
+**/oh_modules/
+.hvigor/
+.cxx/
+/.clang-format
+/.clang-tidy
+**/.test/

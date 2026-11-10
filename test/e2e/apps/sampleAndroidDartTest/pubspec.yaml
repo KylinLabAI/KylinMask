@@ -1,0 +1,24 @@
+name: sample_android_dart_test
+description: Consumer E2E sample app — KylinMask on android-arm64 via Dart/Flutter (cell L4).
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Published dart-any slot restored by `kyart install --frozen`
+  # (test/e2e/kylinartifacts.lock). Consumer-only: never a repo-wrapper path.
+  kylinmask:
+    path: ../../vendor/kylinmask/dart
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

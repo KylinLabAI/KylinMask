@@ -5,7 +5,12 @@ One sample app per platform × language consumes the *published* wrapper the way
 a third-party integrator would. Each sample emits one NDJSON record per case
 (`{"case": ..., "ok": ..., "expected": ..., "actual": ..., "err": ...}`); this
 runner builds the sample, runs it, diffs the records against the machine-readable
-manifest (test/e2e/cases.json) and reports a JUnit summary.
+manifest (test/integration/e2e/cases.json) and reports a JUnit summary.
+
+This is the development/integration harness: its samples link local wrapper
+sources and the staged build tree. It is NOT the consumer-side E2E suite on
+published bytes — that lives in test/e2e/ and is release evidence; this harness
+is not.
 
 Usage:
     python scripts/e2e.py --lang cpp                 # host platform, all cases
@@ -32,7 +37,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-MANIFEST = REPO_ROOT / "test" / "e2e" / "cases.json"
+MANIFEST = REPO_ROOT / "test" / "integration" / "e2e" / "cases.json"
 BUILD_ROOT = REPO_ROOT / "build"
 BUILD_E2E = BUILD_ROOT / "e2e"
 

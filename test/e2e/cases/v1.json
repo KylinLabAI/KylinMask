@@ -1,0 +1,80 @@
+{
+  "case_set": "v1",
+  "abi_major": 2,
+  "product": "kylinmask",
+  "description": "Shared consumer-E2E case set with human-reviewed fixed golden literals. Versioned against the C ABI major (kylinmask.h 'Contract (v2)'). Every E2E app runs this same set; an app never recomputes an expected value. Adding a case is additive (all apps must pass in the same PR); a C-ABI signature change bumps the ABI major and this case-set version.",
+  "modes": ["default", "negative-missing-lib"],
+  "batch_separator": "US",
+  "canonical_payload": {
+    "shape": {"results": [{"case_id": "str", "ok": "bool", "error_code": "int", "value": "str"}]},
+    "rules": "UTF-8 JSON, keys sorted, compact separators, one object per case; environment metadata is reported separately and never enters this payload"
+  },
+  "cases": [
+    {
+      "id": "C01",
+      "title": "create -> version() -> last_error empty",
+      "mode": "default",
+      "steps": "create the default engine (no config); read the library version string; read the last-error message (must be empty); destroy",
+      "expected": {"value": "kylinmask/0.1.0", "error_code": 0},
+      "guards": ["version equals the pinned artifact's semantic version (v0.1.0-rc4 -> kylinmask/0.1.0)", "last error message is empty after a clean create"]
+    },
+    {
+      "id": "C02",
+      "title": "primary happy-path mask with fixed input",
+      "mode": "default",
+      "steps": "mask_text the fixed input with the default (built-in rules) engine",
+      "input": "联系 13812345678 或 13900001111",
+      "expected": {"value": "联系 138****5678 或 139****1111", "error_code": 0}
+    },
+    {
+      "id": "C03",
+      "title": "UTF-8 string with explicit byte length",
+      "mode": "default",
+      "steps": "mask_text the fixed multi-script input passing its UTF-8 byte length",
+      "input": "电话 13812345678・邮箱 a.b@c.com café ☕",
+      "expected": {"value": "电话 138****5678・邮箱 a****@c.com café ☕", "error_code": 0}
+    },
+    {
+      "id": "C04",
+      "title": "batch with boundary lengths",
+      "mode": "default",
+      "steps": "mask_batch the fixed element list; join masked elements with U+001F (unit separator) in order",
+      "input": ["13812345678", "", "a", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "联系 13900001111"],
+      "expected": {"value": "138****5678\u001f\u001fa\u001fxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u001f联系 139****1111", "error_code": 0}
+    },
+    {
+      "id": "C05",
+      "title": "invalid argument -> documented error code",
+      "mode": "default",
+      "steps": "call the structured mask (mask_json) on an engine created WITHOUT a structured config; the documented failure is error code 5 (KYLINMASK_ERR_UNSUPPORTED) and a non-empty last-error message; no exception may cross the ABI and the engine stays usable (one follow-up mask_text must still succeed)",
+      "input": "{\"a\":1}",
+      "expected": {"value": "5", "error_code": 5},
+      "guards": ["last error message is non-empty", "engine remains usable after the failed call"]
+    },
+    {
+      "id": "C06",
+      "title": "create -> use -> destroy lifecycle loop",
+      "mode": "default",
+      "steps": "repeat 100 times: create a default engine, mask one fixed input, destroy; every iteration must succeed",
+      "input": "13812345678",
+      "expected": {"value": "100", "error_code": 0}
+    },
+    {
+      "id": "C08",
+      "title": "no-fallback negative: native lib missing must hard-fail",
+      "mode": "negative-missing-lib",
+      "steps": "run the app in --negative-missing-lib mode: point the binding's library resolution at a nonexistent path and attempt a normal load + one API call. A hard load error is the expected outcome (recorded ok=true); any fallback, stub or silent success is a functional failure (ok=false). Desktop apps with an explicit library-path override run this mode; mobile apps without one assert native_loaded=true in the run report instead.",
+      "expected": {"value": "load_failed", "error_code": 0}
+    }
+  ],
+  "omissions": [
+    {
+      "id": "C07",
+      "reason": "two handles on concurrent callers requires a ratified handle-threading contract (Send declaration) which the ABI does not state yet; the documented single-thread handle restriction is not asserted here"
+    },
+    {
+      "id": "C09",
+      "reason": "multi-version pin comparison needs a second published version; only one version (v0.1.0-rc4) is published today"
+    }
+  ]
+}

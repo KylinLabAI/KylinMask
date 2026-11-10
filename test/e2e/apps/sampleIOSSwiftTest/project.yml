@@ -1,0 +1,27 @@
+name: SampleIOSSwiftTest
+options:
+  bundleIdPrefix: ai.kylinlab.e2e
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    # Published vendor slice, referenced in place (never copied into the repo):
+    SWIFT_OBJC_BRIDGING_HEADER: "$(SRCROOT)/BridgingHeader.h"
+    LIBRARY_SEARCH_PATHS: "$(SRCROOT)/../../vendor/kylinmask/lib/ios-arm64"
+    OTHER_LDFLAGS: "-lkylinmask"
+targets:
+  SampleIOSSwiftTest:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      # Shared case set referenced directly — a build-time resource copy, not
+      # a committed duplicate (bundle asset name: v1.json).
+      - path: ../../cases/v1.json
+        buildPhase: resources
+    info:
+      path: Support/Info.plist
+      properties:
+        CFBundleDisplayName: KylinMask E2E (Swift)
+        UILaunchScreen: {}

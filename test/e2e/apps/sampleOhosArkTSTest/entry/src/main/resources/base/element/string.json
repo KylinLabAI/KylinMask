@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "KylinMask consumer E2E (P6, ohos-arm64, ArkTS)"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "KylinMask consumer E2E"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "KylinMask E2E"
+    }
+  ]
+}

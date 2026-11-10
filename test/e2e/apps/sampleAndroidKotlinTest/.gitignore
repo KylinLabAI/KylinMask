@@ -1,0 +1,8 @@
+# Prepared by the runner cell from the kyart-restored vendor slots — never
+# committed (binaries never enter git).
+app/libs/
+app/src/main/jniLibs/
+.gradle/
+.kotlin/
+build/
+local.properties
