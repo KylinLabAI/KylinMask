@@ -62,7 +62,10 @@ public final class Engine {
         let cstrs = texts.map { $0.withCString { strdup($0)! } }
         defer { cstrs.forEach { free($0) } }
         var ptrs: [UnsafePointer<CChar>?] = cstrs.map { UnsafePointer($0) }
-        var arr = kylinmask_mask_batch(rawHandle, &ptrs, nil, texts.count, nil)
+        // `lens` is REQUIRED by the C-ABI (byte lengths; the NUL-terminated
+        // fallback was removed with TODO-013).
+        var lens: [Int] = texts.map { strlen($0.withCString { $0 }) }
+        var arr = kylinmask_mask_batch(rawHandle, &ptrs, &lens, texts.count, nil)
         var result: [String] = []
         for i in 0..<Int(arr.len) {
             if let p = arr.data?[i] {

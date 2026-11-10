@@ -12,6 +12,28 @@
  * - **Errors** carry both a numeric code (via the nullable `err` out-parameter)
  *   and a human-readable message (`kylinmask_last_error`). Returned strings are
  *   still NUL-terminated UTF-8 — safe for masked text, which never contains NUL.
+ * - **Threading / handle sharing:** KylinMaskEngine is const-shared and
+ *   thread-safe (any number of threads may mask through ONE engine
+ *   concurrently; scratch state is lock-free and thread-local). A
+ *   KylinMaskStream carries push state — use it from one thread at a time and
+ *   never move it between engines. kylinmask_last_error() reports the last
+ *   error FOR THE CALLING THREAD only; read it immediately after a failing
+ *   call. Every handle is released by its matching kylinmask_free_* function
+ *   from the same core binary; mixing binaries or versions is undefined.
+ * - **One boundary, one header:** this file is the ONLY contract for the C
+ *   ABI. Wrappers consume it (vendored SwiftPM copies are build-managed byte
+ *   mirrors synced by scripts/local.py at every build). Platform-bound
+ *   delivery forms that must embed the core (Android AAR jniLibs, HAR libs)
+ *   do so by documented policy; the python-any / ts-any bindings NEVER embed
+ *   it and keep no bundled-library fallback — a missing core binary is a hard
+ *   load error, never a silent stale link. `kylinmask_mask_batch`'s `lens` is
+ *   a REQUIRED length array (null lens with count > 0 is INVALID_ARG; there
+ *   is no NUL-terminated fallback).
+ * - **Versioning:** ABI majors are recorded by KYLINMASK_ABI_VERSION below.
+ *   Any signature, struct-layout, enum-value or error-code-semantics change
+ *   bumps it and requires a new case-set version in test/fixtures/cases.json
+ *   (whose recorded `abi_major` must match this macro — the conformance
+ *   runners enforce the tie) with reviewed golden outputs.
  */
 #ifndef KYLINMASK_H
 #define KYLINMASK_H
@@ -22,6 +44,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* ABI major version of this contract — see the versioning rule above. */
+#define KYLINMASK_ABI_VERSION 2
 
 /* Opaque handles. */
 typedef struct KylinMaskEngine KylinMaskEngine;
@@ -93,7 +118,7 @@ char *kylinmask_mask_json(KylinMaskEngine *e, const char *data, size_t len,
 void kylinmask_free_string(char *p);
 
 /* Mask a batch of `count` strings. `texts[i]` points to `lens[i]` UTF-8 bytes;
- * when `lens` is NULL each element is treated as a NUL-terminated C string.
+ * `lens` MUST be non-NULL when `count > 0` (no NUL-terminated fallback).
  * `err` may be NULL. Free with kylinmask_free_string_array. */
 KylinMaskStringArray kylinmask_mask_batch(KylinMaskEngine *e,
                                          const char *const *texts,

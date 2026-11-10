@@ -109,15 +109,20 @@ func (e *Engine) MaskBatch(texts []string) ([]string, error) {
 		return []string{}, nil
 	}
 	cstrs := make([]*C.char, n)
+	lens := make([]C.size_t, n)
 	for i, t := range texts {
 		cstrs[i] = C.CString(t)
+		// The C-ABI takes explicit BYTE lengths (lens is required; the former
+		// NUL-terminated fallback was removed with TODO-013) — Go strings may
+		// embed NUL, so strlen semantics would silently truncate.
+		lens[i] = C.size_t(len(t))
 	}
 	defer func() {
 		for _, c := range cstrs {
 			C.free(unsafe.Pointer(c))
 		}
 	}()
-	res := C.kylinmask_mask_batch(e.ptr, (**C.char)(unsafe.Pointer(&cstrs[0])), nil, C.size_t(n), nil)
+	res := C.kylinmask_mask_batch(e.ptr, (**C.char)(unsafe.Pointer(&cstrs[0])), &lens[0], C.size_t(n), nil)
 	if res.data == nil {
 		return nil, errors.New("mask_batch failed: " + lastError())
 	}

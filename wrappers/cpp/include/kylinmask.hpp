@@ -77,8 +77,13 @@ class Engine {
     std::vector<const char*> ptrs;
     ptrs.reserve(texts.size());
     for (const auto& t : texts) ptrs.push_back(t.c_str());
+    // `lens` is REQUIRED by the C-ABI (byte lengths; the NUL-terminated
+    // fallback was removed with TODO-013).
+    std::vector<size_t> lens;
+    lens.reserve(texts.size());
+    for (const auto& t : texts) lens.push_back(t.size());
     KylinMaskStringArray arr =
-        kylinmask_mask_batch(e_, ptrs.data(), nullptr, ptrs.size(), nullptr);
+        kylinmask_mask_batch(e_, ptrs.data(), lens.data(), ptrs.size(), nullptr);
     std::vector<std::string> out;
     out.reserve(arr.len);
     for (size_t i = 0; i < arr.len; ++i) {

@@ -50,9 +50,11 @@ int main() {
         return 1;
     }
 
-    // Batch mask.
+    // Batch mask. `lens` is REQUIRED (no NUL-terminated fallback) — measure
+    // each element in bytes.
     const char* texts[] = {"邮箱 a.b@c.com", "卡号 6217001234567890123"};
-    KylinMaskStringArray arr = kylinmask_mask_batch(e, texts, nullptr, 2, nullptr);
+    const size_t lens[] = {std::strlen(texts[0]), std::strlen(texts[1])};
+    KylinMaskStringArray arr = kylinmask_mask_batch(e, texts, lens, 2, nullptr);
     if (arr.len != 2) {
         std::fprintf(stderr, "error: mask_batch returned %zu results\n", arr.len);
         kylinmask_destroy(e);

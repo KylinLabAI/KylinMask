@@ -224,9 +224,17 @@ public class KylinMask {
         public List<String> maskBatch(List<String> texts) {
             com.sun.jna.StringArray inputs =
                     new com.sun.jna.StringArray(texts.toArray(new String[0]), StandardCharsets.UTF_8.name());
+            // `lens` is REQUIRED by the C-ABI (byte lengths; the NUL-terminated
+            // fallback was removed with TODO-013). JNA maps Java long[] to a
+            // contiguous 64-bit array, matching size_t on all supported JVM
+            // targets (server / android-arm64 are 64-bit).
+            long[] lens = new long[texts.size()];
+            for (int i = 0; i < lens.length; i++) {
+                lens[i] = texts.get(i).getBytes(StandardCharsets.UTF_8).length;
+            }
             IntByReference err = new IntByReference(0);
             StringArray.ByValue arr =
-                    Lib.INSTANCE.kylinmask_mask_batch(handle, inputs, null, texts.size(), err);
+                    Lib.INSTANCE.kylinmask_mask_batch(handle, inputs, lens, texts.size(), err);
             List<String> out = new ArrayList<>(texts.size());
             Pointer data = arr.data;
             long n = arr.len;

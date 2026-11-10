@@ -351,10 +351,23 @@ def test_go():
 
 
 def sync_swift_header():
-    if CORE_HEADER.is_file() and SWIFT_HEADER.is_file():
-        if CORE_HEADER.read_bytes() != SWIFT_HEADER.read_bytes():
-            shutil.copy2(CORE_HEADER, SWIFT_HEADER)
-            print("-- [swift] synced vendored kylinmask.h from core/include")
+    """Keep the vendored SwiftPM header a BYTE-MIRROR of the canonical header.
+
+    core/include/kylinmask.h is the single contract for the C ABI (TODO-013);
+    wrappers/swift keeps a build-managed copy only because SwiftPM cannot reach
+    outside its package root. A failed or partial copy must never produce a
+    divergent contract, so the readback is verified and any mismatch fails.
+    """
+    if not CORE_HEADER.is_file():
+        sys.exit(f"error: canonical header missing: {CORE_HEADER}")
+    target = SWIFT_HEADER
+    if not target.is_file() or CORE_HEADER.read_bytes() != target.read_bytes():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(CORE_HEADER, target)
+        if target.read_bytes() != CORE_HEADER.read_bytes():
+            sys.exit(f"error: vendored header copy failed to converge: {target}")
+        print("-- [swift] synced vendored kylinmask.h from core/include "
+              "(byte-mirror verified)")
 
 
 def build_swift():
