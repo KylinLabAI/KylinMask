@@ -1,0 +1,134 @@
+# nightly.yml — Nightly full-profile E2E cadence — KylinMask SDK
+#
+# Runs the nightly E2E profile (slow concurrency + lifecycle cases) on every
+# desktop runner platform, once per night plus on demand. The workflow run
+# history IS the durable record of results: release.yml's `nightly-gate` job
+# queries the two most recent COMPLETED runs of THIS workflow and refuses an
+# official publish unless both are green (two-consecutive-green rule). No state
+# is committed into the repo (the tracker's own rule).
+#
+# Thin orchestration: every build/test step is ONE call to the in-repo build
+# script `scripts/build.py` — the YAML owns triggers, matrix and artifact
+# plumbing only (Engine §4.1 / ScriptContract §6.1).
+#
+# --strict is mandatory: a missing toolchain fails the row instead of printing
+# `skip [lang]` behind a green checkmark (SC §3.4).
+
+name: Nightly E2E
+
+on:
+  schedule:
+    # 02:17 Asia/Shanghai (UTC+8) daily — off the hour to dodge the runner rush.
+    - cron: '17 18 * * *'
+  # Manual runs count toward the gate too: they let a fresh default branch earn
+  # its two green nightlies without waiting for the cron.
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-e2e
+  cancel-in-progress: false
+
+env:
+  PRODUCT: kylinmask
+  SCRIPT: scripts/build.py
+
+jobs:
+  # One job per desktop runner platform. The mobile cells (android-arm64
+  # emulator, ios-arm64 simulator) are gate-grade on the candidate track
+  # (ci.yml) and the Woodpecker fleet; the nightly cadence records the desktop
+  # rows that every official release consumes via the two-consecutive-green
+  # gate.
+  e2e:
+    name: Nightly E2E (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+            langs: rust,cpp,python,go,dart,node,js-lite,java,kotlin
+          - os: macos-latest
+            platform: darwin-arm64
+            langs: rust,cpp,python,go,swift,dart,node,js-lite,kotlin,java
+          - os: windows-latest
+            platform: windows-x64
+            # Native (out of WSL) sample sweep: MSVC for cpp, Node for node,
+            # Go+cgo over mingw-w64 for go, plus rust and python.
+            langs: rust,cpp,python,node,go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # ---- Linux row provisioning (node preinstalled; python preinstalled) ----
+      - name: Install g++ (cpp wrapper compile)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y g++
+      # ---- macOS row provisioning (swift via Xcode) ----
+      - uses: actions/setup-node@v4
+        if: runner.os == 'macOS'
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: wrappers/node/package-lock.json
+      # ---- Windows row provisioning (mirrors ci.yml's windows row) ----
+      # cl.exe for the cpp sample; also the compiler node-gyp uses.
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Windows'
+        with:
+          node-version: "22"
+      # cgo needs a real C toolchain on Windows; mingw-w64 comes from MSYS2.
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc
+          path-type: inherit
+      # ---- go / dart / jdk / gradle on the Unix rows ----
+      - uses: actions/setup-go@v5
+        if: runner.os != 'Windows'
+        with:
+          go-version: stable
+      - uses: dart-lang/setup-dart@v1
+        if: runner.os != 'Windows'
+        with:
+          sdk-version: stable
+      - uses: actions/setup-java@v4
+        if: runner.os != 'Windows'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        if: runner.os != 'Windows'
+        with:
+          gradle-version: "8.10.1"
+      - uses: actions/setup-go@v5
+        if: runner.os == 'Windows'
+        with:
+          go-version: stable
+
+      - name: Build all language wrappers (script-owned)
+        run: |
+          python3 "$SCRIPT" build --platform ${{ matrix.platform }} \
+            --lang ${{ matrix.langs }} --allow-cross --strict
+      - name: Nightly E2E profile (script-owned)
+        env:
+          # The nightly profile adds the slow-concurrency and lifecycle cases
+          # to the fast set and emits the language x platform matrix report.
+          KYLINMASK_E2E_ARGS: "--nightly --report build/e2e/matrix-${{ matrix.platform }}.json"
+        run: |
+          python3 "$SCRIPT" test --platform ${{ matrix.platform }} \
+            --lang ${{ matrix.langs }} --strict
+      - name: Upload E2E matrix report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-matrix-nightly-${{ matrix.platform }}
+          path: build/e2e/matrix-*.json
+          if-no-files-found: ignore

@@ -137,27 +137,46 @@ jobs:
             --strict
 
   # ------------------------------------------------------------------
-  # Multi-language wrapper build + conformance gate.
-  # Wrappers are thin glue; a missing toolchain is skipped locally and fatal
-  # under --strict, so this job provisions the toolchains it covers.
+  # Multi-language wrapper build + conformance gate — FULL-LANGUAGE rows
+  # for the macOS and Linux candidates. Wrappers are thin glue; a missing
+  # toolchain is skipped locally and fatal under --strict, so each row
+  # provisions the toolchains its `--lang` list covers.
   # ------------------------------------------------------------------
   bindings:
-    name: Language bindings (build + smoke)
+    name: Language bindings (build + smoke, ${{ matrix.platform }})
     needs: test
     if: contains(github.event.inputs.RELEASE_TAG, '-rc')
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+            # g++ (cpp), rust, go, dart, node (node/js-lite), gradle+jdk
+            # (java/kotlin); python is always present.
+            langs: rust,cpp,python,go,dart,node,js-lite,java,kotlin
+          - os: macos-latest
+            platform: darwin-arm64
+            # swift ships with Xcode and is macOS-only — this row is the only
+            # place the full language set (including swift) builds + smokes.
+            langs: rust,cpp,python,go,swift,dart,node,js-lite,kotlin,java
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
+      # ---- Linux row provisioning (preinstalled: node, g++ via apt below) ----
       - uses: actions/setup-go@v5
+        if: runner.os == 'Linux'
         with:
           go-version: stable
       - uses: dart-lang/setup-dart@v1
+        if: runner.os == 'Linux'
         with:
           sdk-version: stable
       - uses: actions/setup-java@v4
+        if: runner.os == 'Linux'
         with:
           distribution: temurin
           java-version: "17"
@@ -166,10 +185,37 @@ jobs:
       # without it build_java/test_java print `skip [java]` and CI stays green
       # with no jar ever produced.
       - uses: gradle/actions/setup-gradle@v4
+        if: runner.os == 'Linux'
         with:
           gradle-version: "8.10.1"
       - name: Install g++ (cpp wrapper compile)
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y g++
+      # ---- macOS row provisioning (swift via Xcode; node preinstalled is not
+      # version-pinned, so pin it like the other rows do) ----
+      - uses: actions/setup-node@v4
+        if: runner.os == 'macOS'
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: wrappers/node/package-lock.json
+      - uses: actions/setup-go@v5
+        if: runner.os == 'macOS'
+        with:
+          go-version: stable
+      - uses: dart-lang/setup-dart@v1
+        if: runner.os == 'macOS'
+        with:
+          sdk-version: stable
+      - uses: actions/setup-java@v4
+        if: runner.os == 'macOS'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        if: runner.os == 'macOS'
+        with:
+          gradle-version: "8.10.1"
 
       - name: Install wasm toolchain (js-lite -> WASM over Rust core)
         run: |
@@ -177,31 +223,27 @@ jobs:
           cargo install wasm-bindgen-cli --version 0.2.99 --locked
 
       # --strict is mandatory in CI (SC §3.4) and makes a MISSING toolchain
-      # fatal, so --lang must list exactly what this runner provisions:
-      # g++ (cpp), rust, go, dart, node (node/js-lite), gradle+jdk (java/kotlin);
-      # python is always present. `swift` is macOS-only and therefore not listed
-      # here — it is built and tested on the macOS row of `build-libs`.
+      # fatal, so each row's --lang must list exactly what that runner
+      # provisions.
       - name: Build all language wrappers (script-owned)
         run: |
-          python3 "$SCRIPT" build --platform linux-x64 \
-            --lang rust,cpp,python,go,dart,node,js-lite,java,kotlin \
+          python3 "$SCRIPT" build --platform ${{ matrix.platform }} \
+            --lang ${{ matrix.langs }} \
             --version "${{ github.event.inputs.RELEASE_TAG }}" --allow-cross --strict
       - name: Language smoke + conformance (script-owned)
         env:
           # -rc runs are gate-grade: run the nightly profile (slow concurrency +
           # lifecycle cases) and emit the language x platform matrix report.
-          # This job has no matrix, so the platform slug is literal (a
-          # `matrix.platform` reference would render empty here).
-          KYLINMASK_E2E_ARGS: "--nightly --report build/e2e/matrix-linux-x64.json"
+          KYLINMASK_E2E_ARGS: "--nightly --report build/e2e/matrix-${{ matrix.platform }}.json"
         run: |
-          python3 "$SCRIPT" test --platform linux-x64 \
-            --lang rust,cpp,python,go,dart,node,js-lite,java,kotlin \
+          python3 "$SCRIPT" test --platform ${{ matrix.platform }} \
+            --lang ${{ matrix.langs }} \
             --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
       - name: Publish E2E matrix report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-matrix-linux-x64
+          name: e2e-matrix-${{ matrix.platform }}
           path: build/e2e/matrix-*.json
           if-no-files-found: ignore
 
@@ -212,6 +254,8 @@ jobs:
   # the Flutter integration test.
   android:
     name: android-arm64 (arm64 emulator)
+    needs: verify-version
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -448,6 +492,33 @@ jobs:
             case "$p" in ios-sim-*) continue;; esac
             python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross --strict
           done
+      # darwin-x64 is a CROSS build on this arm64 runner: prove the staged
+      # slices really carry the architectures their slugs promise before the
+      # packaged tarballs flow downstream (a wrong --target or a host-arch
+      # default would otherwise ship an x64 tarball full of arm64 code).
+      - name: Verify darwin slice architectures (macOS host)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          check() {
+            local slug="$1" want="$2"
+            local dir="build/${slug}/release/stage/lib"
+            local found=0 lib archs
+            for lib in "$dir/libkylinmask.dylib" "$dir/libkylinmask.a"; do
+              [ -f "$lib" ] || continue
+              found=1
+              archs="$(lipo -info "$lib" 2>&1)"
+              echo "$slug: $(basename "$lib") -> $archs"
+              case "$archs" in
+                *"$want"*) : ;;
+                *) echo "::error::$lib does not contain the '$want' architecture."; exit 1 ;;
+              esac
+            done
+            [ "$found" = "1" ] || { echo "::error::no staged library under $dir"; exit 1; }
+          }
+          check darwin-arm64 arm64
+          check darwin-x64 x86_64
       # ohos-arm64 (Windows host): the NAPI bridge is the only binary the ArkTS
       # wrapper ships; it is linked against the core archive the loop above staged.
       # The HAR must be assembled on THIS host — build/dist/ is what travels between
