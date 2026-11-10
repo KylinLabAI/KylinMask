@@ -650,8 +650,19 @@ def store_stage(version: str, plat: str) -> Path:
                 raise
             log(f"reuse locked stage file: {dst.name}")
 
+    def install_tree(src: Path, dst: Path):
+        # Same idempotency rule for directory bundles (the iOS tarball ships
+        # `KylinMask.xcframework` as a directory, not a flat file): an existing
+        # tree in the version-keyed prefix is the same published artefact.
+        if dst.exists():
+            log(f"reuse locked stage tree: {dst.name}")
+            return
+        shutil.copytree(src, dst)
+
     for f in (pkg / "lib" / plat).iterdir():
-        if f.is_file():
+        if f.is_dir():
+            install_tree(f, flat / "lib" / f.name)
+        elif f.is_file():
             install(f, flat / "lib" / f.name)
     inc = pkg / "include"
     if inc.is_dir():
@@ -659,6 +670,15 @@ def store_stage(version: str, plat: str) -> Path:
             if f.is_file():
                 install(f, flat / "include" / f.name)
     return flat
+
+
+def resolve_stage(args, plat: str) -> Path:
+    """The stage a runner may link against: the build tree by default, the
+    artifact store in store mode (no local build-tree fallback — a store-mode
+    cell must never cite development bytes as release evidence)."""
+    if args.store:
+        return store_stage(args.store, plat)
+    return stage_dir(args, plat)
 
 
 def soak_check(stage: Path, plat: str, mib: int = 100) -> list:
@@ -836,10 +856,12 @@ def run_ios_swift(args, manifest):
     plat = "ios-arm64"
     sample = (Path(args.sample).resolve() if args.sample
               else REPO_ROOT / "samples" / SAMPLES[(plat, lang)])
-    stage = stage_dir(args, plat)
+    stage = resolve_stage(args, plat)
     xcf = stage / "lib" / "KylinMask.xcframework"
     if not xcf.is_dir():
         return mobile_skip(args, lang, plat,
+                           "store package has no KylinMask.xcframework — check the "
+                           "published ios-arm64 tarball" if args.store else
                            f"no XCFramework at {xcf} — package it on a macOS builder")
     missing = [t for t in ("xcodegen", "xcodebuild", "xcrun") if tool_missing(t)]
     if missing:
@@ -923,9 +945,11 @@ def run_android_kotlin(args, manifest):
     lang, plat = "kotlin", "android-arm64"
     sample = (Path(args.sample).resolve() if args.sample
               else REPO_ROOT / "samples" / SAMPLES[(plat, lang)])
-    stage = stage_dir(args, plat)
+    stage = resolve_stage(args, plat)
     if not (stage / "lib" / "libkylinmask.so").is_file():
         return mobile_skip(args, lang, plat,
+                           "store package has no libkylinmask.so — check the published "
+                           "android-arm64 tarball" if args.store else
                            f"no libkylinmask.so at {stage} — build android-arm64 first")
     if tool_missing("gradle") and not (sample / "gradlew").exists():
         return mobile_skip(args, lang, plat, "gradle not on PATH and no gradlew in the sample")
@@ -963,9 +987,11 @@ def run_android_dart(args, manifest):
     lang, plat = "dart", "android-arm64"
     sample = (Path(args.sample).resolve() if args.sample
               else REPO_ROOT / "samples" / SAMPLES[(plat, lang)])
-    stage = stage_dir(args, plat)
+    stage = resolve_stage(args, plat)
     if not (stage / "lib" / "libkylinmask.so").is_file():
         return mobile_skip(args, lang, plat,
+                           "store package has no libkylinmask.so — check the published "
+                           "android-arm64 tarball" if args.store else
                            f"no libkylinmask.so at {stage} — build android-arm64 first")
     if tool_missing("flutter"):
         return mobile_skip(args, lang, plat, "flutter not on PATH")
@@ -1056,15 +1082,19 @@ def run_ohos_arkts(args, manifest):
     lang, plat = "arkts", "ohos-arm64"
     sample = (Path(args.sample).resolve() if args.sample
               else REPO_ROOT / "samples" / SAMPLES[(plat, lang)])
-    stage = stage_dir(args, plat)
+    stage = resolve_stage(args, plat)
     if not (stage / "lib" / "libkylinmask.so").is_file():
         return mobile_skip(args, lang, plat,
+                           "store package has no libkylinmask.so — check the published "
+                           "ohos-arm64 tarball" if args.store else
                            f"no libkylinmask.so at {stage} — build ohos-arm64 first")
     bridge = (BUILD_ROOT / plat / "release" / "pkg" / "arkts" / "arm64-v8a"
               / "libkylinmask_napi.so")
     if not bridge.is_file():
+        # Thin wrapper glue: even in store mode the NAPI bridge is built from
+        # source (it is not part of the published core package).
         return mobile_skip(args, lang, plat,
-                           f"no NAPI bridge at {bridge} — build it with "
+                           f"no NAPI bridge at {bridge} — build the thin wrapper with "
                            "`build.py build --platform ohos-arm64 --lang arkts`")
     missing = [t for t in ("hvigorw", "hdc") if ohos_tool(t) is None]
     if missing:
@@ -1184,11 +1214,11 @@ def main():
         # Instrumented suite (XCTest / connectedAndroidTest / ohosTest) — the
         # NDJSON CLI loop below cannot run on a simulator/emulator.
         sys.exit(run_mobile(args, plat, load_manifest()))
-    stage = store_stage(args.store, plat) if args.store else stage_dir(args, plat)
+    stage = resolve_stage(args, plat)
     lib = stage / "lib" / lib_filename(plat)
     if not lib.is_file():
-        sys.exit(f"error: native core not staged: {lib} — run `scripts/build.py build` "
-                 f"or pass --stage")
+        sys.exit(f"error: native core not staged: {lib} — run `scripts/build.py build`, "
+                 f"pass --stage, or use --store <version>")
 
     manifest = load_manifest()
     cases = manifest["cases"]
