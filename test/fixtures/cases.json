@@ -1,6 +1,6 @@
 {
   "profile": "builtin-v1",
-  "description": "Canonical cross-language conformance fixtures. Golden outputs seeded from the Rust core 1.0.0 (Engine::default() + the custom config in case `custom_word_rule`). Every language wrapper must produce byte-identical output for the same input — see test/README.md.",
+  "description": "Canonical cross-language conformance fixtures. Golden outputs seeded from the Rust core 1.0.0 (Engine::default() + the custom config in case `custom_word_rule`). Every language wrapper must produce byte-identical output for the same input — see test/README.md. Case schema: each case carries an optional `kind` (missing kind = \"mask\", the original surface). Kinds: mask (exact string), batch (mask_batch over `inputs`, exact list), stream (push each `chunks` element then finish, exact concatenated string), stats (mask each `inputs` element in order on one engine then read stats, exact {total, rules} object), json (mask_json with the structured `config`, exact string), error (the op must fail; runners with raw C-ABI access compare the `err` out-param as \"code=<N>\" — wrappers whose binding does not expose the out-param record a justified capability skip).",
   "cases": [
     {
       "name": "phone_keep_head_tail",
@@ -46,6 +46,74 @@
       },
       "input": "this is SECRET data",
       "expected": "this is ###### data"
+    },
+    {
+      "name": "batch_mixed_default",
+      "kind": "batch",
+      "inputs": ["13812345678", "邮箱a@b.com", "no secrets here"],
+      "expected": ["138****5678", "邮箱a****@b.com", "no secrets here"]
+    },
+    {
+      "name": "stream_split_mid_match",
+      "kind": "stream",
+      "chunks": ["联系 138", "12345678 或 139", "00001111"],
+      "expected": "联系 138****5678 或 139****1111"
+    },
+    {
+      "name": "stats_mixed_hits",
+      "kind": "stats",
+      "inputs": ["电话13812345678", "邮箱a@b.com", "13812345678"],
+      "expected": {
+        "total": 3,
+        "rules": { "phone": 2, "idcard": 0, "email": 1, "bankcard": 0, "ip": 0 }
+      }
+    },
+    {
+      "name": "json_structured_deny_token",
+      "kind": "json",
+      "config": {
+        "version": 1,
+        "include_builtin": false,
+        "rules": [],
+        "structured": {
+          "key_denylist": ["token"],
+          "value_mask": "***",
+          "max_depth": 1
+        }
+      },
+      "input": "{\"token\":\"t\",\"a\":{\"b\":{\"token\":\"t\"}}}",
+      "expected": "{\"a\":{\"b\":{\"token\":\"t\"}},\"token\":\"***\"}"
+    },
+    {
+      "name": "error_create_malformed",
+      "kind": "error",
+      "op": "create",
+      "config_raw": "{",
+      "expected": "code=2"
+    },
+    {
+      "name": "error_mask_json_no_structured",
+      "kind": "error",
+      "op": "mask_json",
+      "input": "{\"token\":\"abc\"}",
+      "expected": "code=5"
+    },
+    {
+      "name": "error_mask_json_invalid",
+      "kind": "error",
+      "op": "mask_json",
+      "config": {
+        "version": 1,
+        "include_builtin": false,
+        "rules": [],
+        "structured": {
+          "key_denylist": ["token"],
+          "value_mask": "***",
+          "max_depth": 1
+        }
+      },
+      "input": "{not-json",
+      "expected": "code=1"
     }
   ]
 }

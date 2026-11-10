@@ -124,6 +124,12 @@ final class FfiEngine implements MaskEngine {
   /// Whether the native library is loadable on this platform.
   static bool get isSupported => _lib != null;
 
+  /// The loaded native library handle (null when unsupported). Exposed for
+  /// conformance tooling that must reach the raw C-ABI — e.g. the `err`
+  /// out-param of `kylinmask_create` / `kylinmask_mask_json`, which the
+  /// [MaskEngine] surface does not surface.
+  static DynamicLibrary? get nativeLib => _lib;
+
   FfiEngine({String? configJson}) {
     final lib = _lib;
     if (lib == null) {

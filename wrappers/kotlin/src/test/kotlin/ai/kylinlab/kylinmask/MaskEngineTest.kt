@@ -55,15 +55,65 @@ class MaskEngineTest {
     fun fixtureCasesAreByteIdentical() {
         val cases = fixtures()
         assertTrue(cases.isNotEmpty())
+        var skipped = 0
         for (c in cases) {
             val name = c["name"].toString()
-            val input = c["input"].toString()
-            val expected = c["expected"].toString()
+            val kind = (c["kind"] as String?) ?: "mask"
             val configJson = (c["config"] as Map<*, *>?)?.let { gson.toJson(it) }
             MaskEngine(configJson).use { eng ->
-                assertEquals(expected, eng.mask(input), "case $name diverged")
+                when (kind) {
+                    "mask" -> assertEquals(
+                        c["expected"].toString(), eng.mask(c["input"].toString()),
+                        "case $name diverged"
+                    )
+                    "batch" -> {
+                        val inputs = c["inputs"] as List<*>
+                        val got = eng.maskBatch(inputs.map { it.toString() })
+                        @Suppress("UNCHECKED_CAST")
+                        val expected = c["expected"] as List<*>
+                        assertEquals(expected, got, "case $name diverged")
+                    }
+                    "stream" -> {
+                        val s = eng.stream()
+                        var acc = ""
+                        for (chunk in c["chunks"] as List<*>) acc += s.push(chunk.toString())
+                        acc += s.finish()
+                        assertEquals(c["expected"].toString(), acc, "case $name diverged")
+                    }
+                    "stats" -> {
+                        for (text in c["inputs"] as List<*>) eng.mask(text.toString())
+                        @Suppress("UNCHECKED_CAST")
+                        val expected = c["expected"] as Map<String, Any>
+                        val got = eng.stats() // Map<String, Long> rules + totalHits()
+                        assertEquals(
+                            (expected["total"] as Number).toLong(), eng.totalHits(),
+                            "case $name diverged (total)"
+                        )
+                        @Suppress("UNCHECKED_CAST")
+                        val expectedRules = expected["rules"] as Map<String, Number>
+                        assertEquals(
+                            expectedRules.mapValues { it.value.toLong() }, got,
+                            "case $name diverged (rules)"
+                        )
+                    }
+                    "json" -> assertEquals(
+                        c["expected"].toString(), eng.maskJson(c["input"].toString()),
+                        "case $name diverged"
+                    )
+                    // The JNI boundary does not expose the C-ABI `err` out-param,
+                    // so the numeric-code assertion is not reachable here. The
+                    // failure behavior of the same ops is covered by
+                    // structuredRejectsInvalidJson and the raw-FFI runners
+                    // (python/dart/C++/Go), which assert the exact code.
+                    "error" -> {
+                        skipped++
+                        println("skip $name (error codes not exposed through the JNI boundary)")
+                    }
+                    else -> error("unknown case kind: $kind")
+                }
             }
         }
+        if (skipped > 0) println("conformance: $skipped fixture case(s) skipped")
     }
 
     @Test
