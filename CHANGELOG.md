@@ -10,8 +10,9 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
   `kylinmask_mask_text`, `kylinmask_mask_json` and `kylinmask_mask_batch` take a
   `(data, len)` pair instead of NUL-terminated strings. NUL bytes inside the
   input are no longer treated as terminators (arch spec §2.2). `mask_batch`
-  additionally accepts a nullable `lens` array (NULL → treat each element as a
-  NUL-terminated C string, preserving the old behavior).
+  requires the `lens` array (byte length per element); a NULL `lens` with a
+  non-zero count is rejected with `INVALID_ARG` — the legacy
+  NUL-termination fallback was removed.
 - **Structured `mask_json` no longer silently echoes input.** A NULL return now
   unambiguously means "unsupported (no structured config) or invalid JSON" — it
   is never the input passed through (arch spec §2.2, last-error contract).
@@ -35,7 +36,7 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
   nullable `int32_t* err` out-parameter carrying a `KylinMaskErrorCode`, and a
   thread-local last-error message is now retrievable via `kylinmask_last_error()`
   — wrappers surface detailed failure reasons instead of a bare NULL (arch spec
-  §2.2). All 9 language wrappers were updated to the new signatures.
+  §2.2). Every language wrapper was updated to the new signatures.
 - `wrappers/python/README.md`: the Python wrapper had no README (unlike the
   other wrappers); it now documents install, `KYLINMASK_LIB` lookup and
   `mask_json`.
@@ -47,7 +48,7 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
 
 ### Fixed
 - **Python SDK**: `Engine.mask_json()` (structured, key-based JSON masking) was
-  missing even though 1.2.0 advertised the feature for every language SDK. It
+  missing even though the feature was advertised for every language SDK. It
   now binds `kylinmask_mask_json` and raises `RuntimeError` when the engine has
   no structured config or the input is not valid JSON — same contract as the
   C++/Swift/Java/Kotlin/Dart/js-lite wrappers.
@@ -65,9 +66,18 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
   the Rust core (no JS reimplementation); the browser / Electron / mini-program
   path runs the same `Engine` as every other SDK.
 
-## [1.2.0] — 2026-09-02
+## Pre-release history (0.1.0-rc line, consolidated)
 
-### Added
+The project was developed under provisional `1.x` version numbers that were
+**never tagged**. Before any consumer release the version line was reset to
+`0.1.0` — the single source of truth is the `[workspace.package] version` in
+`Cargo.toml`, and the repo's pre-release tags are `v0.1.0-rc1` … `v0.1.0-rc4`
+(2026-09-24 → 2026-10-02). The dated notes below are the consolidated history
+of that development line, kept under their provisional numbers for reference.
+
+### 1.2.0-era — 2026-09-02
+
+#### Added
 - **Structured (key-based) masking** in the core: recursive JSON walk with a
   case-insensitive key deny-list, whole-value mask (`***`) and depth caps;
   exposed via FFI (`kylinmask_mask_json`) and every language SDK. Output is
@@ -91,15 +101,15 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
   `conformance.py` orchestrator or each language's native suite
   (`test/README.md` has the coverage table).
 
-### Changed
+#### Changed
 - Consumers should pin the released version: language wrappers now carry
   matching `1.2.0` versions (Node `@kylinlab/kylinmask`, Python, Dart,
   JS-lite `@kylinlab/kylinmask-lite`); Go/Java/Swift/Kotlin report the core
   version via `kylinmask_version()`.
 
-## [1.1.0] — 2026-09-01
+### 1.1.0-era — 2026-09-01
 
-### Changed
+#### Changed
 - **Repo structure realignment (path-level breaking):** `sdks/` renamed to
   `wrappers/` to match the KylinLab repo skeleton. Consumers pinning this repo
   via git dependencies or build scripts that reference `sdks/...` paths must
@@ -109,7 +119,7 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
   and the public C header into `dist/packages/{lib,include}`; no build
   artifacts in source dirs.
 
-### Added
+#### Added
 - Centralized cross-language conformance suite under `test/`
   (`fixtures/cases.json` golden fixtures + per-language runners
   `runners/conformance.py` orchestrator, `runners/node_runner.mjs`), wired into
@@ -118,9 +128,9 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
   the core crate) and `cpp_with_core/` (links the prebuilt `dist/packages/`
   artifacts), each with build prerequisites and verified in CI.
 
-## [1.0.0] — 2026-09-01
+### 1.0.0-era — 2026-09-01
 
-### Added
+#### Added
 - Initial production release of the KylinMask text-masking SDK engine.
 - Rust core engine with SIMD-accelerated single-pass scanning, precompiled
   rule pool, thread-local buffer pool (lock-free hot path), and chunked

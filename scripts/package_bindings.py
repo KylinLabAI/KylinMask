@@ -815,7 +815,8 @@ class Packer:
         wrappers/rust declares ONLY the C-ABI externs (no masking logic, no core
         source, no git-tag pinning): build.rs points rustc at the core library
         through KYLINMASK_LIB_DIR / KYLINMASK_LIB, which consumers resolve from
-        the artifact store (pull-kylinmask.py → vendor/). The crate version is
+        the artifact store (kyart pull / kyart add + install → vendor/). The
+        crate version is
         stamped to the release version at pack time (same pack-time stamping as
         the ArkTS HAR), so the published asset and every other wrapper report
         the same pinned version. Sources only — tests/examples reference

@@ -46,7 +46,7 @@ KylinMask is a **high-performance, low-resource, high-throughput** general-purpo
 | Path | Purpose |
 |------|---------|
 | `core/` | Rust masking kernel crate `kylinmask`: rule compilation, engine, streaming, FFI, config |
-| `wrappers/` | Thin multi-language wrappers: `cpp/` `python/` `node/` `go/` `java/` `swift/` `kotlin/` `dart/` `js-lite/` (pure glue, zero compute) |
+| `wrappers/` | Thin multi-language wrappers: `cpp/` `python/` `node/` `go/` `java/` `swift/` `kotlin/` `dart/` `js-lite/` `rust/` `arkts/` (pure glue, zero compute) |
 | `test/` | Centralized cross-language consistency tests: `fixtures/cases.json` golden standard + `tools/` per-language runners |
 | `examples/` | Minimal runnable examples: `core_only_rust/` (Rust path dependency), `cpp_with_core/` (links prebuilt libs from `build/<platform>/<config>/stage/`) |
 | `configs/` | Default rule config `default.json` and samples |
@@ -58,20 +58,40 @@ KylinMask is a **high-performance, low-resource, high-throughput** general-purpo
 
 ## Quick Start (Rust)
 
-KylinMask is **not published to crates.io**; Rust consumers pull the prebuilt native lib (`libkylinmask`) from KylinArtifacts and call it through the stable C-ABI (see [Distribution](#distribution) below). This repo's `core/` crate is the **source build**, not a consumer dependency — do **not** `git`-depend on it.
+KylinMask is **not published to crates.io**. Rust consumers get the SDK from KylinArtifacts through the standard artifact tooling — the declared-language, tool-resolved-platform flow described in [Distribution](#distribution). Nothing `git`-depends on this repo; the `core/` crate is the **source build**, not a consumer dependency. Two delivery forms, both linking the prebuilt core through the stable C-ABI:
+
+- **Thin Rust crate (`rust-any`, recommended)** — the `kylinmask` facade crate source (zero masking logic, see `wrappers/rust/`).
+- **Raw C-ABI** — the core slice (`libkylinmask` + `kylinmask.h`) consumed directly via `libloading` / `dlopen`.
 
 ```bash
-# materialize vendor/libkylinmask + kylinmask.h for the current host platform
-python3 scripts/pull-kylinmask.py
+# 1. Pull the two assets (download + sha256 fail-closed verify into --out);
+#    the command is the Distribution table's, with the platform of THIS host
+#    (the native slice) and `any` (the platform-independent thin crate).
+python3 $KYLIN_OPC_DIR/KylinArtifacts/scripts/kyart.py pull \
+    --product kylinmask --version v0.1.0 --platform any --out vendor
+python3 $KYLIN_OPC_DIR/KylinArtifacts/scripts/kyart.py pull \
+    --product kylinmask --version v0.1.0 --platform <os-arch> --out vendor
+
+# 2. Unpack: the thin crate (Cargo.toml / build.rs / src/ at the archive root)
+#    and the core slice (lib/<os-arch>/libkylinmask.* + include/kylinmask.h).
+tar -xzf vendor/kylinmask-0.1.0-rust-any.tar.gz -C vendor/kylinmask-crate
+tar -xzf vendor/kylinmask-0.1.0-<os-arch>.tar.gz   -C vendor/kylinmask-core
+
+# 3. Build the thin crate against the extracted core. The binary path comes
+#    from the agreed environment variable — never a hardcoded absolute path.
+KYLINMASK_LIB_DIR=$PWD/vendor/kylinmask-core/lib/<os-arch> \
+    cargo build --manifest-path vendor/kylinmask-crate/Cargo.toml
 ```
+
+Upgrading = change the version in the pull command (or in the committed `kylinartifacts.json` + `kylinartifacts.lock` when using `kyart add` / `kyart install`) and re-pull; there is no other drift point. The committed manifest **never** pins `platform: "auto"` — omit the field and let the tool resolve the host, or pin an explicit `<os-arch>` target; if you co-develop SDK and app on one host via the `-dev` link loop, exit that loop (publish `-rcN`, re-declare, `kyart install`) before any release.
 
 ```rust
 use libloading::{Library, Symbol};
 use std::ffi::{CStr, CString};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // host-suffix: vendor/libkylinmask.{dylib,so,dll}
-    let lib = unsafe { Library::new("vendor/libkylinmask.dylib") }?;
+    // host-suffix: vendor/kylinmask-core/lib/<os-arch>/libkylinmask.{dylib,so,dll}
+    let lib = unsafe { Library::new("vendor/kylinmask-core/lib/darwin-arm64/libkylinmask.dylib") }?;
     let create: Symbol<unsafe extern "C" fn(*const i8, usize, *mut i32) -> *mut ()> =
         unsafe { lib.get(b"kylinmask_create") }?;
     let destroy: Symbol<unsafe extern "C" fn(*mut ())> =
@@ -94,22 +114,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-> The lib suffix (`vendor/libkylinmask.{dylib,so,dll}`) depends on the host OS. Pin the version in `kylinartifacts.json` (written by `pull-kylinmask.py`); never `git`-depend on this repo. See the `consume-kylin-sdk` skill for the canonical consumer pattern (env-based load, runtime `dlopen`, fail-open).
+> The lib suffix depends on the host OS. Pin the version in `kylinartifacts.json` (written by `kyart add`); never `git`-depend on this repo. Wrappers locate the binary by the agreed lookup order — explicit env path / fixed `vendor/` directory, then system paths — and **fail hard** when the core library cannot be loaded: there is no fallback implementation in any language SDK. See the `consume-kylin-sdk` skill for the canonical consumer pattern.
 
 ## Multi-Language SDKs
 
 | Language | Directory | Status | Integration |
 |----------|-----------|--------|-------------|
-| Rust | `core/` (crate `kylinmask`) | ✅ Verified | Native zero-overhead API |
+| Rust | `core/` (crate `kylinmask`) + `wrappers/rust/` (thin FFI crate, ships as `rust-any`) | ✅ Verified | Native zero-overhead API; thin crate links the prebuilt core |
 | C++ | `wrappers/cpp/` | ✅ Verified | Header + link `libkylinmask` |
 | Python | `wrappers/python/` | ✅ Verified | Load dynamic lib via `ctypes` |
 | Node‑TS | `wrappers/node/` | ✅ Verified | NAPI native plugin (`npm run build`) |
 | Go | `wrappers/go/` | ✅ Verified | `cgo` link `libkylinmask` |
 | Java | `wrappers/java/` | ✅ Verified | Load `libkylinmask` via JNA |
 | Swift | `wrappers/swift/` | ✅ Verified | SPM package, C-FFI (`CKylinMask`) |
-| Kotlin | `wrappers/kotlin/` | ✅ Verified | Kotlin facade + JNA (reuses Java SDK) |
+| Kotlin | `wrappers/kotlin/` | ✅ Verified | Kotlin facade + JNA (reuses Java SDK); Android AAR with embedded core |
 | Dart | `wrappers/dart/` | ✅ Verified | `dart:ffi` over `libkylinmask`; native lib required (hard error if absent) |
 | JS‑lite | `wrappers/js-lite/` | ✅ Verified | WebAssembly binding over the Rust core (browser / Electron / mini-program) — no JS fallback |
+| ArkTS | `wrappers/arkts/` | ✅ Verified | NAPI bridge (`kylinmask_napi.so`) over the C-ABI, packaged as an OpenHarmony HAR (`arkts-ohos-arm64`) |
 
 > ✅ Verified = passes this repo's CI and local smoke tests; 📦 Source ready = complete source with build instructions (corresponding toolchain required to run).
 
@@ -123,16 +144,17 @@ KylinMask is a **commercial closed-source SDK** distributed to only two destinat
 
 | Destination | Audience | Contents | How to obtain |
 |-------------|----------|----------|---------------|
-| **KylinArtifacts** (product `kylinmask`) | **Kylin internal apps** (CeXia / JinJinXia / LianXia / KuXia / FaXia / RecXia …) | Native lib `libkylinmask` + header `kylinmask.h`, per `os-arch` platform | `python3 $KYLIN_OPC_DIR/KylinArtifacts/scripts/kyart.py pull --product kylinmask --version v1.2.0 --platform <os-arch> --out vendor` |
+| **KylinArtifacts** (product `kylinmask`) | **Kylin internal apps** (CeXia / JinJinXia / LianXia / KuXia / FaXia / RecXia …) | Native lib `libkylinmask` + header `kylinmask.h`, per `os-arch` platform | `python3 $KYLIN_OPC_DIR/KylinArtifacts/scripts/kyart.py pull --product kylinmask --version v0.1.0 --platform <os-arch> --out vendor` |
 | **`KylinMask-SDK` repo Releases** | **External / authorized parties** | Cross-platform binary packages and per-language distribution artifacts | GitHub `KylinLabAI/KylinMask-SDK` Releases (Gitee `KylinLab/KylinMask-SDK` is a mirror) |
 
 Rules:
 
 - **Binaries are the default delivery form — for every language, including Rust**. No consumer (Rust included) `git`-depends on this repo's source; all consumers pull the prebuilt `libkylinmask` from KylinArtifacts and link it via the C-ABI (see [Quick Start (Rust)](#quick-start-rust)). The `core/` crate is the source build, not a published consumer dependency.
+- **Consumer flow** (`kylin-sdk-architecture.md` §8; `.unify_artifact_consumption.md` §1): the consumer declares the **language** (`kyart add` / the `languages` field of `kylinartifacts.json`) and the tool **resolves the platform** — a committed manifest **never** pins `platform: "auto"` (omit it, or pin an explicit `<os-arch>` target for cross builds). The binary path reaches the wrapper through the agreed convention — env variable or the fixed `vendor/` directory — never a hardcoded absolute path. **Upgrading = change the version and re-pull** (`kyart update`, or edit `kylinartifacts.json` + `kyart install`); there is no other drift point. Same-host SDK↔App co-development uses the unpublished `-dev` link loop, which **must be exited** (publish `-rcN`, re-declare, `kyart install`) before any release — never ship from a `-dev` link (`.unify_artifact_consumption.md` §5.1).
 - **Binaries do not enter git**; they exist only as Release Assets; the release repo itself holds no source.
-- The single source of truth for the version is the `[workspace.package] version` in `Cargo.toml`; the release tag is `v<ver>`, and each language wrapper version aligns with it.
+- The single source of truth for the version is the `[workspace.package] version` in `Cargo.toml`; the release tag is `kylinmask-v<ver>` (annotated), and each language wrapper version aligns with it.
 - Release entry point (canonical): `python3 scripts/build.py publish` (the single build-script contract; it delegates build/test to `scripts/local.py`, packaging to `scripts/local.py package` / `scripts/package_bindings.py`, and the push to `kyart.py`). `build.py` is the ONLY accepted entry point for local dev and CI. `scripts/package.py` / `scripts/local.py` are internal implementation helpers, not a second, independent release path — and there is no other publish path at all: the private `scripts/publish.py` previewer was removed so the `--release-type` derivation exists in exactly one place. Preview without side effects: `python3 scripts/build.py publish --dry-run` (prints the would-be flow and exits 0 — no build, no packaging, no upload).
-- **CI**: two tracks, the same per-platform artifacts. `.woodpecker/*.yaml` runs on the private-network fleet — the authoritative path there, and it has **no forge webhook**, so a release run is started by a manual trigger carrying the version; `.github/workflows/release.yml` runs on GitHub, triggered by pushing a `v*` tag. Each track builds `kylinmask-<version>-<platform>.tar.gz` and then ships via the same two routes — **internal** KylinArtifacts (`publish-kylinartifacts`, via `kyart.py publish`) and **external** `publish-sdk-repo` + `mirror-gitee` (dual-platform Release for the `KylinMask-SDK` repo); on the Woodpecker track those three steps are the `publish-hub` step of `release-hub.yaml`. The source repo itself **does not create a Release**.
+- **CI**: two tracks, the same per-platform artifacts. `.woodpecker/*.yaml` runs on the private-network fleet — the authoritative path there, and it has **no forge webhook**, so a release run is started by a manual trigger carrying the version; `.github/workflows/release.yml` runs on GitHub, triggered by pushing a `kylinmask-v*` tag. Each track builds `kylinmask-<version>-<platform>.tar.gz` and then ships via the same two routes — **internal** KylinArtifacts (`publish-kylinartifacts`, via `kyart.py publish`) and **external** `publish-sdk-repo` + `mirror-gitee` (dual-platform Release for the `KylinMask-SDK` repo); on the Woodpecker track those three steps are the `publish-hub` step of `release-hub.yaml`. The source repo itself **does not create a Release**.
 
 > KylinArtifacts is dual-hosted: code / `manifest.json` live in the Gitee primary repo; binary assets are on GitHub Releases only, with sha256 verification; `kylinmask` is a target artifact directory registered in its `design.md`.
 > See `KylinLab.OPC/KylinAgents/knowledges/full-stack-software-engineer/ReleaseAndDistribution/unified-build-publish-engine.md` for the full release process.
