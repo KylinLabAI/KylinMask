@@ -1,5 +1,15 @@
+// Swift-visible name for the core C ABI.
+//
+// `include/kylinmask.h` is a byte-identical copy of core/include/kylinmask.h
+// (auto-synced by scripts/local.py `sync_swift_header` — byte-compared and
+// copied on drift; re-copy manually only outside local.py).
+//
+// No `link "kylinmask"` directive: the library link is declared per platform
+// on the `KylinMask` target (Package.swift `linkerSettings`) — macOS links
+// libkylinmask dynamically; iOS (and every other platform) is linked by the
+// app itself against the static KylinMask.xcframework from the `ios-arm64`
+// slice, so autolinking a dynamic library here would be wrong.
 module CKylinMask {
     header "include/kylinmask.h"
-    link "kylinmask"
     export *
 }
