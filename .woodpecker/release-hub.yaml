@@ -59,6 +59,16 @@ steps:
         from_secret: GITEE_RELEASE_TOKEN
     commands:
       - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # Publish contract §13: the release tag is `<product>-v<version>`; the
+      # scripts' asset version token stays v-prefixed — strip the product prefix
+      # once, here (a bare `v*` manual input passes through unchanged).
+      - export VERSION="${TAG#kylinmask-}"
+      # The hub's default clone does not fetch tags; the publish-contract tag
+      # gate (build.py: official = fail-closed on the annotated
+      # `kylinmask-v<version>` tag) and the release-note derivation both need
+      # the tag object locally. Best-effort: a missing tag must still produce
+      # the gate's own instructive failure, never a silent skip.
+      - git fetch --depth 1 origin "refs/tags/$TAG" || echo "  (tag $${TAG} not on origin — official publish will fail-closed; rc publishes warn)"
       # Gitee git access. The store's Gitee primary is PRIVATE, so the same env-config
       # as ci-hub.yaml is required BEFORE any git/Gitee operation: an empty http(s).proxy
       # (the agent's global socks5 proxy breaks git's GnuTLS handshake to gitee.com — curl
@@ -132,7 +142,7 @@ steps:
       # 2) consolidated compiler-free -any bundles (each embeds every platform's core lib;
       #    the JVM bundles are assembled HERE from the jars the builders compiled — the hub
       #    itself never runs Gradle/JDK; see the Rule 0 note)
-      - python3 scripts/package_bindings.py --version "$TAG" --strict --lang python --lang dart --lang node --lang go --lang java --lang kotlin
+      - python3 scripts/package_bindings.py --version "$VERSION" --strict --lang python --lang rust --lang dart --lang node --lang go --lang java --lang kotlin
       - ls -l build/dist/
       # drop the transport inputs (the builder-compiled JVM jars + the node package tree):
       # they are NOT assets — each -any bundle already embeds the jar — and the GitHub/Gitee
@@ -152,7 +162,7 @@ steps:
       # fixed at the source (KylinArtifacts/scripts/publish.py), so kyart creates the
       # release itself. Removed deliberately: leaving it would mask a regression, and it
       # minted the release against a branch tip.
-      - python3 "$SCRIPT" publish --version "$TAG" --strict
+      - python3 "$SCRIPT" publish --version "$VERSION" --strict
       # 4b) P7 / TODO-003 store-mode cell (linux-x64): pull the version the hub
       #     JUST published and run the Python sample against it with NO
       #     build-tree lib (`--store`). This is the gate's own honesty check: a
@@ -161,7 +171,7 @@ steps:
       #     ctypes-only) instead of `build.py test`. The remaining six
       #     published platforms are declared as cells in the GitHub release
       #     track (release.yml: store-mode / store-mode-ohos).
-      - python3 scripts/e2e.py --lang python --platform linux-x64 --store "$TAG" --nightly --report "build/e2e/matrix-store-linux-x64.json" --strict
+      - python3 scripts/e2e.py --lang python --platform linux-x64 --store "$VERSION" --nightly --report "build/e2e/matrix-store-linux-x64.json" --strict
       # GUARD: a pre-release (-rc) must NEVER get a public release — KylinArtifacts only.
       # 5) GitHub release (external / licensed consumers)
       - |
@@ -209,7 +219,8 @@ steps:
         if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
           echo "  Gitee tag $${TAG} already exists — not moved (Engine §14)."
         else
-          git tag "$TAG" && git push origin "$TAG"
+          # Annotated (publish contract §13); the note is the release body.
+          git tag -a "$TAG" -m "$NOTES" && git push origin "$TAG"
         fi
         # -f: an API error must fail the step, never print "published" after a silent 4xx/5xx
         # The token travels in a shell variable and reaches curl on STDIN (--data @-,

@@ -36,8 +36,11 @@ With `--version` omitted the script probes, in order and taking the first compli
    `Cargo.toml` → `0.1.0`);
 2. the repo's **plain version files** — `VERSION`, `version.txt`, `kylinmask.version`,
    `kylinmask_*.version`;
-3. the repo's **own newest `v*` git tag** (`git tag --list 'v*' --sort=-v:refname`) — a last
-   resort for a language that ships no version manifest at all (a Go CLI has no version field).
+3. the repo's **own newest `<product>-v*` git tag** (`git tag --list 'kylinmask-v*'
+   --sort=-v:refname`) — a last resort for a language that ships no version manifest at all
+   (a Go CLI has no version field). Legacy bare `v*` tags are still read while existing
+   pins migrate, but the publish contract now requires the product-prefixed, annotated
+   shape — bare version tags must never be created again (`build.py publish` refuses them).
 
 None available → **hard failure** (never a silent `dev`).
 

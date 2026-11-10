@@ -16,12 +16,16 @@ Asset matrix (mirrors AGENTS.md "Distribution Policy": wrappers ship THIN —
 no bundled core libs and no headers. The core is published as its own
 `<os>-<arch>` slice and assembled at `<version>/lib/<slug>/`, which every
 loader reaches at `../lib/<slug>`; `assert_thin` fails the pack otherwise.
-Rust and Go remain the registry-forced source exceptions):
+Go remains the registry-forced source exception (thin cgo source); Rust
+consumers pull the SAME thin shape as every other language — the `rust-any`
+FFI crate resolves the core binary from the artifact store, never from a
+git tag or this repo's source):
 
     language  asset                                form
     --------- ------------------------------------ -----------------------------
     cpp       (the native kylinmask-<v>-<plat>.tgz carries .h + .hpp + libs)
-    rust      (no asset — consumers pin the git tag)
+    rust      kylinmask-<v>-rust-any.tar.gz        thin FFI crate (extern "C" decls; core resolved
+                                                   via KYLINMASK_LIB_DIR / the artifact store)
     python    kylinmask-<v>-python-any.tar.gz      ctypes package (thin)
     dart      kylinmask-<v>-dart-any.tar.gz        pub package (dart:ffi over the Rust core, thin)
     node      kylinmask-<v>-ts-any.tar.gz          npm pack (dist JS + addon source, thin); `--lang node`
@@ -102,7 +106,7 @@ WASM_TARGET_DIR = REPO_ROOT / "build" / "wasm32"
 # in git status (same policy as scripts/package.py).
 os.environ["CARGO_TARGET_DIR"] = str(WASM_TARGET_DIR)
 
-LANGS = ["python", "dart", "node", "js-lite", "java", "kotlin", "go", "swift", "arkts"]
+LANGS = ["python", "rust", "dart", "node", "js-lite", "java", "kotlin", "go", "swift", "arkts"]
 
 # Apple platforms an XCFramework covers (label: swift-apple-universal).
 SWIFT_UNIVERSAL_PLATFORMS = ["darwin-arm64", "darwin-x64", "ios-arm64"]
@@ -248,6 +252,19 @@ def extract_native(tarball, dest):
         tf.extractall(dest)
 
 
+def native_lib_dir(native, plat):
+    """The `lib/` of an extracted native core tarball, for `plat`.
+
+    The publish contract (kylin-sdk-architecture.md §5) addresses the slice as
+    `lib/<os>-<arch>/`; the coordinated migration (TODO-011) also tolerates the
+    legacy flat `lib/` layout so one packaging version can read both stores.
+    """
+    wrapped = native / "lib" / plat
+    if wrapped.is_dir():
+        return wrapped
+    return native / "lib"
+
+
 def stage_native(plat, version):
     """Extract a built native tarball into build/<plat>/release/stage/{lib,include}
     so host-side packaging (node-gyp / gradle) can find the native lib on a runner
@@ -261,8 +278,8 @@ def stage_native(plat, version):
     with tempfile.TemporaryDirectory() as tmp:
         native = Path(tmp) / "native"
         extract_native(tgz, native)
-        for sub in ("lib", "include"):
-            src = native / sub
+        lib_src = native_lib_dir(native, plat)
+        for sub, src in (("lib", lib_src), ("include", native / "include")):
             if not src.exists():
                 continue
             dst = dest / sub
@@ -304,7 +321,7 @@ def bundle_native_libs(staging, platforms, version, lib_subdir="lib",
             extract_native(tgz, native)
             dest_lib = lib_root / plat
             dest_lib.mkdir(parents=True, exist_ok=True)
-            src_lib = native / "lib"
+            src_lib = native_lib_dir(native, plat)
             if src_lib.exists():
                 shutil.copytree(src_lib, dest_lib, dirs_exist_ok=True)
             if with_include and not include_dir.exists() \
@@ -669,12 +686,16 @@ class Packer:
         with tempfile.TemporaryDirectory() as staging:
             staging = Path(staging)
             with tarfile.open(native, "r:gz") as tf:
+                # Contract layout lib/<os>-<arch>/… (TODO-011); the legacy flat
+                # lib/libkylinmask.so is tolerated while the store migrates.
                 member = next((m for m in tf.getmembers()
-                               if m.name == "lib/libkylinmask.so" and m.isfile()), None)
+                               if m.name in ("lib/android-arm64/libkylinmask.so",
+                                             "lib/libkylinmask.so") and m.isfile()),
+                              None)
                 if member is None:
-                    return self.skip(lang, f"{native.name} has no lib/libkylinmask.so")
+                    return self.skip(lang, f"{native.name} has no libkylinmask.so")
                 tf.extract(member, staging)
-            so = staging / "lib" / "libkylinmask.so"
+            so = staging / member.name
             with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
                 zf.write(manifest, "AndroidManifest.xml")
                 zf.write(jars[0], "classes.jar")
@@ -788,6 +809,45 @@ class Packer:
         self.assert_thin(dest, "swift-any")
         self.done("swift", dest)
 
+    def pack_rust(self):
+        """Ship the Rust wrapper as a THIN FFI crate (rust-any).
+
+        wrappers/rust declares ONLY the C-ABI externs (no masking logic, no core
+        source, no git-tag pinning): build.rs points rustc at the core library
+        through KYLINMASK_LIB_DIR / KYLINMASK_LIB, which consumers resolve from
+        the artifact store (pull-kylinmask.py → vendor/). The crate version is
+        stamped to the release version at pack time (same pack-time stamping as
+        the ArkTS HAR), so the published asset and every other wrapper report
+        the same pinned version. Sources only — tests/examples reference
+        repo-relative fixtures that do not exist outside this checkout.
+        """
+        src = WRAPPERS / "rust"
+        if not (src / "Cargo.toml").is_file():
+            return self.skip("rust", f"{src}/Cargo.toml missing")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "rust"
+            root.mkdir(parents=True)
+            for item in ("Cargo.toml", "build.rs", "src", "README.md"):
+                s2 = src / item
+                if not s2.exists():
+                    continue
+                if s2.is_dir():
+                    shutil.copytree(s2, root / item)
+                else:
+                    shutil.copy2(s2, root / item)
+            # The crate version IS the release version (semver: the `v` is
+            # dropped; a `-rcN` suffix is a valid semver prerelease and stays).
+            cargo = root / "Cargo.toml"
+            text = cargo.read_text(encoding="utf-8")
+            text = re.sub(r'^(version\s*=\s*")[^"]*(")',
+                          r"\g<1>%s\g<2>" % self.version.lstrip("v"),
+                          text, count=1, flags=re.MULTILINE)
+            cargo.write_text(text, encoding="utf-8")
+            dest = self.asset_path("rust-any")
+            tar_tree(root, dest)
+            self.assert_thin(dest, "rust-any")
+        self.done("rust", dest)
+
     # ── policy notes (no asset by design) ────────────────────────────────────
     @staticmethod
     def note(lang, why):
@@ -819,6 +879,11 @@ def main():
     args = ap.parse_args()
 
     version = args.version or f"v{read_version()}"
+    # CI passes the official tag (`kylinmask-vX.Y.Z`) straight through; the
+    # asset version token stays the v-prefixed version (same normalization as
+    # build.py resolve_version — one shape in, one shape on disk).
+    if version.startswith(PRODUCT + "-v"):
+        version = version[len(PRODUCT) + 1:]
     if not version.startswith("v"):
         version = f"v{version}"
     langs = args.lang or LANGS
@@ -837,8 +902,6 @@ def main():
 
     Packer.note("cpp", "no separate asset — the native tarball already "
                        "carries .h + .hpp + libs")
-    Packer.note("rust", "no asset — consumers pin the git tag (AGENTS.md "
-                        "Distribution Policy)")
 
     pk = Packer(version, strict=args.strict, platform=build_platform,
                 platforms=platforms)
@@ -846,6 +909,8 @@ def main():
         print(f"\n=== package [{lang}] ===")
         if lang == "python":
             pk.pack_python()
+        elif lang == "rust":
+            pk.pack_rust()
         elif lang == "dart":
             pk.pack_dart()
         elif lang == "node":
