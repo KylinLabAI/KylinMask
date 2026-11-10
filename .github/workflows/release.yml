@@ -678,3 +678,168 @@ jobs:
           echo "  Gitee release published!"
           echo "  URL: https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/tag/${{ github.event.inputs.RELEASE_TAG }}"
           echo "============================================"
+
+  # ─── Store-mode verification: one cell per published platform ────────────
+  # Every cell resolves the released core package from KylinArtifacts (sha256
+  # fail-closed via `kyart pull`) into a version-keyed store prefix and runs
+  # the deterministic no-network sample suite against it. The harness runs in
+  # `--store` mode: no local build-tree library path exists, and a missing or
+  # unverifiable package fails the cell instead of degrading to a skip.
+  # Hosts: darwin-x64 gets a REAL x64 host (macos-13) because the arm64 fleet
+  # cannot load the x86_64 dylib; ios-arm64 runs the published XCFramework as
+  # a simulator XCTest; android-arm64 reuses the ci.yml android emulator
+  # provisioning against the published .so.
+  store-mode:
+    name: Store-mode verification (${{ matrix.platform }})
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
+    needs: [publish-kylinartifacts, publish-sdk-repo]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+            lang: python
+          - os: macos-13
+            platform: darwin-x64
+            lang: python
+          - os: macos-latest
+            platform: darwin-arm64
+            lang: python
+          - os: windows-latest
+            platform: windows-x64
+            lang: python
+          - os: macos-latest
+            platform: ios-arm64
+            lang: swift
+          - os: macos-latest
+            platform: android-arm64
+            lang: kotlin
+    env:
+      TAG: ${{ github.event.inputs.RELEASE_TAG }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-java@v4
+        if: matrix.platform == 'android-arm64'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        if: matrix.platform == 'android-arm64'
+        with:
+          gradle-version: "8.10.1"
+      - name: Install xcodegen (iOS store cell)
+        if: matrix.platform == 'ios-arm64'
+        run: brew install xcodegen
+      - name: Provision KylinArtifacts tooling (kyart CLI)
+        # `kyart pull` is the store-side verification (download + sha256 +
+        # extract). Neither the version pin nor the store repo is hard-coded:
+        # both are repo variables (Rule 18), mirroring publish-kylinartifacts.
+        env:
+          KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+        run: |
+          set -euo pipefail
+          KA_DIR="$RUNNER_TEMP/kylinartifacts"
+          echo "KYLINARTIFACTS_DIR=$KA_DIR" >> "$GITHUB_ENV"
+          if [ "$KYLINARTIFACTS_VERSION" = "master" ]; then
+            echo "::warning::KYLINARTIFACTS_VERSION unset — cloning the default branch."
+          fi
+          git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" \
+            "https://github.com/${KYLINARTIFACTS_REPO}.git" "$KA_DIR"
+      - name: Provision the Android SDK + arm64 emulator (Android store cell)
+        if: matrix.platform == 'android-arm64'
+        shell: bash
+        run: |
+          SDK="$ANDROID_HOME"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK/emulator" >> "$GITHUB_PATH"
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager "platform-tools" "emulator" "platforms;android-35" \
+                     "build-tools;35.0.0" "system-images;android-31;default;arm64-v8a"
+          echo no | avdmanager create avd -n km-arm64 \
+                     -k "system-images;android-31;default;arm64-v8a" --force
+          nohup emulator -avd km-arm64 -no-window -no-audio -no-boot-anim > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          adb wait-for-device
+          for i in $(seq 1 180); do
+            [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+            sleep 5
+          done
+          adb shell getprop ro.product.cpu.abi
+      - name: Store-mode E2E against the published package (script-owned)
+        # e2e.py is called directly here (compiler-less hosts / sample-only
+        # runs), so the nightly profile and the matrix report must be explicit
+        # CLI arguments — the KYLINMASK_E2E_ARGS env channel is only forwarded
+        # by `build.py test`.
+        shell: bash
+        run: |
+          python3 scripts/e2e.py --lang ${{ matrix.lang }} \
+            --platform ${{ matrix.platform }} --store "$TAG" --nightly \
+            --report "build/e2e/matrix-store-${{ matrix.platform }}.json" --strict
+      - name: Publish store-mode E2E matrix report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-matrix-store-${{ matrix.platform }}
+          path: build/e2e/matrix-*.json
+          if-no-files-found: ignore
+
+  # OHOS store-mode cell: only a self-hosted host can drive hvigor + hdc + an
+  # OHOS device (same convention and inert-by-default gating as ci.yml's
+  # ohos-device job). The thin NAPI bridge is built from source — it is wrapper
+  # glue, not part of the published core package — while libkylinmask.so itself
+  # resolves from the store.
+  store-mode-ohos:
+    name: Store-mode verification (ohos-arm64, self-hosted device)
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc') && vars.OHOS_DEVICE_HOST != ''
+    needs: [publish-kylinartifacts, publish-sdk-repo]
+    runs-on: [self-hosted, "${{ vars.OHOS_DEVICE_HOST }}"]
+    env:
+      TAG: ${{ github.event.inputs.RELEASE_TAG }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-ohos
+      - name: Provision KylinArtifacts tooling (kyart CLI)
+        # Same store-side provisioning as the store-mode job above (Rule 18:
+        # neither version nor repo is hard-coded).
+        env:
+          KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          KA_DIR="$RUNNER_TEMP/kylinartifacts"
+          echo "KYLINARTIFACTS_DIR=$KA_DIR" >> "$GITHUB_ENV"
+          if [ "$KYLINARTIFACTS_VERSION" = "master" ]; then
+            echo "::warning::KYLINARTIFACTS_VERSION unset — cloning the default branch."
+          fi
+          git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" \
+            "https://github.com/${KYLINARTIFACTS_REPO}.git" "$KA_DIR"
+      - name: Build the thin ArkTS NAPI bridge (script-owned)
+        shell: bash
+        run: |
+          python3 "$SCRIPT" build --platform ohos-arm64 --lang arkts \
+            --version "$TAG" --allow-cross --strict
+      - name: Store-mode E2E against the published package (script-owned)
+        # Explicit --nightly/--report arguments: e2e.py does not read the
+        # KYLINMASK_E2E_ARGS env channel (that is `build.py test`'s forwarder).
+        shell: bash
+        run: |
+          python3 scripts/e2e.py --lang arkts --platform ohos-arm64 \
+            --store "$TAG" --nightly \
+            --report "build/e2e/matrix-store-ohos-arm64.json" --strict
+      - name: Publish store-mode E2E matrix report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-matrix-store-ohos-arm64
+          path: build/e2e/matrix-*.json
+          if-no-files-found: ignore
