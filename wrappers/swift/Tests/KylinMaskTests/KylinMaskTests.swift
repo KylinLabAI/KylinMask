@@ -48,11 +48,11 @@ final class KylinMaskTests: XCTestCase {
         let document = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         let cases = try XCTUnwrap(document["cases"] as? [[String: Any]])
         XCTAssertFalse(cases.isEmpty)
+        var skipped = 0
 
         for c in cases {
             let name = try XCTUnwrap(c["name"] as? String)
-            let input = try XCTUnwrap(c["input"] as? String)
-            let expected = try XCTUnwrap(c["expected"] as? String)
+            let kind = (c["kind"] as? String) ?? "mask"
             let engine: Engine
             if let cfg = c["config"] {
                 let cfgJSON = String(data: try JSONSerialization.data(withJSONObject: cfg), encoding: .utf8)
@@ -60,7 +60,52 @@ final class KylinMaskTests: XCTestCase {
             } else {
                 engine = try Engine()
             }
-            XCTAssertEqual(engine.mask(input), expected, "case \(name) diverged")
+            // ARC-managed: the wrapper releases the native handle in deinit.
+
+            switch kind {
+            case "mask":
+                let input = try XCTUnwrap(c["input"] as? String)
+                let expected = try XCTUnwrap(c["expected"] as? String)
+                XCTAssertEqual(engine.mask(input), expected, "case \(name) diverged")
+            case "batch":
+                let inputs = try XCTUnwrap(c["inputs"] as? [String])
+                let expected = try XCTUnwrap(c["expected"] as? [String])
+                XCTAssertEqual(engine.maskBatch(inputs), expected, "case \(name) diverged")
+            case "stream":
+                let chunks = try XCTUnwrap(c["chunks"] as? [String])
+                let expected = try XCTUnwrap(c["expected"] as? String)
+                let stream = try engine.makeStream()
+                var acc = ""
+                for chunk in chunks { acc += stream.push(chunk) }
+                acc += stream.finish()
+                XCTAssertEqual(acc, expected, "case \(name) diverged")
+            case "stats":
+                let inputs = try XCTUnwrap(c["inputs"] as? [String])
+                for text in inputs { _ = engine.mask(text) }
+                let expected = try XCTUnwrap(c["expected"] as? [String: Any])
+                let expectedTotal = try XCTUnwrap(expected["total"] as? Int)
+                let expectedRules = try XCTUnwrap(expected["rules"] as? [String: Int])
+                let stats = engine.stats()
+                XCTAssertEqual(stats.total, UInt64(expectedTotal), "case \(name) diverged (total)")
+                XCTAssertEqual(stats.rules.mapValues(Int.init), expectedRules, "case \(name) diverged (rules)")
+            case "json":
+                let input = try XCTUnwrap(c["input"] as? String)
+                let expected = try XCTUnwrap(c["expected"] as? String)
+                XCTAssertEqual(try engine.maskJSON(input), expected, "case \(name) diverged")
+            case "error":
+                // The KylinMask module wraps the hpp, which passes nil for the
+                // C-ABI `err` out-param — numeric codes are not reachable here.
+                // The exact codes are asserted by the raw-FFI runners
+                // (python/dart/C++/Go); the failure behavior of the same ops is
+                // covered by testStructuredRejectsInvalidJSON.
+                skipped += 1
+                print("skip \(name) (error codes not exposed through the module boundary)")
+            default:
+                XCTFail("unknown case kind: \(kind)")
+            }
+        }
+        if skipped > 0 {
+            print("conformance: \(skipped) fixture case(s) skipped")
         }
     }
 

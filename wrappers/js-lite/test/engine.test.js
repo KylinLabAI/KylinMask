@@ -17,10 +17,38 @@ const loggerV1 = readFileSync(
 );
 
 test('conformance fixtures are byte-identical', () => {
+  let skipped = 0;
   for (const c of fixture.cases) {
-    const eng = new LiteEngine(c.config ? JSON.stringify(c.config) : undefined);
-    assert.equal(eng.mask(c.input), c.expected, `case ${c.name} diverged`);
+    const kind = c.kind ?? 'mask';
+    switch (kind) {
+      case 'mask':
+      case 'json': {
+        const eng = new LiteEngine(c.config ? JSON.stringify(c.config) : undefined);
+        assert.equal(
+          kind === 'mask' ? eng.mask(c.input) : eng.maskJson(c.input),
+          c.expected,
+          `case ${c.name} diverged`
+        );
+        break;
+      }
+      case 'batch': {
+        const eng = new LiteEngine(c.config ? JSON.stringify(c.config) : undefined);
+        assert.deepEqual(eng.maskBatch(c.inputs), c.expected, `case ${c.name} diverged`);
+        break;
+      }
+      case 'stream':
+      case 'stats':
+      case 'error':
+        // Not in the wasm-bindgen export set (mask/maskBatch/maskJson only) —
+        // asserted by the native runners (see test/README.md coverage table).
+        skipped++;
+        console.log(`skip ${c.name} (${kind} not in the wasm export set)`);
+        break;
+      default:
+        assert.fail(`unknown case kind: ${kind}`);
+    }
   }
+  if (skipped) console.log(`conformance: ${skipped} fixture case(s) skipped`);
 });
 
 test('masks phone, idcard, bankcard, email and IP like the core', () => {
