@@ -74,9 +74,13 @@ steps:
       # appended per-command guard from aborting on rmdir's exit code.
       - cmd /c "if exist build\dist rmdir /s /q build\dist & exit /b 0"
       # smoke + conformance for the toolchains this agent's Windows-side matrix needs
-      # (rust/cpp/python/node + the JVM cells probed below). Each --lang entry also
-      # runs its platform sample (sampleWin{Rust,Cpp,Python,Node,Java,Kotlin}Test) —
+      # (rust/cpp/python + the JVM cells probed below). Each --lang entry also
+      # runs its platform sample (sampleWin{Rust,Cpp,Python,Java,Kotlin}Test) —
       # one NDJSON record per E2E case.
+      # `node` is deliberately absent: the Node addon is built (node-gyp against
+      # the staged core lib) and tested on the macOS builder only, matching the
+      # GitHub windows row (`rust,python`). Listing it here without building it
+      # made `test` die in wrappers/node before the matrix could report.
       # `go` is deliberately absent: cgo needs mingw-w64, which this agent does not
       # carry; the GitHub windows row provisions MSYS2 and runs it there.
       # P7: -rc runs are gate-grade, so they use the nightly profile (E2E-23/32/33
@@ -88,7 +92,7 @@ steps:
       # the moment %DEVTOOLS% carries a Gradle launcher AND kotlinc. The install is
       # agent environment work (out of this workflow's scope); the pointer keeps the
       # step reproducible on a freshly provisioned agent. Without them the line stays
-      # rust,cpp,python,node and a notice prints; with them build.py's strict
+      # rust,cpp,python and a notice prints; with them build.py's strict
       # toolchain probe passes (shutil.which resolves gradle.bat/kotlinc.bat via
       # PATHEXT) and the wrappers' `gradle test` resolves the JNA jar into the Gradle
       # cache before the sample smoke reads it there (scripts/e2e.py jna_jar()).
@@ -100,7 +104,7 @@ steps:
       # Enabling the cells also presumes mavenCentral is reachable from the agent
       # (the wrappers' Gradle dependencies are network-resolved with strict
       # locking) — a provisioning caveat that fails loudly, never silently.
-      - set "LANGS=rust,cpp,python,node"
+      - set "LANGS=rust,cpp,python"
       - set "GRADLE_HOME="
       - set "KOTLINC_HOME="
       - for /d %%G in ("%DEVTOOLS%\gradle-*") do if exist "%%G\bin\gradle.bat" set "GRADLE_HOME=%%G"

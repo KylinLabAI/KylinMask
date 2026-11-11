@@ -4,13 +4,16 @@ import PackageDescription
 
 let package = Package(
     name: "sampleMacSwiftTest",
+    platforms: [.macOS(.v11)],
     dependencies: [
         .package(path: "../../wrappers/swift"),
     ],
     targets: [
         .executableTarget(
             name: "sampleMacSwiftTest",
-            dependencies: [.product(name: "KylinMask", package: "KylinMask")],
+            // SwiftPM identifies a path dependency by its directory name
+            // (`wrappers/swift`), not by the manifest's package name.
+            dependencies: [.product(name: "KylinMask", package: "swift")],
             path: "Sources"
         ),
     ]
