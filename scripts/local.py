@@ -757,11 +757,16 @@ def rust_target(plat):
 
 
 def ensure_rust_target(triple):
-    """Fail early with the fix command when the cross target is not installed."""
-    r = subprocess.run(["rustup", "target", "list", "--installed"],
+    """Fail early with the fix command when the cross target is not installed.
+
+    Probe rustc rather than `rustup target list --installed`: on the Windows
+    agent that subcommand prints nothing (exit 0) even with the target present,
+    while rustc resolves the std libdir correctly.
+    """
+    r = subprocess.run(["rustc", "--print", "target-libdir", "--target", triple],
                        capture_output=True, text=True)
-    installed = set(r.stdout.split()) if r.returncode == 0 else set()
-    if triple not in installed:
+    libdir = r.stdout.strip() if r.returncode == 0 else ""
+    if not libdir or not os.path.isdir(libdir):
         sys.exit(f"error: Rust target {triple} is not installed — run "
                  f"`rustup target add {triple}`")
 
