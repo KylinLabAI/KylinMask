@@ -141,7 +141,13 @@ steps:
       # consolidated compiler-free -any bundles (each embeds every platform's core lib; see
       # the Rule 0 note). The JVM bundles are assembled HERE from the jars the builders
       # compiled — the hub itself never runs Gradle/JDK (Engine §3.1).
-      - python3 scripts/package_bindings.py --version "$VERSION" --strict --lang python --lang rust --lang dart --lang node --lang go --lang java --lang kotlin
+      # The ArkTS HAR embeds the OHOS NAPI bridge, which only the SDK-owning windows
+      # builder can compile; restore its staging path so pack_arkts() can find it, and
+      # drop the transport copy before publish reads build/dist/.
+      - mkdir -p build/ohos-arm64/release/pkg/arkts/arm64-v8a
+      - cp build/dist/kylinmask-arkts-napi-arm64-v8a.so build/ohos-arm64/release/pkg/arkts/arm64-v8a/libkylinmask_napi.so
+      - rm -f build/dist/kylinmask-arkts-napi-arm64-v8a.so
+      - python3 scripts/package_bindings.py --version "$VERSION" --strict --lang python --lang rust --lang dart --lang node --lang go --lang java --lang kotlin --lang arkts
       - ls -l build/dist/
       # drop the transport inputs (the builder-compiled JVM jars + the node package tree):
       # they are NOT assets — each -any bundle already embeds the jar — and `publish` reads

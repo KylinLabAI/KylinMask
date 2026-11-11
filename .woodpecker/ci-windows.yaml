@@ -122,6 +122,12 @@ steps:
       # rust aarch64-unknown-linux-ohos target is provisioned on the agent)
       - python %SCRIPT% build --platform ohos-arm64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
       - python %SCRIPT% package --platform ohos-arm64 --version "%TAG%" --allow-cross --strict
+      # The ArkTS HAR is the one wrapper the hub cannot assemble from a dist tree:
+      # its NAPI bridge embeds the ohos-arm64 core and must be compiled by the SDK
+      # owner (this agent). Build it here and ship the bridge to the hub in dist,
+      # exactly like the JVM jars ci-macos sends for the `-any` bundles.
+      - python %SCRIPT% build --platform ohos-arm64 --lang arkts --version "%TAG%" --allow-cross --strict
+      - copy /y build\ohos-arm64\release\pkg\arkts\arm64-v8a\libkylinmask_napi.so build\dist\kylinmask-arkts-napi-arm64-v8a.so
       # Linux (x64) is built HERE, inside WSL2 — a real Linux environment, so it is a NATIVE
       # build (no cross linker). Two agent-side facts make it work:
       #   1) the distro must carry the toolchain — this Ubuntu originally had only python3 (no
