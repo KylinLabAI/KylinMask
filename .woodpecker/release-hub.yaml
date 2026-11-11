@@ -62,7 +62,9 @@ steps:
       # Publish contract §13: the release tag is `<product>-v<version>`; the
       # scripts' asset version token stays v-prefixed — strip the product prefix
       # once, here (a bare `v*` manual input passes through unchanged).
-      - export VERSION="${TAG#kylinmask-}"
+      # `$${...}` is REQUIRED (Rule 22): the parse layer would otherwise treat
+      # `TAG#kylinmask-` as an undefined name and blank VERSION to "".
+      - export VERSION="$${TAG#kylinmask-}"
       # The hub's default clone does not fetch tags; the publish-contract tag
       # gate (build.py: official = fail-closed on the annotated
       # `kylinmask-v<version>` tag) and the release-note derivation both need

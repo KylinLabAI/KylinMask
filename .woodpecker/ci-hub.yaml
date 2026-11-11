@@ -60,7 +60,11 @@ steps:
       # Publish contract §13: tags are `<product>-v<version>`; the scripts'
       # asset version token stays v-prefixed — strip the product prefix once,
       # here (a bare `v*` manual input passes through unchanged).
-      - export VERSION="${TAG#kylinmask-}"
+      # `$${...}` is REQUIRED (Rule 22): the parse layer would otherwise try to
+      # expand the non-name `TAG#kylinmask-`, find it undefined and blank VERSION
+      # to the empty string (observed: every binding packaged v0.1.0 and the hub
+      # then could not find the rc5 android tarball).
+      - export VERSION="$${TAG#kylinmask-}"
       # The hub's default clone does not fetch tags; the release-note source
       # (annotated `kylinmask-v<version>` tag) and rc-track tag warnings need
       # the tag object locally. Best-effort — a missing tag is a warning here.
