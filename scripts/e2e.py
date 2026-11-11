@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import locale
 import os
 import platform as _platform
 import re
@@ -197,6 +198,10 @@ def run_env(plat: str, stage: Path, extra=None) -> dict:
     env["KYLINMASK_LIB"] = str(stage / "lib" / lib_filename(plat))
     env["KYLINMASK_LIB_DIR"] = libdir
     env["PYTHON_KYLINMASK_LIB"] = str(stage / "lib" / lib_filename(plat))
+    # The Windows agent's console code page (cp936) cannot encode the emoji and
+    # non-GBK text in the shared case suite; pin Python children to UTF-8 so
+    # their NDJSON records survive both the console and the pipe.
+    env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONPATH"] = str(REPO_ROOT / "wrappers" / "python") + os.pathsep + env.get("PYTHONPATH", "")
     if extra:
         env.update(extra)
@@ -225,15 +230,30 @@ def _win_shim(command: list) -> str | None:
     return " ".join(quote(a) for a in command)
 
 
+def _decode(raw: bytes) -> str:
+    """Decode captured sample output without trusting the host code page.
+
+    Python children are pinned to UTF-8 via PYTHONIOENCODING, but native
+    children on the Windows agent write the ANSI code page (cp936); accept
+    either before falling back to replacement characters.
+    """
+    if not raw:
+        return ""
+    for enc in ("utf-8", locale.getpreferredencoding(False)):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            pass
+    return raw.decode("utf-8", "replace")
+
+
 def invoke(cmd, env, cwd=None, check=False):
     argv = [str(c) for c in cmd]
     line = _win_shim(argv)
     r = subprocess.run(line if line else argv, env=env, cwd=str(cwd or REPO_ROOT),
-                       capture_output=True, text=True, shell=bool(line),
-                       # Windows defaults to the OEM/ANSI code page (cp936 on the
-                       # zh-CN agent); sample output is UTF-8 and would raise
-                       # UnicodeDecodeError before the matrix could be parsed.
-                       encoding="utf-8", errors="replace")
+                       capture_output=True, shell=bool(line))
+    r = subprocess.CompletedProcess(r.args, r.returncode,
+                                    _decode(r.stdout), _decode(r.stderr))
     if check and r.returncode != 0:
         sys.exit(f"error: command failed (rc={r.returncode}): {' '.join(argv)}\n"
                  f"{r.stdout[-2000:]}{r.stderr[-2000:]}")
@@ -1223,6 +1243,13 @@ def run_mobile(args, plat, manifest):
 
 
 def main():
+    # The harness prints case payloads verbatim; a cp936 console would abort the
+    # report on the first non-GBK character.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--lang", nargs="+", required=True, help="sample language(s)")
     p.add_argument("--platform", default=None, help="platform slug (default: host)")
