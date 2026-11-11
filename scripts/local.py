@@ -840,8 +840,34 @@ def assemble_ios_xcframework(dry_run=False):
                      "ios-sim-arm64 / ios-sim-x64 first)")
     if not have("xcodebuild"):
         fail_or_skip("xcodebuild not on PATH — XCFramework assembly cannot run")
+    inputs = [device] + sims
+    if len(sims) > 1:
+        # Xcode 26's `xcodebuild -create-xcframework` keys a slice on
+        # platform+variant, not on arch, so two separate simulator libraries
+        # fail with "Both 'ios-arm64-simulator' and 'ios-x86_64-simulator'
+        # represent two equivalent library definitions" (rc=70). Merge them
+        # into ONE fat simulator archive first — the canonical
+        # `ios-arm64_x86_64-simulator` slice — and hand xcodebuild a single
+        # simulator library. The fat archive is a build-stage input, so it
+        # lives beside `stage/` (never inside it, where `package` would ship it).
+        if not have("lipo"):
+            fail_or_skip("lipo not on PATH — simulator slices cannot be merged "
+                         "into one XCFramework library")
+        fat = stage_dir_for(IOS_DEVICE).parent / "xcframework-input" / IOS_STATIC_LIB
+        merge = (["lipo", "-create"] + [str(lib) for lib, _ in sims]
+                 + ["-output", str(fat)])
+        print(f"==> {' '.join(merge)}")
+        if not dry_run:
+            fat.parent.mkdir(parents=True, exist_ok=True)
+            if fat.exists():
+                fat.unlink()
+            r = subprocess.run(merge)
+            if r.returncode != 0:
+                sys.exit(f"error: lipo -create failed (rc={r.returncode})")
+        inputs = [device, (fat, sims[0][1])]
+
     cmd = ["xcodebuild", "-create-xcframework"]
-    for lib, inc in [device] + sims:
+    for lib, inc in inputs:
         cmd += ["-library", str(lib), "-headers", str(inc)]
     cmd += ["-output", str(out)]
     print(f"==> {' '.join(cmd)}")
