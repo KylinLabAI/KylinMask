@@ -229,7 +229,11 @@ def invoke(cmd, env, cwd=None, check=False):
     argv = [str(c) for c in cmd]
     line = _win_shim(argv)
     r = subprocess.run(line if line else argv, env=env, cwd=str(cwd or REPO_ROOT),
-                       capture_output=True, text=True, shell=bool(line))
+                       capture_output=True, text=True, shell=bool(line),
+                       # Windows defaults to the OEM/ANSI code page (cp936 on the
+                       # zh-CN agent); sample output is UTF-8 and would raise
+                       # UnicodeDecodeError before the matrix could be parsed.
+                       encoding="utf-8", errors="replace")
     if check and r.returncode != 0:
         sys.exit(f"error: command failed (rc={r.returncode}): {' '.join(argv)}\n"
                  f"{r.stdout[-2000:]}{r.stderr[-2000:]}")

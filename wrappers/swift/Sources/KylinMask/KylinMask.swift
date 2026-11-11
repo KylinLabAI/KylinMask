@@ -63,8 +63,10 @@ public final class Engine {
         defer { cstrs.forEach { free($0) } }
         var ptrs: [UnsafePointer<CChar>?] = cstrs.map { UnsafePointer($0) }
         // `lens` is REQUIRED by the C-ABI (byte lengths; the NUL-terminated
-        // fallback was removed with TODO-013).
-        var lens: [Int] = texts.map { strlen($0.withCString { $0 }) }
+        // fallback was removed with TODO-013). `utf8.count` is the UTF-8 byte
+        // length; escaping a pointer out of `withCString` is undefined
+        // behaviour and yielded 0 for every element.
+        var lens: [Int] = texts.map { $0.utf8.count }
         var arr = kylinmask_mask_batch(rawHandle, &ptrs, &lens, texts.count, nil)
         var result: [String] = []
         for i in 0..<Int(arr.len) {
