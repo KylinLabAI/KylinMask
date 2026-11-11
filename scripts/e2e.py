@@ -136,7 +136,9 @@ CAPABILITIES = {
     "python": {"native-load", "runtime-loader", "version", "default-config",
                "create-errors", "error-codes", "stream", "stats", "concurrency",
                "c-abi", "lib-override", "raw-bytes", "desktop"},
-    "node": {"native-load", "runtime-loader", "version", "stream", "stats",
+    # The NAPI addon links libkylinmask at build time (node-gyp `libraries`), so
+    # there is no runtime core lookup to fail: `--lib` cannot make it exit 2.
+    "node": {"native-load", "version", "stream", "stats",
              "concurrency", "desktop"},
     "js-lite": set(),
     "dart": {"native-load", "runtime-loader", "version", "desktop"},

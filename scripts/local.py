@@ -912,7 +912,9 @@ def cmd_package(args):
             "version": version,
             "platforms": [plat],
             "files": [
-                {"path": str(p.relative_to(payload)),
+                # Archive members always use `/`; a Windows builder's native
+                # separators made validate_release_assets reject every entry.
+                {"path": p.relative_to(payload).as_posix(),
                  "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
                 for p in entries
             ],
