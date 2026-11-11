@@ -100,7 +100,11 @@ public class KylinMask {
 
         void kylinmask_free_string(Pointer p);
 
-        StringArray.ByValue kylinmask_mask_batch(Pointer e, Pointer texts, Pointer lens,
+        // `lens` is a `const size_t*` (REQUIRED since TODO-013). JNA maps a
+        // primitive `long[]` to contiguous 64-bit memory, so it can be passed
+        // directly — declaring it `Pointer` here made the Java source fail to
+        // compile at the call site (`long[] cannot be converted to Pointer`).
+        StringArray.ByValue kylinmask_mask_batch(Pointer e, Pointer texts, long[] lens,
                                                 long count, IntByReference err);
 
         void kylinmask_free_string_array(StringArray a);
