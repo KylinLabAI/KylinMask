@@ -151,8 +151,21 @@ steps:
       - mkdir -p build/ohos-arm64/release/pkg/arkts/arm64-v8a
       - cp build/dist/kylinmask-arkts-napi-arm64-v8a.so build/ohos-arm64/release/pkg/arkts/arm64-v8a/libkylinmask_napi.so
       - rm -f build/dist/kylinmask-arkts-napi-arm64-v8a.so
-      - python3 scripts/package_bindings.py --version "$VERSION" --strict --lang python --lang rust --lang dart --lang node --lang go --lang java --lang kotlin --lang arkts
+      # ONE entry point (`package --lang`); `--platform any` = bindings only, so NO
+      # platform is passed down and every native tarball gathered in build/dist/ is
+      # auto-discovered. CI slice packages stay in build/dist/slices/ as AAR
+      # aggregation inputs and are never publish assets (ScriptContract §2.4 / Engine §3.2).
+      - python3 scripts/build.py package --lang python --platform any --version "$VERSION" --strict
+      - python3 scripts/build.py package --lang rust   --platform any --version "$VERSION" --strict
+      - python3 scripts/build.py package --lang dart   --platform any --version "$VERSION" --strict
+      - python3 scripts/build.py package --lang node   --platform any --version "$VERSION" --strict
+      - python3 scripts/build.py package --lang go     --platform any --version "$VERSION" --strict
+      - python3 scripts/build.py package --lang java   --platform any --version "$VERSION" --strict
+      - python3 scripts/build.py package --lang kotlin --platform any --version "$VERSION" --strict
+      - python3 scripts/build.py package --lang arkts  --platform any --version "$VERSION" --strict
       - ls -l build/dist/
+      # shape gate (fail-closed: 0 = full coverage, 1 = findings, 2 = bad input).
+      - python3 scripts/audit_shape_coverage.py --shape ci/repo-shape.json --generated-dir .woodpecker --build-py scripts/build.py --require-ci-slices
       # drop the transport inputs (the builder-compiled JVM jars + the node package tree):
       # they are NOT assets — each -any bundle already embeds the jar — and `publish` reads
       # build/dist/ directly.

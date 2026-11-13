@@ -225,6 +225,53 @@ NATIVE_PLATFORMS = {
     "android-arm64", "ohos-arm64", "windows-x64",
 }
 
+# Engine §3.2 (D-ABI-007): the emulator system-image ABI follows the HOST CPU, so
+# the ONE published Android AAR carries both JNI ABI directories. `android-x64`
+# is the CI slice that produces the x86_64 library; it is folded in here and is
+# never a publish asset of its own.
+AAR_ARM64_DIR = "arm64-v8a"
+AAR_X64_DIR = "x86_64"
+SLICES_DIR = OUT / "slices"
+
+
+def android_x64_slice(version):
+    """The android-x64 CI slice package (build/dist/slices/), or None."""
+    path = SLICES_DIR / f"{PRODUCT}-{version}-android-x64.slices.tar.gz"
+    return path if path.is_file() else None
+
+
+def fold_android_x64(dest, version):
+    """Copy the x86_64 core libs into `dest` (the AAR's jni/x86_64 staging).
+
+    Two sources, in order: the raw `build/android-x64/release/stage/lib/` tree
+    (the builder that just compiled it) and the CI slice package that rode the
+    bridge to the compiler-free hub. Tar member names are untrusted: only the
+    basename is written into the fixed destination directory, never the path.
+
+    Returns True when a source was present (whether or not it carried a lib) so
+    the caller can tell "no slice in this workspace" from "slice is empty".
+    """
+    dest = Path(dest)
+    present = False
+    raw = REPO_ROOT / "build" / "android-x64" / "release" / "stage" / "lib"
+    if raw.is_dir():
+        for lib in sorted(raw.glob("*.so")):
+            present = True
+            if lib.resolve() != (dest / lib.name).resolve():
+                shutil.copy2(lib, dest / lib.name)
+    package = android_x64_slice(version)
+    if package is not None:
+        present = True
+        with tarfile.open(package, "r:gz") as tf:
+            for member in tf.getmembers():
+                if not (member.isfile() and member.name.endswith(".so")
+                        and "/jni/x86_64/" in "/" + member.name):
+                    continue
+                payload = tf.extractfile(member)
+                if payload is not None:
+                    (dest / Path(member.name).name).write_bytes(payload.read())
+    return present
+
 
 def discover_native_tarballs(version):
     """Scan build/dist/ for every native core tarball present for `version`
@@ -667,8 +714,11 @@ class Packer:
         Android loads native code from the APK's jniLibs, so a thin wrapper
         cannot work there (unlike desktop, where the store assembles
         <version>/lib/<slug>/). `assert_thin` therefore does not apply — the
-        embedded `.so` IS the delivery form, and it is the only ABI published
-        (`android-arm64`).
+        embedded `.so` IS the delivery form.
+
+        Engine §3.2: the emulator's system-image ABI follows the HOST CPU, so the
+        ONE published AAR carries BOTH `jni/arm64-v8a/` (the android-arm64 device
+        build) and `jni/x86_64/` (folded from the android-x64 CI slice).
         """
         lang = "kotlin-android"
         manifest = WRAPPERS / "kotlin" / "android" / "AndroidManifest.xml"
@@ -696,10 +746,24 @@ class Packer:
                     return self.skip(lang, f"{native.name} has no libkylinmask.so")
                 tf.extract(member, staging)
             so = staging / member.name
+            emulator = staging / AAR_X64_DIR
+            emulator.mkdir(exist_ok=True)
+            slice_present = fold_android_x64(emulator, self.version)
+            emulator_libs = sorted(emulator.glob("*.so"))
+            if not slice_present:
+                print(f"-- [{lang}] no android-x64 CI slice in this workspace; the "
+                      f"AAR carries the device ABI only. The CI slice gate owns "
+                      f"cross-workspace coverage (Engine §3.2).")
+            elif not emulator_libs:
+                sys.exit(f"error: [{lang}] the android-x64 CI slice is present but "
+                         f"carries no jni/{AAR_X64_DIR}/*.so — refusing to ship an "
+                         f"arm64-only AAR (Engine §3.2)")
             with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
                 zf.write(manifest, "AndroidManifest.xml")
                 zf.write(jars[0], "classes.jar")
-                zf.write(so, "jni/arm64-v8a/libkylinmask.so")
+                zf.write(so, f"jni/{AAR_ARM64_DIR}/libkylinmask.so")
+                for lib in emulator_libs:
+                    zf.write(lib, f"jni/{AAR_X64_DIR}/{lib.name}")
         self.done(lang, dest)
 
     def pack_arkts(self):

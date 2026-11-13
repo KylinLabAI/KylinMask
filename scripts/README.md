@@ -20,7 +20,8 @@ Recommended path: `scripts/build.py` (the ONLY accepted filename — Engine §2 
 | Parameter | Rule | Anchor |
 |-----------|------|--------|
 | `--lang` | language subset; full value set: ScriptContract §3.1; the value → asset-token mapping in this section is the sole authority (copy: `app-release-build-script-creator/references/lang-token-map.md`). `package` accepts only languages that ship a **binding asset** (`python rust dart node js-lite java kotlin go swift arkts`); `cpp` is a build language whose deliverable ships inside the native tarball (never published as a `-c++-any` asset). `java` and `kotlin` are each a BUILD language with its **own Gradle module** (`wrappers/java`, `wrappers/kotlin`) | §3.1 |
-| `--platform` | `any` or `<os>-<arch>`; `build` / `package` also accept a comma-separated list (one CI matrix row); **must be explicitly pinned**; anything outside the set errors directly, no silent downgrade. `any` is a platform-independent label, not a build target: it produces no native tarball, the link-time bindings (`go`, `swift`) reject it, `build` rejects it, and `package` accepts it only as "do not package native tarballs". A build-time-only slug (`wasm32` / `ios-sim-*`) or an org-policy-disabled slug (`linux-arm64` / `windows-arm64`) is refused at argument time when asked for explicitly — except when that slug IS the host's own native one, which is always legal. `build` alone accepts the `ios-sim-*` slugs (they are XCFramework inputs); `package` still refuses them, so they never enter an asset name | §3.2 |
+| `--platform` | `any` or `<os>-<arch>`; `build` / `package` also accept a comma-separated list (one CI matrix row); **must be explicitly pinned**; anything outside the set errors directly, no silent downgrade. `any` is a platform-independent label, not a build target: it produces no native tarball, `build` rejects it, and `package` accepts it as **bindings only** — no platform is passed down, so the packagers auto-discover every native tarball already in `build/dist/` (the link-time bindings `go` / `swift` keep exactly that embedded coverage). A **CI slice** slug (`ios-sim-x64` / `ios-sim-arm64` / `android-x64`) is a real target packaged only through `--slices`, into `build/dist/slices/`; it never enters an asset name and is always refused without `--allow-cross`. `wasm32` is build-time-only (no native asset). An org-policy-disabled slug (`linux-arm64` / `windows-arm64`) is refused at argument time when asked for explicitly — except when that slug IS the host's own native one, which is always legal | §3.2 |
+| `--slices` | `package` only, CI slice targets only: emit `kylinmask-<version>-<slug>.slices.tar.gz` (+ `.sha256`) into `build/dist/slices/`, never `build/dist/`. Any other slug — including a device target such as `android-arm64` — fails before packaging (Shape contract §4) | §2.4 |
 | `--config` | **top-level** parameter: it must precede the subcommand (`build.py --config <c> build …`), not follow it. Only `release` is implemented — the engine (`scripts/local.py`) pins `CONFIG="release"`, so any other value fails loudly instead of emitting release artifacts under a differently named directory | §3.3 |
 | `--version` | CI passes an exact v-prefixed version, strictly consistent with the source tag; when omitted, read the repo package manifest (a `dev` fallback is an anti-pattern) | §3.3 |
 | `--strict` | **required for CI**: missing toolchain = fatal; local best-effort (prints `skip [lang]`). `package` forwards it to `scripts/package_bindings.py` | §3.4 |
@@ -137,7 +138,7 @@ switches per B3 resolution; per-language switches can be added as those phases l
 
 > Red line: the default `clean` **must not** delete `build/.cache`, otherwise every clean triggers a full re-download of dependencies.
 >
-> `wasm32` is a build-time-only slug (Engine §3): it names no native asset, and `resolve_platform` therefore skips the `--allow-cross` gate for it. The plain `clean` and `clean:all` tiers already sweep `build/wasm32/` (and every `build/<p>/<triple>/<c>` cross layer), so an explicit `--platform wasm32` is never needed.
+> `wasm32` is a build-time-only slug (Engine §3): it names no native asset, and `resolve_platform` therefore skips the `--allow-cross` gate for it. The plain `clean` and `clean:all` tiers already sweep `build/wasm32/` (and every `build/<p>/<triple>/<c>` cross layer), so an explicit `--platform wasm32` is never needed. CI slice slugs are the opposite case: they are real outputs and therefore always require `--allow-cross`.
 
 ## Output layout (OutputFolder §0 / §2)
 
@@ -148,6 +149,7 @@ build/
 ├─ host/<config>/{obj,bin}             # build-machine tools (used during cross-compilation)
 ├─ <platform>/<config>/{gen,obj,lib,bin,stage,test,pkg}
 └─ dist/                               # delivery staging root: output of package, input of publish
+   └─ slices/                          # CI slice packages: inputs to aggregation, NEVER published
 ```
 
 ## host → target matrix (Engine §3 · sole authority for *capability*)
@@ -159,9 +161,9 @@ scope via `configs/build.local.json` (see below). The script never bakes a selec
 
 | Build host | Capable targets (Engine §3) |
 |---|---|
-| macOS | `darwin-arm64` `darwin-x64` `ios-arm64` `ios-sim-*` `android-arm64` `linux-x64` `linux-arm64` `ohos-arm64` `wasm32` |
-| Windows | `windows-x64` `windows-arm64` `android-arm64` `linux-x64` `linux-arm64` `ohos-arm64` `wasm32` *(linux-* via WSL2)* |
-| Linux | `linux-x64` `linux-arm64` `android-arm64` `ohos-arm64` `wasm32` |
+| macOS | `darwin-arm64` `darwin-x64` `ios-arm64` `ios-sim-*` `android-arm64` `android-x64` `linux-x64` `linux-arm64` `ohos-arm64` `wasm32` |
+| Windows | `windows-x64` `windows-arm64` `android-arm64` `android-x64` `linux-x64` `linux-arm64` `ohos-arm64` `wasm32` *(linux-* via WSL2)* |
+| Linux | `linux-x64` `linux-arm64` `android-arm64` `android-x64` `ohos-arm64` `wasm32` |
 
 > **Policy-disabled:** `linux-arm64` / `windows-arm64` are capable but disabled by org
 > policy — they never appear in any environment policy (Engine §3.1) and must not be
@@ -169,9 +171,13 @@ scope via `configs/build.local.json` (see below). The script never bakes a selec
 > in `POLICY_DISABLED` and refuses them at **argument** time (a one-line error, not a
 > mid-build failure) — unless the slug is the host's own native target, which is legal by
 > definition (so an arm64 Linux box may still build `linux-arm64`).
-> `android-x64` is removed from the envelope entirely.
+> `android-x64` IS in the envelope: it is the x86_64 Android emulator **CI slice**
+> (Engine §3.2 / D-ABI-007), packaged only via `--slices` and folded into the single
+> published `android-arm64` AAR as `jni/x86_64/`. It is never a publish-time target.
 
-`wasm32` / `ios-sim-*` are **build-time** slugs only, and **never enter asset names** (Engine §3 "build-time vs publish-time").
+`wasm32` is **build-time-only** and never enters asset names. `ios-sim-*` / `android-x64`
+are **CI slice** slugs: real build outputs packaged by `package --slices` into
+`build/dist/slices/`, also never entering an asset name (Engine §3.2).
 
 ### Local dev scope (`configs/build.local.json`)
 
@@ -277,8 +283,13 @@ Notes:
   `--allow-cross` (plus `rustup target add …`); of the two Darwin slugs, whichever is not
   the host's own (`darwin-x64` on an Intel Mac, `darwin-arm64` on Apple Silicon) is the
   cross one and needs `--allow-cross` too. iOS also builds the `ios-sim-arm64` /
-  `ios-sim-x64` slices (build-only, never packaged); `package --platform ios-arm64`
+  `ios-sim-x64` CI slices; `package --platform <slice> --slices` emits their packages into
+  `build/dist/slices/` (never `build/dist/`), and `package --platform ios-arm64`
   then wraps device + simulator static archives in `KylinMask.xcframework`.
+- `android-x64` is the x86_64 emulator CI slice (`rustup target add x86_64-linux-android`),
+  built on the same macOS host as `android-arm64`. Its slice package is folded into the
+  published AAR at aggregation (`jni/x86_64/` alongside `jni/arm64-v8a/`); it has no
+  asset name of its own.
 - `ohos-arm64` + `--lang arkts` builds the ArkTS NAPI bridge (`libkylinmask_napi.so`,
   staged under the platform's own `pkg/arkts/arm64-v8a/` — deliberately NOT in `stage/`,
   which is the core install prefix that becomes the native tarball). It links the staged

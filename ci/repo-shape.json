@@ -1,0 +1,26 @@
+{
+  "evidence": {
+    "binding:dart": "wrappers/dart/pubspec.yaml:1",
+    "binding:go": "wrappers/go/go.mod:1",
+    "binding:node": "wrappers/js-lite/package.json:1",
+    "binding:rust": "wrappers/rust/Cargo.toml:1",
+    "binding:swift": "wrappers/swift/Package.swift:1",
+    "client": "Cargo.toml:1"
+  },
+  "exemptions": [],
+  "notes": [],
+  "shape": "client+sdk",
+  "surfaces": {
+    "bindings": [
+      "dart",
+      "go",
+      "node",
+      "rust",
+      "swift"
+    ],
+    "client": true,
+    "sdk_core": false,
+    "server": false
+  },
+  "unknowns": []
+}

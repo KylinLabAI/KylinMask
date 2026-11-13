@@ -34,6 +34,13 @@ DIST_ROOT = BUILD_ROOT / "dist"
 # ScriptContract §3.1: full set of --lang values
 LANGS = ("rust", "cpp", "python", "go", "swift", "dart", "node", "js-lite", "java", "kotlin", "arkts", )
 
+# Binding-coverage contract (app-release-build-script-creator step 6): the roots
+# that hold ONE binding per language. The language scan is deliberately NOT a
+# recursive walk — only a marker file sitting DIRECTLY inside one of these roots
+# counts as a binding, so `test/` and a wrapper's nested platform app are not
+# mistaken for additional languages.
+BINDING_SCOPE = ("wrappers", )
+
 # Runtime switches -- set from args in main(). Kept module-level so the thin
 # wrappers below stay signature-stable (ScriptContract §0: zero business logic).
 DRY_RUN = False      # --dry-run: print every command, execute nothing
@@ -57,6 +64,17 @@ DRY_RUN = False      # --dry-run: print every command, execute nothing
 # asset per ABI (`-arkts-ohos-arm64`), like the Android `-kotlin-android-arm64` AAR.
 BINDING_LANGS = ("python", "rust", "dart", "node", "js-lite", "java", "kotlin", "go", "swift", "arkts")
 
+# Declared distribution channels (kylin_app/apps/KylinMask/config.yaml,
+# app.distribution.client_package). Every declared channel MUST have an executable
+# target here — a channel handled only by workflow YAML is a finding, not a
+# delegation (app-release-build-script-creator "Channel-to-target reconciliation").
+# KylinArtifacts is the default publish step (always on); `--channels` additionally
+# delivers the SAME staged assets to the release endpoints, so a local publish
+# reproduces what CI does.
+#   github-release -> `gh release create` / `gh release upload`
+CHANNELS = ("kylinartifacts", "github-release")
+GH_RELEASE_REPO = os.environ.get("GH_RELEASE_REPO", "KylinLabAI/KylinMask-SDK")
+
 # Languages a CROSS-target `build` can produce: the native Rust core plus the wrappers
 # that are pure source for the consumer (cpp = header-only, python = ctypes) and the
 # arkts NAPI bridge, which is compiled with the OHOS SDK's clang for aarch64-ohos
@@ -76,12 +94,40 @@ PLATFORM_SLUGS = (
     "windows-x64", "windows-arm64",
     "linux-x64", "linux-arm64",
     "ios-arm64", "ios-sim-x64", "ios-sim-arm64",
-    "android-arm64",
+    "android-arm64", "android-x64",
     "ohos-arm64", "wasm32",
 )
 
-# Engine §3 "build-time vs publish-time": these slugs are used only for directories and the matrix, never in asset names
-BUILD_STAGE_ONLY = ("wasm32", "ios-sim-x64", "ios-sim-arm64")
+# Shape contract §4 — three target classes (D1 option A), NOT a two-way split.
+# BUILD_TIME_ONLY: directory/matrix only, no package of its own (wasm -> *-any).
+# CI_SLICE_SLUGS: real build outputs, packaged into the isolated slices namespace,
+# consumed by framework aggregation / simulator-emulator E2E cells, never published.
+# `android-x64` is the x86_64 Android emulator slice: its system image follows the
+# host CPU, so an x86_64 host cannot load the device `arm64-v8a` library (Engine §3.2).
+# BUILD_STAGE_ONLY is kept as the union for the pre-existing call sites that must
+# reject these slugs from the PUBLISH asset name; it no longer means "skip package".
+BUILD_TIME_ONLY = ("wasm32",)
+CI_SLICE_SLUGS = ("ios-sim-x64", "ios-sim-arm64", "android-x64")
+BUILD_STAGE_ONLY = BUILD_TIME_ONLY + CI_SLICE_SLUGS
+SLICES_ROOT = DIST_ROOT / "slices"
+
+# Engine §3.2 (D-ABI-007): the Android emulator system-image ABI follows the HOST
+# CPU. The single published `android-arm64` AAR therefore carries BOTH JNI ABI
+# directories; `android-x64` is the CI slice that produces the x86_64 library and
+# is folded into that AAR at aggregation. It is never a publish-time asset, never
+# a release-asset <platform> and never a KylinArtifacts slot.
+ANDROID_ABI_DIRS = {"android-arm64": "arm64-v8a", "android-x64": "x86_64"}
+
+# CI slice names get their OWN regex (PackageConfig §8.1). It deliberately
+# excludes device slugs such as `android-arm64`: a publish-time target must never
+# masquerade as an emulator slice. The publish-time assert_publishable_name rule
+# stays SEPARATE and excludes every slice-only slug (Engine §3.2).
+SLICE_ASSET_NAME_RE = re.compile(
+    r"^[a-z0-9]+(?:-[a-z0-9]+)*"
+    r"-v\d+(?:\.\d+)*(?:-rc\d+)?"
+    r"-(?:ios-sim-(?:arm64|x64)|android-x64)"
+    r"\.slices(?:\.tar\.gz|\.tgz|\.zip)$"
+)
 
 # Engine §3.1: technically inside the capability envelope, but DISABLED by org
 # policy — no environment policy ships them and the engine has no toolchain
@@ -97,26 +143,27 @@ POLICY_DISABLED = ("linux-arm64", "windows-arm64")
 #
 # Overall policy: `linux-arm64` / `windows-arm64` are technically reachable but
 # DISABLED by org policy — they appear in NO environment policy and must never be
-# selected. `android-x64` is removed from the envelope entirely.
+# selected. `android-x64` IS in the envelope: it is a CI-slice-only target
+# (Engine §3.2), built for the x86_64 Android emulator but never published.
 HOST_MATRIX = {
     "darwin": (
         "darwin-arm64", "darwin-x64", "ios-arm64",
         "ios-sim-arm64", "ios-sim-x64",
-        "android-arm64",
+        "android-arm64", "android-x64",
         "linux-arm64", "linux-x64",
         "ohos-arm64",
         "wasm32",
     ),
     "windows": (
         "windows-x64", "windows-arm64",
-        "android-arm64",
+        "android-arm64", "android-x64",
         "linux-arm64", "linux-x64",
         "ohos-arm64",
         "wasm32",
     ),
     "linux": (
         "linux-arm64", "linux-x64",
-        "android-arm64",
+        "android-arm64", "android-x64",
         "ohos-arm64",
         "wasm32",
     ),
@@ -336,7 +383,12 @@ def resolve_platform(platform_arg, allow_cross):
         # would be an inconsistency, not a policy.
         fail("'%s' is disabled by org policy (Engine §3.1: it appears in no "
              "environment policy and must not be selected)" % platform_arg)
-    if platform_arg != host_native() and platform_arg not in BUILD_STAGE_ONLY:
+    if platform_arg in CI_SLICE_SLUGS and not allow_cross:
+        # Slice targets are cross-compiled by definition (simulator/emulator slices
+        # are never host-native). They MUST be asserted with --allow-cross; the old
+        # BUILD_STAGE_ONLY exemption silently skipped that assertion.
+        fail("CI slice target '%s' requires --allow-cross (Shape contract §4)" % platform_arg)
+    if platform_arg != host_native() and platform_arg not in BUILD_TIME_ONLY:
         if not allow_cross:
             fail("'%s' is not a host-native target; must explicitly add --allow-cross (ScriptContract §3.2)" % platform_arg)
     return platform_arg
@@ -609,14 +661,70 @@ def split_ext(filename):
     return (stem, dot + ext) if dot else (filename, "")
 
 
+def slice_asset_name(version, platform_slug, ext=".tar.gz"):
+    """CI-slice asset name. Deliberately separate from the publish asset name: a
+    slice is never a publish-time asset and must never be validated by the
+    publish-name rule (PackageConfig §8.1 / Engine §3.2)."""
+    name = "%s-%s-%s.slices%s" % (PRODUCT, version, platform_slug, ext)
+    if not SLICE_ASSET_NAME_RE.match(name):
+        fail("invalid CI slice name '%s': only %s are CI slice targets; a device "
+             "target must never masquerade as an emulator slice (PackageConfig "
+             "§8.1 / Engine §3.2)" % (name, ", ".join(CI_SLICE_SLUGS)))
+    return name
+
+
+def _package_slice(args, platform_slug):
+    """Emit one CI slice package into build/dist/slices/ (never build/dist/)."""
+    if platform_slug not in CI_SLICE_SLUGS:
+        fail("--slices is only valid for CI slice targets (Shape contract §4 / "
+             "Engine §3.2): '%s'; a device target such as 'android-arm64' "
+             "must never masquerade as an emulator slice" % platform_slug)
+    version = resolve_version(args.version)
+    stage = build_dir(platform_slug, args.config) / "stage"
+    if not stage.is_dir() and not DRY_RUN:
+        fail("no staged build output for CI slice '%s' (%s) — run "
+             "`build --platform %s --allow-cross` first (ScriptContract §2.4)"
+             % (platform_slug, stage, platform_slug))
+    if not DRY_RUN:
+        SLICES_ROOT.mkdir(parents=True, exist_ok=True)
+    name = slice_asset_name(version, platform_slug)
+    target = SLICES_ROOT / name
+    log("package CI slice %s -> %s" % (platform_slug, target))
+    members = ([p.relative_to(stage).as_posix() for p in sorted(stage.rglob("*"))
+                if p.is_file()] if stage.is_dir() else [])
+    abi_dir = ANDROID_ABI_DIRS.get(platform_slug)
+    if abi_dir:
+        # An Android emulator slice carries exactly the JNI payload it will occupy
+        # inside the AAR; headers stay out of jni/x86_64/ (they are not loadable).
+        members = [m for m in members if m.startswith("lib/") and m.endswith(".so")]
+    if DRY_RUN:
+        log("  [dry-run] would archive %d member(s) from %s"
+            % (len(members), stage))
+        return 0
+    import hashlib
+    import tarfile
+    # Engine §3.2: an Android emulator slice carries its library under the JNI
+    # ABI directory it will occupy inside the AAR.
+    prefix = ("%s/jni/%s" % (platform_slug, abi_dir)
+              if abi_dir else platform_slug)
+    with tarfile.open(target, "w:gz") as tar:
+        for member in members:
+            tar.add(stage / member, arcname="%s/%s" % (prefix, member))
+    (SLICES_ROOT / (name + ".sha256")).write_text(
+        hashlib.sha256(target.read_bytes()).hexdigest() + "  " + name + "\n",
+        encoding="utf-8")
+    log("  -> %s" % name)
+    return 0
+
+
 def assert_publishable_name(name, version):
     """Re-assert the ONE naming invariant this script owns (Engine §3).
 
     Asset naming itself belongs to the producers (scripts/local.py,
     scripts/package_bindings.py) — this script never re-derives a name. But the
     "build-time vs publish-time" red line must be enforced where the assets are
-    collected: a build-time-only slug (wasm32 / ios-sim-*) must never appear in a
-    published asset name (PackageConfig §2).
+    collected: a build-time-only slug (wasm32) or a CI slice slug
+    (ios-sim-* / android-x64) must never appear in a published asset name.
     """
     prefix = PRODUCT + "-" + version + "-"
     tail = name[len(prefix):] if name.startswith(prefix) else name
@@ -657,19 +765,22 @@ def target_platforms(args, allow_explicit_any=False, for_build=False):
                 fail("--platform any is not a native build target for KylinMask "
                      "(PackageConfig §2: `any` labels platform-independent assets)")
             continue
-        # The iOS simulator slices ARE compiled (they are XCFramework inputs) but
-        # still produce no publishable tarball, so `build` accepts them while
-        # `package` keeps refusing them (Engine §3 "build-time vs publish-time").
-        if slug in BUILD_STAGE_ONLY and for_build and slug.startswith("ios-sim-"):
+        # CI slices ARE compiled and ARE packaged — into the isolated
+        # build/dist/slices/ namespace, never as a publish row (Shape contract §4).
+        # `build` accepts them directly; `package` reaches them through --slices.
+        if slug in CI_SLICE_SLUGS and for_build:
             slugs.append(slug)
             continue
         if slug in BUILD_STAGE_ONLY:
-            # wasm32 / ios-sim-* have no native tarball (Engine §3 "build-time vs
-            # publish-time"): the js-lite / simulator deliverables come from
-            # package_bindings.py, so no native build/package step may be asked
-            # for them. An explicit request is a loud error, the policy-listed
-            # form is skipped (the committed example lists wasm32).
+            # wasm32 / CI slices have no native publish tarball (Engine §3
+            # "build-time vs publish-time"): the js-lite deliverable comes from
+            # package_bindings.py and a slice is packaged by `package --slices`.
+            # An explicit request is a loud error, the policy-listed form is
+            # skipped (the committed example lists wasm32).
             if explicit:
+                if slug in CI_SLICE_SLUGS:
+                    fail("'%s' is a CI slice target — package it with `package "
+                         "--platform %s --slices` (Shape contract §4)" % (slug, slug))
                 fail("'%s' is a build-time-only slug — it has no native target; "
                      "build its deliverable with `scripts/package_bindings.py "
                      "--lang js-lite`" % slug)
@@ -959,6 +1070,16 @@ def cmd_package(args):
     `<product>-<version>-[<language>-]<platform>.<ext>` naming intact.
     """
     assert_engine_config(args.config)
+    # Shape contract §4: a CI slice is packaged into its OWN namespace
+    # (build/dist/slices/), never into the publish root. `--slices` is the
+    # sanctioned selector; a bare CI-slice `--platform` is treated identically so
+    # the two spellings can never diverge.
+    platform_arg = args.platform
+    if (getattr(args, "slices", False)
+            or (platform_arg not in (None, "", "auto")
+                and "," not in str(platform_arg)
+                and platform_arg in CI_SLICE_SLUGS)):
+        return _package_slice(args, resolve_platform(platform_arg, args.allow_cross))
     # ONE validator for `build` and `package` (see target_platforms): an explicit
     # `any` is tolerated here because it means "assemble the bindings only".
     platform_slugs = target_platforms(args, allow_explicit_any=True)
@@ -1013,20 +1134,12 @@ def cmd_package(args):
         # the loop above dropped any policy slug that produced no build output, so
         # every remaining slug is concrete AND has a native tarball behind it.
         concrete = list(packaged)
-        # go / swift are LINK-TIME: they embed a per-platform native lib, so they
-        # need a concrete slug. Historically `package_bindings.py` fell back to a
-        # hard-coded platform set; it now AUTO-DISCOVERS every native tarball
-        # present in build/dist/ (see NATIVE_PLATFORMS), so a single-host run only
-        # bundles the platforms that host actually built. NOTE: for unified
-        # multi-platform release packaging, the consolidated CI step calls
-        # `package_bindings.py` directly with NO --platform (not this branch), so
-        # all platforms' core libs are gathered and bundled at once.
-        link_time = [l for l in langs if l in ("go", "swift")]
-        if link_time and not concrete:
-            fail("binding assets %s are link-time (they embed a per-platform "
-                 "native lib), so `package` needs a concrete --platform; the "
-                 "platform-independent label `any` is not a build target"
-                 % (", ".join(link_time)))
+        # ScriptContract §2.4 "`--platform any` = bindings only": with no concrete
+        # slug, NO --platform is passed down and `package_bindings.py` auto-discovers
+        # every native tarball already staged in build/dist/. That keeps the
+        # embedded platform coverage of the LINK-TIME bindings (go / swift embed a
+        # per-platform native lib) exactly what the gathered tarballs provide —
+        # neither a single-host subset nor an invented default set.
         cmd = [sys.executable, str(REPO_ROOT / "scripts" / "package_bindings.py"),
                "--version", version]
         for platform_slug in concrete:
@@ -1150,9 +1263,41 @@ def read_release_notes(version, notes_file=""):
         PRODUCT + "-" + version, version)
 
 
+def deliver_channel(channel, version, release_type, assets):
+    """Deliver the SAME staged assets to a declared release channel.
+
+    `kylinartifacts` is the default publish step (already executed); the remaining
+    channels are opt-in via `publish --channels`, so the CI path — which never
+    passes the flag — keeps publishing exactly as before.
+    """
+    if channel == "kylinartifacts":
+        return
+    if channel == "github-release":
+        if release_type != "official":
+            fail("channel github-release is official-only: %s is a pre-release, and "
+                 "pre-releases reach KylinArtifacts only (channel policy)" % version)
+        tag = PRODUCT + "-" + version
+        notes = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "tag", "-l", "--format=%(contents)", tag],
+            capture_output=True, text=True, check=False).stdout.strip()
+        cmd = ["gh", "release", "create", tag,
+               "--repo", GH_RELEASE_REPO,
+               "--title", tag,
+               "--notes", notes or ("%s %s" % (PRODUCT, version))]
+        cmd += [str(asset) for asset in assets]
+        run(cmd)
+        return
+    fail("unknown channel %s (declared: %s)" % (channel, ", ".join(CHANNELS)))
+
+
 def cmd_publish(args):
     """ScriptContract §2.5: build + package → artifact CLI publish (the only step that necessarily touches the network)."""
     assert_engine_config(args.config)
+    requested = [c.strip() for c in (getattr(args, "channels", "") or "").split(",") if c.strip()]
+    unknown = [c for c in requested if c not in CHANNELS]
+    if unknown:
+        fail("unknown --channels value(s) %s (declared: %s)"
+             % (", ".join(unknown), ", ".join(CHANNELS)))
     if any(token.startswith("--release-type") for token in sys.argv[1:]):
         fail("--release-type is mechanically derived from -rcN and then appended by this script; callers never pass it (Engine §4.4)")
     version = resolve_version(args.version)
@@ -1312,6 +1457,9 @@ def cmd_publish(args):
         log("::group::%s (%s)" % (asset.name, platform_slug))
         run(cmd, display=shown)
         log("::endgroup::")
+    for channel in requested:
+        log("channel: %s" % channel)
+        deliver_channel(channel, version, release_type, assets)
     return 0
 
 
@@ -1375,11 +1523,19 @@ def main():
     add_common(p_clean)
     p_package = subparsers.add_parser("package", help="collect and rename (ScriptContract §2.4)")
     add_common(p_package)
+    p_package.add_argument("--slices", action="store_true",
+                           help="emit a CI slice package into build/dist/slices/ "
+                                "(only valid for %s; Shape contract §4)"
+                                % ", ".join(CI_SLICE_SLUGS))
     p_publish = subparsers.add_parser("publish", help="build + publish (ScriptContract §2.5)")
     add_common(p_publish)
     p_publish.add_argument("--notes-file", default="",
                            help="file holding the release-note text for the store release "
                                 "body (default: the annotated tag message of <version>)")
+    p_publish.add_argument("--channels", default="",
+                           help="comma-separated extra release channels for the SAME staged "
+                                "assets (declared: %s); omitted = KylinArtifacts only"
+                                % ",".join(CHANNELS))
 
     args = parser.parse_args()
     if not args.command:

@@ -143,9 +143,24 @@ steps:
       - ls -l build/dist/
       # 2) consolidated compiler-free -any bundles (each embeds every platform's core lib;
       #    the JVM bundles are assembled HERE from the jars the builders compiled — the hub
-      #    itself never runs Gradle/JDK; see the Rule 0 note)
-      - python3 scripts/package_bindings.py --version "$VERSION" --strict --lang python --lang rust --lang dart --lang node --lang go --lang java --lang kotlin
+      #    itself never runs Gradle/JDK; see the Rule 0 note). ONE entry point: the build
+      #    script's `package --lang`. `--platform any` means "bindings only": no platform
+      #    is passed down, so package_bindings.py auto-discovers every native tarball the
+      #    builders pushed into build/dist/ and the embedded platform coverage is exactly
+      #    the gathered set (ScriptContract §2.4). The CI slice packages ride along in
+      #    build/dist/slices/ — they are inputs to AAR aggregation, never publish assets.
+      - python3 scripts/build.py package --lang python --platform any --version "$VERSION" --strict
+      - python3 scripts/build.py package --lang rust   --platform any --version "$VERSION" --strict
+      - python3 scripts/build.py package --lang dart   --platform any --version "$VERSION" --strict
+      - python3 scripts/build.py package --lang node   --platform any --version "$VERSION" --strict
+      - python3 scripts/build.py package --lang go     --platform any --version "$VERSION" --strict
+      - python3 scripts/build.py package --lang java   --platform any --version "$VERSION" --strict
+      - python3 scripts/build.py package --lang kotlin --platform any --version "$VERSION" --strict
       - ls -l build/dist/
+      # 2b) shape gate (fail-closed: 0 = full coverage, 1 = findings, 2 = bad input).
+      #     It re-checks build.py's CI slice slugs, the slice rows and the binding
+      #     packaging against ci/repo-shape.json on every release run.
+      - python3 scripts/audit_shape_coverage.py --shape ci/repo-shape.json --generated-dir .woodpecker --build-py scripts/build.py --require-ci-slices
       # drop the transport inputs (the builder-compiled JVM jars + the node package tree):
       # they are NOT assets — each -any bundle already embeds the jar — and the GitHub/Gitee
       # uploads below read build/dist/ directly.

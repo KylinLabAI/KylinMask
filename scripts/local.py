@@ -137,6 +137,9 @@ PLATFORM_TARGETS = {
     "linux-x64": "x86_64-unknown-linux-gnu",
     "windows-x64": "x86_64-pc-windows-msvc",
     "android-arm64": "aarch64-linux-android",
+    # CI slice only (Engine §3.2): the x86_64 Android emulator's system image
+    # follows the host CPU, so arm64-v8a bytes cannot be reused. Never published.
+    "android-x64": "x86_64-linux-android",
     "ohos-arm64": "aarch64-unknown-linux-ohos",
 }
 

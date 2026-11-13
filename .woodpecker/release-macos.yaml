@@ -78,22 +78,34 @@ steps:
       - python3 "$SCRIPT" package --platform darwin-arm64 --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" build --platform darwin-x64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform darwin-x64 --version "$TAG" --allow-cross --strict
-      # ios-sim-* are BUILD-STAGE-ONLY inputs to the XCFramework (Engine §3): the
-      # device+simulator framework is REQUIRED in the published slice, so both
-      # simulator slices are built here BEFORE `package --platform ios-arm64`
-      # (which fails closed on the owning macOS builder if one is missing).
+      # ios-sim-* are CI slice targets (Shape contract §4): the device+simulator
+      # framework is REQUIRED in the published slice, so both simulator slices are
+      # built here BEFORE `package --platform ios-arm64` (which fails closed on the
+      # owning macOS builder if one is missing).
       # Woodpecker workspaces persist, so stale sim stages from an earlier run
       # are wiped first — they must never satisfy the fail-closed check.
       - rm -rf build/ios-sim-arm64 build/ios-sim-x64
       - rustup target add aarch64-apple-ios-sim x86_64-apple-ios
       - python3 "$SCRIPT" build --platform ios-sim-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" build --platform ios-sim-x64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+      # CI slice rows (Shape contract §4): each real target is packaged into the
+      # isolated build/dist/slices/ namespace — never the publish root — so the
+      # simulator/emulator E2E cells consume exactly these artifacts.
+      - python3 "$SCRIPT" package --platform ios-sim-arm64 --slices --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform ios-sim-x64 --slices --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" build --platform ios-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform ios-arm64 --version "$TAG" --allow-cross --strict
       # android-arm64 (NDK) is cross-built here (the linux agent is the hub and never
       # compiles); linux-x64 is NOT built here — it comes from the Windows agent (WSL2)
       - python3 "$SCRIPT" build --platform android-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform android-arm64 --version "$TAG" --allow-cross --strict
+      # android-x64 is the x86_64 emulator CI slice (Engine §3.2 / D-ABI-007): its
+      # system image follows the host CPU, so the arm64-v8a bytes cannot be reused.
+      # It is packaged into build/dist/slices/ and folded into the single published
+      # android-arm64 AAR at hub aggregation — never a publish asset of its own.
+      - rustup target add x86_64-linux-android
+      - python3 "$SCRIPT" build --platform android-x64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform android-x64 --slices --version "$TAG" --allow-cross --strict
       # swift -any XCFramework can ONLY be built on macOS (Xcode)
       - python3 "$SCRIPT" package --lang swift --platform darwin-x64,darwin-arm64,ios-arm64,android-arm64 --version "$TAG" --allow-cross --strict
       # wasm32 (the `wasm-any` binding) is owned by the macOS agent (Engine §3.1); the wasm
