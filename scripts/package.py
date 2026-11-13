@@ -178,8 +178,9 @@ def ohos_linker_env(target: str) -> dict[str, str]:
     return env
 
 
-# ── Android NDK wiring (android-arm64 cross builds) ─────────────────────────
-# The aarch64-linux-android tier-2 target needs the NDK's clang wrapper as the
+# ── Android NDK wiring (android-arm64 / android-x64 cross builds) ───────────
+# The aarch64-linux-android device target and the x86_64-linux-android emulator
+# slice (CI slice, never published) both need the NDK's clang wrapper as the
 # linker driver. The NDK is anchored by ANDROID_NDK_ROOT (accepted aliases:
 # ANDROID_NDK_HOME / ANDROID_NDK) and ANDROID_NDK_API picks the wrapper's API
 # level (default 21 — the aarch64 floor).
@@ -188,7 +189,10 @@ def ohos_linker_env(target: str) -> dict[str, str]:
 # exports CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: a self-hosted agent that
 # wires its own cross toolchain keeps that wiring untouched, and only a runner
 # that exports ANDROID_NDK_ROOT (the GitHub macOS builder) is wired from here.
-ANDROID_TRIPLE = PLATFORM_TARGETS["android-arm64"]
+ANDROID_TRIPLES = (
+    PLATFORM_TARGETS["android-arm64"],
+    PLATFORM_TARGETS["android-x64"],
+)
 
 
 def android_linker_env(target: str) -> dict[str, str]:
@@ -290,7 +294,7 @@ def build(platform_slug: str, target: str | None) -> None:
     env["CARGO_TARGET_DIR"] = str(BUILD_ROOT / platform_slug)
     if target == OHOS_TRIPLE:
         env.update(ohos_linker_env(target))
-    elif target == ANDROID_TRIPLE:
+    elif target in ANDROID_TRIPLES:
         env.update(android_linker_env(target))
     subprocess.run(cmd, check=True, env=env)
 
