@@ -103,6 +103,10 @@ steps:
       # system image follows the host CPU, so the arm64-v8a bytes cannot be reused.
       # It is packaged into build/dist/slices/ and folded into the single published
       # android-arm64 AAR at hub aggregation — never a publish asset of its own.
+      # Wiring (ScriptContract §3.5): the build subcommand's preflight resolves
+      # BOTH ABIs' NDK clang wrappers from ANDROID_NDK_ROOT/HOME + ANDROID_NDK_API;
+      # x86_64-linux-android needs its own
+      # CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER. Ordering is NOT coverage.
       - rustup target add x86_64-linux-android
       - python3 "$SCRIPT" build --platform android-x64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform android-x64 --slices --version "$TAG" --allow-cross --strict

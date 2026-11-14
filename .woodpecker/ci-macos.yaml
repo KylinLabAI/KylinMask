@@ -125,6 +125,11 @@ steps:
       # android-x64 is the x86_64 emulator CI slice (Engine §3.2 / D-ABI-007); it is
       # packaged into build/dist/slices/ and folded into the published android-arm64
       # AAR at hub aggregation — never a publish asset of its own.
+      # Wiring (ScriptContract §3.5): this build subcommand must resolve BOTH ABIs'
+      # own NDK clang wrappers (ANDROID_NDK_ROOT/HOME + ANDROID_NDK_API) at
+      # preflight — x86_64-linux-android needs its own
+      # CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER. The NDK alone does not wire it,
+      # and ordering this slice before android-arm64 is necessary but NOT coverage.
       - rustup target add x86_64-linux-android
       - python3 "$SCRIPT" build --platform android-x64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform android-x64 --slices --version "$TAG" --allow-cross --strict

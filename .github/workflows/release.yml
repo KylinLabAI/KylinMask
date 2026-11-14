@@ -191,11 +191,18 @@ jobs:
       - name: Add Apple cross targets (macOS host builds the whole Apple set)
         if: runner.os == 'macOS'
         run: rustup target add x86_64-apple-darwin aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
-      # android-arm64 (macOS host): the tier-2 rustup target plus the NDK clang
-      # that scripts/package.py links with once ANDROID_NDK_ROOT is exported.
-      - name: Add the Android cross target (macOS host builds android-arm64)
+      # Android cross targets (macOS host): only android-arm64 is a publish-time
+      # row on this backend — android-x64 stays a Woodpecker CI slice (Engine
+      # §3.2) and is deliberately absent from this matrix. The generated
+      # build-script preflight (ScriptContract §3.5) still checks BOTH declared
+      # ABIs' own NDK clang wrappers from ANDROID_NDK_HOME/ROOT +
+      # ANDROID_NDK_API: aarch64-linux-android and x86_64-linux-android each
+      # need their own CARGO_TARGET_<TRIPLE>_LINKER. A rustup target alone does
+      # not wire a linker; both are installed so this host matches the release
+      # matrix's required target set.
+      - name: Add the Android cross targets (macOS host)
         if: runner.os == 'macOS'
-        run: rustup target add aarch64-linux-android
+        run: rustup target add aarch64-linux-android x86_64-linux-android
       - name: Provision the Android NDK (macOS host)
         if: runner.os == 'macOS'
         uses: nttld/setup-ndk@v1

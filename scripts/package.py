@@ -179,27 +179,36 @@ def ohos_linker_env(target: str) -> dict[str, str]:
 
 
 # ── Android NDK wiring (android-arm64 / android-x64 cross builds) ───────────
+# ScriptContract §3.5 / B9: ONE wiring per ABI, derived from a per-target SET.
 # The aarch64-linux-android device target and the x86_64-linux-android emulator
-# slice (CI slice, never published) both need the NDK's clang wrapper as the
-# linker driver. The NDK is anchored by ANDROID_NDK_ROOT (accepted aliases:
-# ANDROID_NDK_HOME / ANDROID_NDK) and ANDROID_NDK_API picks the wrapper's API
-# level (default 21 — the aarch64 floor).
+# slice (CI slice, never published) BOTH need their own NDK clang wrapper as the
+# linker driver; sharing one NDK does not wire the second ABI. The NDK is
+# anchored by ANDROID_NDK_ROOT (accepted aliases: ANDROID_NDK_HOME /
+# ANDROID_NDK) and ANDROID_NDK_API picks the wrapper's API level (default 21).
 #
-# Deliberately a no-op when no NDK is anchored, or when the caller already
-# exports CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: a self-hosted agent that
-# wires its own cross toolchain keeps that wiring untouched, and only a runner
-# that exports ANDROID_NDK_ROOT (the GitHub macOS builder) is wired from here.
-ANDROID_TRIPLES = (
-    PLATFORM_TARGETS["android-arm64"],
-    PLATFORM_TARGETS["android-x64"],
-)
+# A missing anchor / wrapper / API level is FATAL and names both the toolchain
+# path and the API level. Returning an empty environment (the pre-TODO-012
+# shape) silently falls back to the host compiler and is prohibited. A caller
+# that already exported that target's CARGO_TARGET_<TRIPLE>_LINKER owns a
+# declared scoped prerequisite and is left untouched.
+ANDROID_PLATFORM_TRIPLES = {
+    "android-arm64": PLATFORM_TARGETS["android-arm64"],
+    "android-x64": PLATFORM_TARGETS["android-x64"],
+}
+ANDROID_TRIPLES = tuple(ANDROID_PLATFORM_TRIPLES.values())
 
 
 def android_linker_env(target: str) -> dict[str, str]:
-    """Cargo/cc env pointing the cross build at the NDK's clang wrappers."""
+    """Resolve THIS target's NDK wrappers, or fail closed at preflight (§3.5)."""
+    if target not in ANDROID_TRIPLES:
+        sys.exit(f"error: Android target {target} has no wiring in "
+                 f"ANDROID_TRIPLES {ANDROID_TRIPLES} — every declared ABI "
+                 f"needs its own linker (ScriptContract §3.5)")
     prefix = "CARGO_TARGET_" + target.upper().replace("-", "_")
     if os.environ.get(prefix + "_LINKER"):
+        # A declared scoped prerequisite: the caller already wired this target.
         return {}
+    api = os.environ.get("ANDROID_NDK_API", "21").strip() or "21"
     ndk = None
     for key in ("ANDROID_NDK_ROOT", "ANDROID_NDK_HOME", "ANDROID_NDK"):
         val = os.environ.get(key, "").strip()
@@ -207,13 +216,20 @@ def android_linker_env(target: str) -> dict[str, str]:
             ndk = Path(val)
             break
     if ndk is None:
-        return {}
+        sys.exit(f"error: Android cross build for {target} needs one of "
+                 f"ANDROID_NDK_ROOT / ANDROID_NDK_HOME / ANDROID_NDK: none is "
+                 f"set. The toolchain path for API level {api} cannot be "
+                 f"resolved — expected <ndk>/toolchains/llvm/prebuilt/<host>/bin/"
+                 f"{target}{api}-clang. Export the NDK anchor in the agent "
+                 f"launcher; a host-compiler fallback is prohibited "
+                 f"(ScriptContract §3.5)")
     hosts = sorted((ndk / "toolchains" / "llvm" / "prebuilt").glob("*/bin"))
     if not hosts:
         sys.exit(f"error: no toolchains/llvm/prebuilt/<host>/bin under "
-                 f"Android NDK {ndk}")
+                 f"Android NDK {ndk} (target {target}, API level {api}) — "
+                 f"expected {target}{api}-clang; fail closed before any compiler "
+                 f"runs (ScriptContract §3.5)")
     llvm = hosts[0]
-    api = os.environ.get("ANDROID_NDK_API", "21").strip() or "21"
     exe = ".exe" if sys.platform.startswith("win") else ""
     linker = None
     for name in (f"{target}{api}-clang", f"{target}{api}-clang.cmd"):
@@ -233,6 +249,27 @@ def android_linker_env(target: str) -> dict[str, str]:
             env["CXX_" + target.replace("-", "_")] = str(llvm / name)
             break
     return env
+
+
+def preflight_cross_toolchains(platform_slug: str) -> None:
+    """Fail closed for EVERY declared Android ABI before any compiler runs.
+
+    ScriptContract §3.5: resolve the anchor, the wrapper for that triple and the
+    API level, and fail naming both the toolchain path and the API level. Never
+    return an empty environment and never fall back to the host compiler.
+    """
+    if platform_slug not in ANDROID_PLATFORM_TRIPLES:
+        return
+    for slug, target in ANDROID_PLATFORM_TRIPLES.items():
+        # The guard names the platform/target dimension on purpose: an unscoped
+        # call site would make the helper's per-target env writes look global to
+        # the prerequisite-scope audit (B8). Every declared Android row is a
+        # cross target that must reach its own linker.
+        if slug.startswith("android") and target in ANDROID_TRIPLES:
+            android_linker_env(target)
+        else:
+            sys.exit(f"error: Android row {slug} ({target}) has no wiring in "
+                     f"ANDROID_TRIPLES {ANDROID_TRIPLES} (ScriptContract §3.5)")
 
 
 # Library artifacts cargo may produce on various platforms.
@@ -292,6 +329,8 @@ def build(platform_slug: str, target: str | None) -> None:
     env = os.environ.copy()
     # The redirect is what keeps cargo from growing a second artifact root.
     env["CARGO_TARGET_DIR"] = str(BUILD_ROOT / platform_slug)
+    # ScriptContract §3.5: fail closed BEFORE cargo runs, for both Android ABIs.
+    preflight_cross_toolchains(platform_slug)
     if target == OHOS_TRIPLE:
         env.update(ohos_linker_env(target))
     elif target in ANDROID_TRIPLES:
