@@ -5,7 +5,7 @@ The **single build entry point** shared by local + CI. The command an engineer r
 
 Recommended path: `scripts/build.py` (the ONLY accepted filename — Engine §2 forbids the legacy aliases `local.py` / `build.sh` / `ci.sh`).
 
-## Subcommands (ScriptContract §2; missing any one is non-compliant)
+## Subcommands (ScriptContract §2; missing any of the six required is non-compliant — only `deps` is optional)
 
 | Call | Purpose | Network |
 |------|---------|:---:|

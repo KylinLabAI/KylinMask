@@ -2,7 +2,7 @@
 
 This guide explains how to build, test and exercise the KylinMask SDK locally.
 
-KylinMask is a **native SDK / library**, not an application: a Rust masking kernel in `core/` (`libkylinmask`), a stable C ABI header, nine thin language wrappers, golden conformance fixtures and two minimal examples. There is **no runnable app, no server and no `dev` subcommand** — the "launch" step is an example binary or a wrapper test that loads the built library.
+KylinMask is a **native SDK / library**, not an application: a Rust masking kernel in `core/` (`libkylinmask`), a stable C ABI header, nine thin language wrappers, golden conformance fixtures and two minimal examples. There is **no app or service to launch**, so `dev` uses the `sdk` form: it builds the core and ends at the staged-artifact banner; `DEV_PLAN.launch` is `None` by declaration. The examples under `examples/` remain available for manual runs (see below).
 
 All commands are run from the repository root. The single entry point is `python3 scripts/build.py` (use `python scripts/build.py` where `python3` is not on PATH). `scripts/local.py`, `scripts/package.py` and `scripts/package_bindings.py` are internal helpers — do not use them as the primary build path.
 

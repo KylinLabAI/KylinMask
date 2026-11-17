@@ -178,9 +178,13 @@ python3 scripts/build.py publish --dry-run
 > `wrappers/swift/.build`, `wrappers/dart/{.dart_tool,pubspec.lock}`.
 
 
-## Build script dev subcommand (omitted in this repo)
+## Build script dev subcommand (`sdk` form)
 
-KylinMask is a multi-language binding/SDK repo (no runnable app), so no dev loop is detectable and the optional subcommand is omitted rather than shipped as a `fail()` placeholder (ScriptContract §2.6). Routine verification runs through `python3 scripts/build.py test`.
+KylinMask is a multi-language binding/SDK repo, so `dev` (ScriptContract §2.6)
+builds the Rust core (debug) and ends at the staged-artifact banner. There is no app
+or service to launch, so `DEV_PLAN.launch` is `None` by declaration. `dev --dry-run`
+prints the plan with zero side effects. Routine verification also runs through
+`python3 scripts/build.py test`.
 
 ## Unified Build
 
