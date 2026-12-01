@@ -37,15 +37,23 @@ class StreamWrap : public Napi::ObjectWrap<StreamWrap> {
     if (!stream_) {
       Napi::Error::New(env, "KylinMask: failed to create stream: " + kylinmask_last_err())
           .ThrowAsJavaScriptException();
+      return;
+    }
+    // A stream is derived from an engine but does not own it. Keep the engine
+    // JS wrapper alive so finalization can never destroy the engine first.
+    if (info.Length() > 1 && info[1].IsObject()) {
+      engine_ = Napi::Persistent(info[1].As<Napi::Object>());
     }
   }
 
   ~StreamWrap() {
     if (stream_) kylinmask_stream_destroy(stream_);
+    if (!engine_.IsEmpty()) engine_.Reset();
   }
 
  private:
   KylinMaskStream *stream_ = nullptr;
+  Napi::ObjectReference engine_;
 
   Napi::Value Push(const Napi::CallbackInfo &info) {
     std::string chunk = info[0].As<Napi::String>().Utf8Value();
@@ -171,7 +179,8 @@ class EngineWrap : public Napi::ObjectWrap<EngineWrap> {
 
   Napi::Value Stream(const Napi::CallbackInfo &info) {
     return StreamWrap::ctor.New(
-        {Napi::External<KylinMaskEngine>::New(info.Env(), engine_)});
+        {Napi::External<KylinMaskEngine>::New(info.Env(), engine_),
+         info.This().As<Napi::Object>()});
   }
 
   Napi::Value Stats(const Napi::CallbackInfo &info) {
