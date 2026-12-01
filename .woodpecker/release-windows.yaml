@@ -102,6 +102,9 @@ steps:
       - if defined JVM_OFF echo jvm samples off - install gradle + kotlinc under %DEVTOOLS% (dev-tools policy) to enable java,kotlin
       - if not defined JVM_OFF set "PATH=%GRADLE_HOME%\bin;%KOTLINC_HOME%\bin;%PATH%"
       - if not defined JVM_OFF set "LANGS=%LANGS%,java,kotlin"
+      # The Node smoke test imports wrappers/node/dist/index.js; build the wrapper
+      # first (same order as release-macos.yaml and ci-windows.yaml).
+      - python %SCRIPT% build --lang node --version "%TAG%" --strict
       - python %SCRIPT% test --lang "%LANGS%" --e2e-args="--nightly --report build\e2e\matrix-windows-x64.json" --version "%TAG%" --strict
       - python %SCRIPT% build --platform windows-x64 --lang rust,cpp,python --version "%TAG%" --allow-cross --strict
       - python %SCRIPT% package --platform windows-x64 --version "%TAG%" --allow-cross --strict
