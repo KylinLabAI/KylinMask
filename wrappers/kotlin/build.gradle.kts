@@ -15,6 +15,8 @@ plugins {
 }
 
 repositories {
+    // Prefer the regional mirror; Maven Central is the fallback.
+    maven("https://maven.aliyun.com/repository/public")
     mavenCentral()
 }
 
