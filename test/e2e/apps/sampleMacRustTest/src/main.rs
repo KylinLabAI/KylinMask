@@ -73,9 +73,9 @@ struct Api {
 }
 
 impl Api {
-    /// The binding's library resolution: dlopen the published slice. The
-    /// override path (KYLINMASK_LIB) wins, else the vendor slice — there is
-    /// deliberately no fallback, which is what case C08 asserts.
+    /// The binding's library resolution: dlopen the published slice from the
+    /// app-owned vendor tree. There is deliberately no fallback, which is what
+    /// case C08 asserts.
     fn load(lib_path: &Path) -> Result<Api, String> {
         let cpath = CString::new(lib_path.as_os_str().to_string_lossy().into_owned())
             .map_err(|_| "library path contains NUL".to_string())?;
@@ -760,9 +760,7 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|| env::current_dir().unwrap_or_default().join("../../vendor/kylinmask"));
     let platform = env::var("KYLINMASK_PLATFORM").unwrap_or_else(|_| host_platform());
-    let lib = env::var_os("KYLINMASK_LIB")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| vendor.join("lib").join(&platform).join(lib_file_name(&platform)));
+    let lib = vendor.join("lib").join(&platform).join(lib_file_name(&platform));
 
     // Bind the published slice; a hard load failure here is an environment
     // failure (exit 2), not a functional one.

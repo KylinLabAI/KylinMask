@@ -3,7 +3,7 @@
 
 Runs the same case suite as the macOS sample (one source of truth). The only
 Windows-specific behaviour lives in the wrapper, not here: `kylinmask` resolves
-the core from `PYTHON_KYLINMASK_LIB` / `KYLINMASK_LIB` down to `kylinmask.dll`,
+the core from the package-relative native bundle down to `kylinmask.dll`,
 and hard-fails with exit 2 when nothing loadable is found.
 
 Usage: python main.py [--case <ID>] [--all] [--config <path>] [--input <text>]

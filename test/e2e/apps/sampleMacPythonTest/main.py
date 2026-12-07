@@ -3,8 +3,8 @@
 
 Strict EXTERNAL consumer: imports the published python-any slot from the
 kyart-restored vendor tree (``sys.path`` gets ``VENDOR_DIR/python``) and
-resolves the core dylib through the binding's loader (``KYLINMASK_LIB``, set by
-the runner; computed from ``VENDOR_DIR`` when unset). No repo wrapper sources,
+resolves the core dylib through the binding's package-relative loader rooted at
+``VENDOR_DIR/lib/<platform>``. No repo wrapper sources,
 no core sources. Expected values are the fixed literals of the shared case set
 (``--cases``); nothing is recomputed.
 
@@ -77,23 +77,6 @@ def platform_slug() -> str:
     return f"{system}-{arch}"
 
 
-def lib_name(system: str) -> str:
-    return {"darwin": "libkylinmask.dylib", "windows": "kylinmask.dll"}.get(
-        system, "libkylinmask.so"
-    )
-
-
-def resolve_lib(vendor: str) -> str:
-    """The binding's explicit library-path override: KYLINMASK_LIB wins (the
-    runner sets it); computed from VENDOR_DIR when unset."""
-    env = os.environ.get("KYLINMASK_LIB")
-    if env:
-        return env
-    return os.path.join(
-        vendor, "lib", platform_slug(), lib_name(platform.system().lower())
-    )
-
-
 def env_report(resolved_version: str, native_loaded: bool) -> dict:
     return {
         "product": "kylinmask",
@@ -117,12 +100,8 @@ def fail_environment(args, vendor: str, msg: str) -> None:
 def load_sdk(vendor: str):
     """Import the published python-any slot; the import itself performs the
     native load through the binding's resolution order."""
-    lib = resolve_lib(vendor)
-    # The ctypes binding reads PYTHON_KYLINMASK_LIB (explicit override) and the
-    # assembled <vendor>/lib/<slug>/ root; publish the override for both
-    # spellings so the resolution is pinned to the published core slice.
-    os.environ["PYTHON_KYLINMASK_LIB"] = lib
-    os.environ.setdefault("KYLINMASK_LIB", lib)
+    # The ctypes binding resolves the assembled <vendor>/lib/<slug>/ slice from
+    # its own package root; no module-location variable is set.
     sys.path.insert(0, os.path.join(vendor, "python"))
     import kylinmask  # noqa: E402 — import performs the native load
 
@@ -203,13 +182,16 @@ def run_negative(args, vendor: str) -> int:
     # the expected outcome; a fallback or silent success is a failure.
     slug = platform_slug()
     bogus = os.path.join(vendor, "lib", slug, "does-not-exist.dylib")
-    env = dict(os.environ)
-    env["KYLINMASK_LIB"] = bogus
-    env["PYTHON_KYLINMASK_LIB"] = bogus
-    env["PYTHONPATH"] = os.path.join(vendor, "python")
-    env["VENDOR_DIR"] = vendor
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "SystemRoot": os.environ.get("SystemRoot", ""),
+        "PYTHONPATH": os.path.join(vendor, "python"),
+        "VENDOR_DIR": vendor,
+    }
     child = subprocess.run(
-        [sys.executable, "-c", "import kylinmask"], env=env, capture_output=True, text=True
+        [sys.executable, "-c",
+         "import kylinmask as k; k.set_native_library_path(%r)" % bogus],
+        env=env, capture_output=True, text=True
     )
     if child.returncode == 0:
         write_json(

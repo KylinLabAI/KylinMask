@@ -338,11 +338,11 @@ Args parseArgs(List<String> argv) {
 Future<int> runMain(List<String> argv) async {
   final args = parseArgs(argv);
   if (!FfiEngine.isSupported) {
-    stderr.writeln('sampleMacDartTest: native core not found; set KYLINMASK_LIB');
+    stderr.writeln('sampleMacDartTest: native core not found under the app bundle');
     return 2;
   }
   final version = nativeVersion() ?? '';
-  final lib = Platform.environment['KYLINMASK_LIB'] ?? '<runtime>';
+  final lib = '<runtime>';
 
   if (args.hasConfig || args.hasInput) {
     final r = Result();

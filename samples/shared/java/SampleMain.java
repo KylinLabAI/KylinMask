@@ -564,9 +564,7 @@ public final class SampleMain {
             System.exit(2);
         }
         if (!libLabel.equals("<runtime>")) {
-            // keep the explicit path in the record for E2E-34
-        } else if (System.getenv("KYLINMASK_LIB") != null) {
-            libLabel = System.getenv("KYLINMASK_LIB");
+            // keep the explicit --lib path in the record for E2E-34
         }
 
         if (config != null || hasInput) {

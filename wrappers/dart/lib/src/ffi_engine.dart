@@ -46,7 +46,8 @@ String? _packageRoot() {
       dir = parent;
     }
   } catch (_) {
-    // Non-file script URI (compiled/snapshot) — fall back to env/system paths.
+    // Non-file script URI (compiled/snapshot) — the native lib is supplied by
+    // the embedding package, so no environment or system fallback is used.
   }
   return null;
 }
@@ -72,39 +73,31 @@ final class FfiEngine implements MaskEngine {
       'libkylinmask.dylib', // macOS
     ];
     final candidates = <String>[];
-    // scripts/local.py injects KYLINMASK_LIB (plus LD_LIBRARY_PATH / DYLD_* /
-    // PATH) for every build and test invocation, so the env entry below is the
-    // authoritative one. There is deliberately NO repo-relative `target/`
-    // fallback: build/ is the only artifact root (OutputFolder §9) and its
-    // build/<platform>/<config> slug cannot be derived portably from Dart.
-    final env = Platform.environment['KYLINMASK_LIB'];
-    if (env != null && env.isNotEmpty) candidates.add(env);
-    // ASSEMBLED version root (layered model / A'): the dart package is published
-    // at <version>/dart/, and the store assembles the core slice for THIS host at
-    // <version>/lib/<slug>/ — one level up from the package root. This is the
-    // primary source now that the wrapper is thin.
+    // App-owned bundle locations only. scripts/module_contract.py stages the
+    // core into the wrapper package's native/ directory for dev/test; the
+    // published SDK assembles it at ../lib/<slug>/ from the package root.
     final root = _packageRoot();
     if (root != null) {
-      final dir = Directory(_join(Directory(root).parent.path, 'lib', _slug()));
-      if (dir.existsSync()) {
+      for (final n in names) {
+        final staged = File(_join(root, 'native', n));
+        if (staged.existsSync()) candidates.add(staged.path);
+      }
+      final assembled = Directory(_join(Directory(root).parent.path, 'lib', _slug()));
+      if (assembled.existsSync()) {
         for (final n in names) {
-          final f = File(_join(dir.path, n));
+          final f = File(_join(assembled.path, n));
+          if (f.existsSync()) candidates.add(f.path);
+        }
+      }
+      // Package-provided native path used by mobile embeddings.
+      final bundled = Directory(_join(root, 'native', _slug()));
+      if (bundled.existsSync()) {
+        for (final n in names) {
+          final f = File(_join(bundled.path, n));
           if (f.existsSync()) candidates.add(f.path);
         }
       }
     }
-    // Legacy bundled all-platform core libs ship under `native/<platform>/`
-    // inside the package (dart reserves `lib/` for its own source).
-    if (root != null) {
-      final dir = Directory(_join(root, 'native', _slug()));
-      if (dir.existsSync()) {
-        for (final n in names) {
-          final f = File(_join(dir.path, n));
-          if (f.existsSync()) candidates.add(f.path);
-        }
-      }
-    }
-    candidates.addAll(names);
     for (final c in candidates) {
       try {
         return DynamicLibrary.open(c);
@@ -134,8 +127,8 @@ final class FfiEngine implements MaskEngine {
     final lib = _lib;
     if (lib == null) {
       throw StateError(
-          'libkylinmask not found; set KYLINMASK_LIB or build the core with '
-          '`python3 scripts/build.py build`');
+          'kylinmask_unavailable: libkylinmask not found under the app bundle '
+          'at native/ or ../lib/<platform>/; run `python3 scripts/build.py build`');
     }
     _createFn = lib
         .lookup<NativeFunction<Pointer<Void> Function(Pointer<Utf8>, Uint64, Pointer<Int32>)>>(

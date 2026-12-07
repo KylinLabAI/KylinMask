@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0.0",
+  "source_of_truth": "dependency-library-module-management.md §2 and §5",
+  "modules": [
+    {
+      "module_id": "kylinmask",
+      "origin": "in-repo Rust core, consumed as a binary module by every language wrapper",
+      "version_pin": "Cargo.toml [workspace.package] version, enforced by cargo build --locked and Cargo.lock",
+      "platform_slices": [
+        "darwin-x64", "darwin-arm64", "linux-x64", "linux-arm64",
+        "windows-x64", "windows-arm64", "android-arm64", "android-x64",
+        "ios-arm64", "ios-sim-arm64", "ios-sim-x64", "ohos-arm64", "wasm32"
+      ],
+      "language_binding": "C ABI (core/include/kylinmask.h) plus thin glue under wrappers/",
+      "native_file_names": {
+        "darwin": "libkylinmask.dylib",
+        "linux": "libkylinmask.so",
+        "windows": "kylinmask.dll",
+        "android": "libkylinmask.so",
+        "ios": "libkylinmask.a",
+        "ohos": "libkylinmask.so",
+        "wasm32": "kylinmask_bg.wasm"
+      },
+      "dev_materialization_path": "build/<platform>/<config>/obj/cargo/<triple>/release/<native-file>",
+      "build_stage_path": {
+        "unix": "build/<platform>/<config>/stage/lib/<native-file>",
+        "windows": "build/<platform>/<config>/stage/lib/<native-file>",
+        "wrapper": "wrappers/<language>/native/<native-file>"
+      },
+      "install_path": {
+        "unix": "<prefix>/lib/<native-file>",
+        "windows": "<prefix>/bin/<native-file>",
+        "sdk_slice": "<version>/lib/<platform>/<native-file>"
+      },
+      "runtime_resolver": "package-relative native/ or <version>/lib/<platform>/ candidate resolved by the wrapper; macOS @loader_path/@rpath, Linux DT_RUNPATH $ORIGIN, Windows app-local DLL directory, Android package-provided native path, iOS static link",
+      "integrity_proof": "Cargo.lock (--locked builds) plus sha256 of the staged native file recorded by scripts/module_contract.py"
+    }
+  ]
+}

@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
 /**
  * KylinMask Kotlin SDK tests.
  *
- * Requires libkylinmask (pass -PkylinmaskLibDir or set KYLINMASK_LIB_DIR).
+ * Requires libkylinmask in the package-relative native bundle.
  *
  * 1. Conformance: every case in test/fixtures/cases.json must produce
  *    byte-identical output (exact String equality) — the cross-language

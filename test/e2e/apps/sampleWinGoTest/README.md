@@ -61,7 +61,7 @@ the go tool, hence `${SRCDIR}`), and includes the public header
 - **The published darwin dylib carries a stale absolute `install_name`** (a
   CI build-tree path baked into `LC_ID_DYLIB`), so plain `-lkylinmask`
   linking fails at dyld load time. Darwin plumbing verification therefore
-  needs `DYLD_LIBRARY_PATH=<vendor>/lib/darwin-x64`. Windows `.dll` loading
+  needs the executable-relative bundle path baked at link time. Windows `.dll` loading
   has no install_name equivalent — this does not affect the windows cell.
 
 ## CLI & exit codes

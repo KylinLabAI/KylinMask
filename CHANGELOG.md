@@ -5,6 +5,15 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
 
 ## [Unreleased]
 
+### Changed (native module lifecycle)
+- **Native modules are now resolved from app-owned bundles only.** A committed
+  module contract (`configs/module-contract.json`) drives build staging, wrapper
+  packaging and verification. Dev/test/E2E no longer set `KYLINMASK_LIB`,
+  `KYLINMASK_LIB_DIR`, `PYTHON_KYLINMASK_LIB`, `LD_LIBRARY_PATH` or
+  `DYLD_LIBRARY_PATH`; compiled consumers use an executable-relative loader path
+  and Windows DLLs are co-located with the executable. Missing modules fail
+  closed with the module name and expected bundle path.
+
 ### Changed (BREAKING — C-ABI v2)
 - **Inputs are now UTF-8 + explicit byte length.** `kylinmask_create`,
   `kylinmask_mask_text`, `kylinmask_mask_json` and `kylinmask_mask_batch` take a
@@ -38,7 +47,7 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
   — wrappers surface detailed failure reasons instead of a bare NULL (arch spec
   §2.2). Every language wrapper was updated to the new signatures.
 - `wrappers/python/README.md`: the Python wrapper had no README (unlike the
-  other wrappers); it now documents install, `KYLINMASK_LIB` lookup and
+  other wrappers); it now documents install, bundle-relative core lookup and
   `mask_json`.
 - **Go SDK**: `Engine.MaskJson()` — structured (key-based) JSON masking, bound to
   the `kylinmask_mask_json` FFI. Returns `(string, error)`; the error is non-nil

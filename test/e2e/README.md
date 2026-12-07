@@ -59,8 +59,8 @@ Coverage: 11/11 public language entry points, 6/6 platforms.
 
 - **Consumer-only**: its own ecosystem manifest; the SDK comes from the
   `kyart`-restored `test/e2e/vendor/kylinmask` link. No local wrapper sources,
-  no staged build tree, no `KYLINMASK_LIB` pointing outside `vendor/`, no
-  committed vendor bytes.
+  no staged build tree, no module-location environment variable pointing
+  outside `vendor/`, no committed vendor bytes.
 - **CLI-first, self-validating**: `--cases <cases/v1.json> --out <result.json>`
   plus `--negative-missing-lib` where an explicit library-path override exists.
   Exit `0` all pass, `1` functional/conformance failure, `2` environment/setup

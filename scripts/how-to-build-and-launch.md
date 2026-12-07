@@ -52,7 +52,7 @@ python3 scripts/build.py test --lang rust,python,node --strict
 
 The contract is **same input → byte-identical output** across the Rust core and every wrapper, checked against `test/fixtures/cases.json`.
 
-Run the fixture orchestrator directly (it auto-finds `build/<platform>/release/libkylinmask.*`; set `KYLINMASK_LIB` only to override):
+Run the fixture orchestrator directly (it resolves the staged core from the app-owned bundle; no module-location variable is required):
 
 ```bash
 python3 test/tools/conformance.py --lang python
@@ -82,10 +82,11 @@ cd examples/cpp_with_core
 mkdir -p ../../build/<platform>/release/test
 g++ main.cpp -o ../../build/<platform>/release/test/cpp_with_core \
   -I../../build/<platform>/release/stage/include \
-  -L../../build/<platform>/release/stage/lib -lkylinmask
+  -L../../build/<platform>/release/stage/lib -lkylinmask \
+  -Wl,-rpath,'$ORIGIN/lib'
 ```
 
-Run the produced binary with `stage/lib` on the platform's dynamic-loader path (exact macOS/Windows forms in **Platform notes**).
+Copy `libkylinmask.so` (or the macOS/Windows equivalent) into the binary's sibling `lib/` directory (or beside the `.exe` on Windows). The loader path is baked into the binary; no loader-path environment variable is needed.
 
 **Benchmark** (from the repo root; the example lives in `core/examples/bench.rs`):
 
@@ -111,9 +112,9 @@ python3 scripts/build.py clean[:artifact|:obj|:cache|:all]
 ## Platform notes
 
 - **Native library names**: `libkylinmask.dylib` (macOS), `libkylinmask.so` (Linux), `kylinmask.dll` with its import library `kylinmask.lib` (Windows); the static library is `libkylinmask.a` on macOS/Linux and `kylinmask.lib` on Windows.
-- **C++ run path (Linux)**: `LD_LIBRARY_PATH=../../build/<platform>/release/stage/lib ../../build/<platform>/release/test/cpp_with_core`.
-- **C++ run path (macOS)**: use `DYLD_LIBRARY_PATH=../../build/<platform>/release/stage/lib` (or an rpath) instead of `LD_LIBRARY_PATH`, then run the produced binary.
-- **C++ build/run (Windows/MSVC)**: compile with `cl /I..\..\build\<platform>\release\stage\include main.cpp`, link `/LIBPATH:..\..\build\<platform>\release\stage\lib kylinmask.lib`, and run the resulting `.exe` with `..\..\build\<platform>\release\stage\lib` on `PATH`.
+- **C++ run path (Linux)**: link with `-Wl,-rpath,'$ORIGIN/lib'` and place `libkylinmask.so` in the binary's sibling `lib/` directory.
+- **C++ run path (macOS)**: link with `-Wl,-rpath,@loader_path/lib` and place `libkylinmask.dylib` in the binary's sibling `lib/` directory.
+- **C++ build/run (Windows/MSVC)**: compile with `cl /I..\..\build\<platform>\release\stage\include main.cpp`, link `/LIBPATH:..\..\build\<platform>\release\stage\lib kylinmask.lib`, and copy `kylinmask.dll` beside the resulting `.exe` (app-local DLL search).
 - **JVM wrappers** need Gradle on `PATH` (the repo ships no `gradlew`); CI builds both jars on the macOS agent.
 - **Dart mirror**: `PUB_HOSTED_URL` must match the mirror the lockfile was resolved with.
 
@@ -123,6 +124,6 @@ python3 scripts/build.py clean[:artifact|:obj|:cache|:all]
 
 - **Distribution** is KylinArtifacts (internal consumers) and the `KylinMask-SDK` releases repo (external). The SDK is never published to crates.io / PyPI / npm / pub.dev / Maven / the Go proxy; `core/` is the source build, not a consumer dependency.
 - **No ports, no server, no services.** Runtime configuration is the engine JSON: `configs/default.json` (`{"include_builtin": true, "rules": []}`) or a custom file with `include_builtin`, `rules[].name/pattern/strategy` (`keep_first`, `keep_last`, `mask_char`, `mask_len`, `mask_digits_only`, `preserve_from`). The library is loaded in-process.
-- **Environment variables**: `KYLINMASK_LIB` (explicit native library path), `KYLINARTIFACTS_DIR` / `KYLIN_OPC_DIR` (publish CLI), `OHOS_SDK_ROOT` (OHOS cross builds). No config-file path is fixed by the repo beyond `configs/default.json`.
+- **Environment variables**: `KYLINARTIFACTS_DIR` / `KYLIN_OPC_DIR` (publish CLI), `OHOS_SDK_ROOT` (OHOS cross builds). Native modules are resolved from app-owned bundles; no module-location variable is used. No config-file path is fixed by the repo beyond `configs/default.json`.
 - **No in-repo consumer pull script.** The consumer bootstrap is the KylinArtifacts CLI (`kyart pull` / `kyart add` + `kyart install`) documented in README's Distribution section and Quick Start (Rust); `scripts/` only carries the SDK's own build tooling (`build.py`, `local.py`, `package.py`, `package_bindings.py`). (The README once pointed at a nonexistent `scripts/pull-kylinmask.py`; that dead reference was removed with TODO-014.)
 - **Example expected output**: `examples/cpp_with_core/README.md` shows the demo printing the workspace version (`version: kylinmask/<version>` from `Cargo.toml` `[workspace.package] version` — currently `0.1.0`). Treat the printed version and the demo's `PASSED`/exit-code result as authoritative.

@@ -37,6 +37,12 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+import module_contract as mc  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = REPO_ROOT / "test" / "integration" / "e2e" / "cases.json"
 BUILD_ROOT = REPO_ROOT / "build"
@@ -188,26 +194,30 @@ def stage_dir(args, plat: str) -> Path:
 
 
 def run_env(plat: str, stage: Path, extra=None) -> dict:
-    env = os.environ.copy()
-    libdir = str(stage / "lib")
-    if plat.startswith("windows"):
-        env["PATH"] = libdir + os.pathsep + env.get("PATH", "")
-    elif plat.startswith("darwin"):
-        env["DYLD_LIBRARY_PATH"] = libdir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
-        env["LIBRARY_PATH"] = libdir + os.pathsep + env.get("LIBRARY_PATH", "")
-    else:
-        env["LD_LIBRARY_PATH"] = libdir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
-    env["KYLINMASK_LIB"] = str(stage / "lib" / lib_filename(plat))
-    env["KYLINMASK_LIB_DIR"] = libdir
-    env["PYTHON_KYLINMASK_LIB"] = str(stage / "lib" / lib_filename(plat))
+    """Clean child environment: the native module comes from the staged bundle.
+
+    Module-location variables are stripped even if the invoking shell exported
+    them, so a pass proves the executable-relative bundle works.
+    """
+    env = mc.clean_env()
     # The Windows agent's console code page (cp936) cannot encode the emoji and
     # non-GBK text in the shared case suite; pin Python children to UTF-8 so
     # their NDJSON records survive both the console and the pipe.
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONPATH"] = str(REPO_ROOT / "wrappers" / "python") + os.pathsep + env.get("PYTHONPATH", "")
     if extra:
-        env.update(extra)
+        env.update(mc.clean_env(extra))
     return env
+
+
+def stage_runtime_bundle(exe: Path, stage: Path, plat: str) -> Path:
+    """Co-locate the staged native module with a compiled sample binary."""
+    name = lib_filename(plat)
+    source = stage / "lib" / name
+    target = exe.parent / name if plat.startswith("windows") else exe.parent / "lib" / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(source.read_bytes())
+    return target
 
 
 def _win_shim(command: list) -> str | None:
@@ -282,6 +292,7 @@ def build_cpp(plat: str, sample: Path, stage: Path, no_build: bool) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     exe = out / ("sample.exe" if plat.startswith("windows") else "sample")
     if no_build and exe.exists():
+        stage_runtime_bundle(exe, stage, plat)
         return exe
     src = sample / "main.cpp"
     if plat.startswith("windows"):
@@ -294,23 +305,29 @@ def build_cpp(plat: str, sample: Path, stage: Path, no_build: bool) -> Path:
                f"/Fe:{exe}", "/Fo:" + str(out) + os.sep, "/link",
                "/LIBPATH:" + str(stage / "lib"), implib, "psapi.lib"]
     else:
+        rpath = "@loader_path/lib" if plat.startswith("darwin") else "$ORIGIN/lib"
         cmd = ["g++", "-std=c++17", "-O2",
                "-I", str(REPO_ROOT / "wrappers" / "cpp" / "include"),
                "-I", str(stage / "include"), str(src),
                "-L", str(stage / "lib"), "-lkylinmask",
-               f"-Wl,-rpath,{stage / 'lib'}", "-o", str(exe)]
+               "-Wl,-rpath," + rpath, "-o", str(exe)]
     log(" ".join(cmd))
-    invoke(cmd, os.environ.copy(), cwd=out, check=True)
+    invoke(cmd, mc.clean_env(), cwd=out, check=True)
+    stage_runtime_bundle(exe, stage, plat)
     return exe
 
 
 def build_rust(plat: str, sample: Path, stage: Path, no_build: bool) -> Path:
     target = BUILD_E2E / plat / "rust"
     if not (no_build and (target / "release").is_dir()):
-        # The Rust wrapper resolves the core through KYLINMASK_LIB_DIR in its
-        # build script, so the build must see the same env as the run.
+        # The thin Rust crate resolves the staged core from its package bundle;
+        # the executable gets an executable-relative loader path baked here.
         env = run_env(plat, stage)
         env["CARGO_TARGET_DIR"] = str(target)
+        if not plat.startswith("windows"):
+            rpath = "@loader_path/lib" if plat.startswith("darwin") else "$ORIGIN/lib"
+            env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") +
+                                " -C link-arg=-Wl,-rpath," + rpath).strip()
         log(f"cargo build --release ({sample.name})")
         invoke(["cargo", "build", "--release", "--manifest-path", str(sample / "Cargo.toml")],
                env, check=True)
@@ -321,6 +338,7 @@ def build_rust(plat: str, sample: Path, stage: Path, no_build: bool) -> Path:
     exe = target / "release" / name
     if not exe.exists():
         sys.exit(f"error: rust sample binary not found: {exe}")
+    stage_runtime_bundle(exe, stage, plat)
     return exe
 
 
@@ -331,9 +349,10 @@ def build_python(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
 def build_node(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
     wrapper = REPO_ROOT / "wrappers" / "node"
     if not no_build:
+        env = run_env(plat, stage)
         if not (wrapper / "node_modules").is_dir():
-            npm(["ci"], os.environ.copy(), cwd=wrapper, check=True)
-        npm(["run", "build"], os.environ.copy(), cwd=wrapper, check=True)
+            npm(["ci"], env, cwd=wrapper, check=True)
+        npm(["run", "build"], env, cwd=wrapper, check=True)
     return ["node", sample / "main.mjs"]
 
 
@@ -342,6 +361,7 @@ def build_go(plat: str, sample: Path, stage: Path, no_build: bool) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     exe = out / ("sample.exe" if plat.startswith("windows") else "sample")
     if no_build and exe.exists():
+        stage_runtime_bundle(exe, stage, plat)
         return exe
     log(f"go build ({sample.name})")
     env = run_env(plat, stage)
@@ -349,8 +369,12 @@ def build_go(plat: str, sample: Path, stage: Path, no_build: bool) -> Path:
     linker = f"-L{stage / 'lib'} -lkylinmask"
     if plat.startswith("windows") and (stage / "lib" / "kylinmask.dll.lib").is_file():
         linker = f"-L{stage / 'lib'} -lkylinmask.dll"
+    elif not plat.startswith("windows"):
+        rpath = "@loader_path/lib" if plat.startswith("darwin") else "$ORIGIN/lib"
+        linker += " -Wl,-rpath," + rpath
     env["CGO_LDFLAGS"] = linker
     invoke(["go", "build", "-o", str(exe), "."], env, cwd=sample, check=True)
+    stage_runtime_bundle(exe, stage, plat)
     return exe
 
 
@@ -422,10 +446,11 @@ def build_java(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
         log(f"javac ({sample.name})")
         invoke(cmd, os.environ.copy(), check=True)
     cp = os.pathsep.join([str(classes), str(jar)])
+    native = REPO_ROOT / "wrappers" / "java" / "native"
     return ["java", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
             "-Dstderr.encoding=UTF-8", "-cp", cp,
-            f"-Djna.library.path={stage / 'lib'}",
-            f"-Dkylinmask.native.dir={stage / 'lib'}", "Main"]
+            f"-Djna.library.path={native}",
+            f"-Dkylinmask.native.dir={native}", "Main"]
 
 
 def build_kotlin(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
@@ -454,10 +479,11 @@ def build_kotlin(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
         log(f"kotlinc ({sample.name})")
         invoke(cmd, os.environ.copy(), check=True)
     cp = os.pathsep.join([str(classes), str(kclasses), str(jar)])
+    native = REPO_ROOT / "wrappers" / "kotlin" / "native"
     return tool_cmd("kotlin") + ["-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
             "-Dstderr.encoding=UTF-8", "-cp", cp,
-            f"-Djna.library.path={stage / 'lib'}",
-            f"-Dkylinmask.native.dir={stage / 'lib'}", "MainKt"]
+            f"-Djna.library.path={native}",
+            f"-Dkylinmask.native.dir={native}", "MainKt"]
 
 
 def build_swift(plat: str, sample: Path, stage: Path, no_build: bool) -> Path:
@@ -468,6 +494,7 @@ def build_swift(plat: str, sample: Path, stage: Path, no_build: bool) -> Path:
                run_env(plat, stage), check=True)
     if not binary.is_file():
         sys.exit(f"error: swift sample binary not found: {binary}")
+    stage_runtime_bundle(binary, stage, plat)
     return binary
 
 
@@ -553,17 +580,14 @@ def hidden_env(env: dict, stage: Path) -> dict:
     lives there), so a single fixed path would leave that back door open and the
     "must hard-fail without the native core" case would silently pass.
     """
-    out = dict(env)
-    for var in ("PATH", "DYLD_LIBRARY_PATH", "LD_LIBRARY_PATH", "LIBRARY_PATH"):
+    out = mc.clean_env(env)
+    for var in ("PATH", "LIBRARY_PATH"):
         parts = [p for p in out.get(var, "").split(os.pathsep)
                  if p and not _same_path(p, str(stage / "lib")) and not _hosts_core(p)]
         if parts:
             out[var] = os.pathsep.join(parts)
         else:
             out.pop(var, None)
-    out["KYLINMASK_LIB"] = LIB_MISSING
-    out["PYTHON_KYLINMASK_LIB"] = LIB_MISSING
-    out["KYLINMASK_LIB_DIR"] = LIB_MISSING
     return out
 
 
@@ -1280,6 +1304,9 @@ def main():
     if not lib.is_file():
         sys.exit(f"error: native core not staged: {lib} — run `scripts/build.py build`, "
                  f"pass --stage, or use --store <version>")
+    staged = mc.stage_modules(stage, plat, lib)
+    log("staged %s (sha256 %s)" % (staged["modules"]["kylinmask"]["path"],
+                                   staged["modules"]["kylinmask"]["sha256"]))
 
     manifest = load_manifest()
     cases = manifest["cases"]

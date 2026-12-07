@@ -85,6 +85,12 @@ FIXTURES = REPO_ROOT / "test" / "fixtures" / "cases.json"
 # implementation instead of drifting copies inside the test tree.
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import local as _build  # noqa: E402
+import module_contract as _mc  # noqa: E402
+
+# Clean inherited module-location variables once, before any runner imports or
+# spawns a wrapper. The native module is resolved from the staged bundle only.
+for _key in _mc.MODULE_LOCATION_VARS:
+    os.environ.pop(_key, None)
 
 # Kinds a runner's wrapper cannot perform, with the justification recorded
 # next to each. A runner returns null for those cases; the orchestrator turns
@@ -162,30 +168,9 @@ def _assert_abi_major_tie(fixture: dict) -> None:
                  "set with reviewed goldens before shipping the breaking change.")
 
 
-def _native_lib() -> str | None:
-    """Path to the built libkylinmask for child runners that dlopen it (dart).
-
-    Precedence: an explicit KYLINMASK_LIB / PYTHON_KYLINMASK_LIB env var, else
-    the single staged build under the artifact root (build/<platform>/release/
-    stage/lib — OutputFolder §9). None → the runner is invoked as-is and fails
-    with its own loader error.
-    """
-    for var in ("KYLINMASK_LIB", "PYTHON_KYLINMASK_LIB"):
-        if os.environ.get(var):
-            return os.environ[var]
-    libs = sorted(p for p in REPO_ROOT.glob("build/*/release/stage/lib/libkylinmask.*")
-                  if p.suffix in (".dylib", ".so"))
-    return str(libs[0]) if libs else None
-
-
 def run_python(cases: list[dict]) -> list:
-    # The wrapper resolves its lib (PYTHON_KYLINMASK_LIB) at import; seed it
-    # from the staged build when unset so the README one-liner works on a
-    # fresh checkout — the same discovery the dart runner already gets.
-    if not os.environ.get("PYTHON_KYLINMASK_LIB"):
-        lib = _native_lib()
-        if lib:
-            os.environ["PYTHON_KYLINMASK_LIB"] = lib
+    # The wrapper resolves the staged core from its own package bundle; no
+    # module-location environment variable is set or inherited.
     sys.path.insert(0, str(REPO_ROOT / "wrappers" / "python"))
     import kylinmask as _km  # noqa: E402
     from kylinmask import Engine  # noqa: E402
@@ -276,12 +261,7 @@ def run_dart(cases: list[dict]) -> list:
         cmd = ["cmd", "/c", dart]
     else:
         cmd = [dart]
-    env = dict(os.environ)
-    lib = _native_lib()
-    if lib:
-        # The dart wrapper dlopen()s KYLINMASK_LIB (ffi_engine.dart); forward
-        # the resolved path so the orchestrator works without a pre-set env.
-        env["KYLINMASK_LIB"] = lib
+    env = _mc.clean_env()
     proc = subprocess.run(
         cmd + [
             "run",
@@ -319,9 +299,8 @@ def run_go(cases: list[dict]) -> list:
     go = shutil.which("go")
     if not go:
         raise RuntimeError("go toolchain not found on PATH")
-    # lib_env carries CGO_CFLAGS/CGO_LDFLAGS pointing at the staged core
-    # (cgo honours neither LIBRARY_PATH nor LD_LIBRARY_PATH) and the DYLD/LD
-    # path so the freshly linked binary finds libkylinmask at run time.
+    # lib_env carries only CGO_CFLAGS/CGO_LDFLAGS (plus a baked rpath) so cgo
+    # links against the staged core; no runtime module-location variable is set.
     proc = subprocess.run(
         [go, "run", "-tags", "kylinmask_conformance", "./tool/conformance_runner",
          str(FIXTURES)],
@@ -343,13 +322,32 @@ def run_rust(cases: list[dict]) -> list:
     env = _build.lib_env()
     # One artifact root (OutputFolder §9): no cargo output may escape build/,
     # and wrappers/rust ships no target/ ignore rule — always redirect.
-    env["CARGO_TARGET_DIR"] = str(
-        _build.BUILD_ROOT / _build.HOST_PLATFORM / _build.CONFIG / "test" / "rust-example")
-    proc = subprocess.run(
-        [cargo, "run", "--release", "--example", "conformance", "--", str(FIXTURES)],
+    target = (_build.BUILD_ROOT / _build.HOST_PLATFORM / _build.CONFIG
+              / "test" / "rust-example")
+    env["CARGO_TARGET_DIR"] = str(target)
+    if not sys.platform.startswith("win"):
+        rpath = "@loader_path/lib" if sys.platform == "darwin" else "$ORIGIN/lib"
+        env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") +
+                            " -C link-arg=-Wl,-rpath," + rpath).strip()
+
+    build = subprocess.run(
+        [cargo, "build", "--release", "--example", "conformance"],
         capture_output=True,
         cwd=REPO_ROOT / "wrappers" / "rust",
         env=env,
+    )
+    if build.returncode != 0:
+        raise RuntimeError("rust runner build failed (exit %d): %s" % (
+            build.returncode, build.stderr.decode("utf-8", errors="replace")))
+
+    exe = target / "release" / "examples" / (
+        "conformance.exe" if sys.platform.startswith("win") else "conformance")
+    _build.stage_binary_bundle(exe)
+    proc = subprocess.run(
+        [str(exe), str(FIXTURES)],
+        capture_output=True,
+        cwd=REPO_ROOT / "wrappers" / "rust",
+        env=_mc.clean_env(),
     )
     stdout = proc.stdout.decode("utf-8", errors="replace")
     stderr = proc.stderr.decode("utf-8", errors="replace")

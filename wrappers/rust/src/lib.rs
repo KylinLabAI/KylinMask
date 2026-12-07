@@ -4,7 +4,7 @@
 //! owns the handles with `Drop`, and converts errors to `Result`. All rules,
 //! streaming state and statistics live in the core.
 //!
-//! Link it to the staged core through `KYLINMASK_LIB_DIR` (or `KYLINMASK_LIB`)
+//! Link it to the staged core through the package-relative native bundle
 //! — see `build.rs`.
 
 use std::ffi::CStr;

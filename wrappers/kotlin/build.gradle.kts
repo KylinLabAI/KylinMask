@@ -3,11 +3,10 @@ import org.gradle.api.artifacts.dsl.LockMode
 // KylinMask — Kotlin SDK build.
 //
 // Compiles the Java/JNA binding (wrappers/java) together with the Kotlin
-// facade so the module is self-contained. Requires libkylinmask at test time:
-//   python3 scripts/build.py build   # -> build/<platform>/release/stage/lib
-//   ./gradlew test -PkylinmaskLibDir=../../build/<platform>/release/stage/lib
-// (scripts/local.py and scripts/package_bindings.py both pass
-// -PkylinmaskLibDir automatically; jna.library.path is set from it).
+// facade so the module is self-contained. The native module is resolved from
+// this package's app-owned native/ bundle, staged by scripts/module_contract.py
+// during build/test. No module-location environment variable is read;
+// -PkylinmaskLibDir remains an optional build-time diagnostic override.
 
 plugins {
     kotlin("jvm") version "2.0.20"
@@ -44,18 +43,16 @@ kotlin {
 
 tasks.test {
     useJUnitPlatform()
+    val bundled = file("native")
     val libDir = (project.findProperty("kylinmaskLibDir") as String?)
-        ?: System.getenv("KYLINMASK_LIB_DIR")
-        // No relative `target/` fallback: build/ is the only artifact root
-        // (OutputFolder §9), and the build/<platform>/<config> slug cannot be
-        // derived here without duplicating the host matrix. Fail loudly instead
-        // of silently pointing at a directory that does not exist.
-        ?: error(
-            "kylinmaskLibDir / KYLINMASK_LIB_DIR is unset — build the core "
-                + "first (`python3 scripts/build.py build`); scripts/local.py "
-                + "and scripts/package_bindings.py pass -PkylinmaskLibDir "
-                + "automatically."
-        )
+        ?: if (bundled.isDirectory && bundled.listFiles()?.any { it.name.startsWith("libkylinmask") || it.name == "kylinmask.dll" } == true) {
+            bundled.absolutePath
+        } else {
+            error(
+                "kylinmask_unavailable: libkylinmask not found under the app bundle at " +
+                "${bundled.absolutePath}; run `python3 scripts/build.py build` first."
+            )
+        }
     systemProperty("jna.library.path", libDir)
     testLogging {
         events("passed", "failed", "skipped")

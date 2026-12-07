@@ -188,9 +188,6 @@ class SampleMacPythonTest(App):
                   self.dir, env={
                       "VENDOR_DIR": self.vendor(),
                       "PYTHONPATH": self.vendor() / "python",
-                      "KYLINMASK_LIB": self.vendor() / "lib" / HOST_PLATFORM /
-                                       ("libkylinmask.dylib" if HOST_OS == "darwin"
-                                        else "libkylinmask.so"),
                   },
                   log_file=self.log_path(tag))
 

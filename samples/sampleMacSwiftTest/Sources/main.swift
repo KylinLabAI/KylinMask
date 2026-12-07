@@ -460,9 +460,7 @@ private func runMain() -> Int32 {
         FileHandle.standardError.write("sampleMacSwiftTest: native core not found\n".data(using: .utf8)!)
         return 2
     }
-    if libLabel == "<runtime>", let env = ProcessInfo.processInfo.environment["KYLINMASK_LIB"] {
-        libLabel = env
-    }
+    // A non-<runtime> label is the explicit --lib diagnostic path from E2E-34.
 
     if config != nil || hasInput {
         var r = CaseResult()

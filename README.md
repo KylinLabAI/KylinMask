@@ -77,10 +77,11 @@ python3 $KYLIN_OPC_DIR/KylinArtifacts/scripts/kyart.py pull \
 tar -xzf vendor/kylinmask-0.1.0-rust-any.tar.gz -C vendor/kylinmask-crate
 tar -xzf vendor/kylinmask-0.1.0-<os-arch>.tar.gz   -C vendor/kylinmask-core
 
-# 3. Build the thin crate against the extracted core. The binary path comes
-#    from the agreed environment variable — never a hardcoded absolute path.
-KYLINMASK_LIB_DIR=$PWD/vendor/kylinmask-core/lib/<os-arch> \
-    cargo build --manifest-path vendor/kylinmask-crate/Cargo.toml
+# 3. Stage the extracted core into the thin crate's app-owned native/ bundle,
+#    then build. The crate resolves package-relative paths; no module-location
+#    environment variable is required.
+cp vendor/kylinmask-core/lib/<os-arch>/<native-file> vendor/kylinmask-crate/native/
+cargo build --manifest-path vendor/kylinmask-crate/Cargo.toml
 ```
 
 Upgrading = change the version in the pull command (or in the committed `kylinartifacts.json` + `kylinartifacts.lock` when using `kyart add` / `kyart install`) and re-pull; there is no other drift point. The committed manifest **never** pins `platform: "auto"` — omit the field and let the tool resolve the host, or pin an explicit `<os-arch>` target; if you co-develop SDK and app on one host via the `-dev` link loop, exit that loop (publish `-rcN`, re-declare, `kyart install`) before any release.
@@ -114,7 +115,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-> The lib suffix depends on the host OS. Pin the version in `kylinartifacts.json` (written by `kyart add`); never `git`-depend on this repo. Wrappers locate the binary by the agreed lookup order — explicit env path / fixed `vendor/` directory, then system paths — and **fail hard** when the core library cannot be loaded: there is no fallback implementation in any language SDK. See the `consume-kylin-sdk` skill for the canonical consumer pattern.
+> The lib suffix depends on the host OS. Pin the version in `kylinartifacts.json` (written by `kyart add`); never `git`-depend on this repo. Wrappers locate the binary from app-owned bundle paths — the package's `native/` directory or the assembled `<version>/lib/<platform>/` slice — and **fail hard** with the module name and expected path when the core is missing: there is no environment lookup, system-library fallback, or pure-language substitute. See the `consume-kylin-sdk` skill for the canonical consumer pattern.
 
 ## Multi-Language SDKs
 
@@ -150,7 +151,7 @@ KylinMask is a **commercial closed-source SDK** distributed to only two destinat
 Rules:
 
 - **Binaries are the default delivery form — for every language, including Rust**. No consumer (Rust included) `git`-depends on this repo's source; all consumers pull the prebuilt `libkylinmask` from KylinArtifacts and link it via the C-ABI (see [Quick Start (Rust)](#quick-start-rust)). The `core/` crate is the source build, not a published consumer dependency.
-- **Consumer flow** (`kylin-sdk-architecture.md` §8; `.unify_artifact_consumption.md` §1): the consumer declares the **language** (`kyart add` / the `languages` field of `kylinartifacts.json`) and the tool **resolves the platform** — a committed manifest **never** pins `platform: "auto"` (omit it, or pin an explicit `<os-arch>` target for cross builds). The binary path reaches the wrapper through the agreed convention — env variable or the fixed `vendor/` directory — never a hardcoded absolute path. **Upgrading = change the version and re-pull** (`kyart update`, or edit `kylinartifacts.json` + `kyart install`); there is no other drift point. Same-host SDK↔App co-development uses the unpublished `-dev` link loop, which **must be exited** (publish `-rcN`, re-declare, `kyart install`) before any release — never ship from a `-dev` link (`.unify_artifact_consumption.md` §5.1).
+- **Consumer flow** (`kylin-sdk-architecture.md` §8; `.unify_artifact_consumption.md` §1): the consumer declares the **language** (`kyart add` / the `languages` field of `kylinartifacts.json`) and the tool **resolves the platform** — a committed manifest **never** pins `platform: "auto"` (omit it, or pin an explicit `<os-arch>` target for cross builds). The binary path reaches the wrapper through the agreed convention — the assembled app-owned bundle (`<version>/lib/<platform>/` or the wrapper's `native/` directory) — never a hardcoded absolute path. **Upgrading = change the version and re-pull** (`kyart update`, or edit `kylinartifacts.json` + `kyart install`); there is no other drift point. Same-host SDK↔App co-development uses the unpublished `-dev` link loop, which **must be exited** (publish `-rcN`, re-declare, `kyart install`) before any release — never ship from a `-dev` link (`.unify_artifact_consumption.md` §5.1).
 - **Binaries do not enter git**; they exist only as Release Assets; the release repo itself holds no source.
 - The single source of truth for the version is the `[workspace.package] version` in `Cargo.toml`; the release tag is `kylinmask-v<ver>` (annotated), and each language wrapper version aligns with it.
 - Release entry point (canonical): `python3 scripts/build.py publish` (the single build-script contract; it delegates build/test to `scripts/local.py`, packaging to `scripts/local.py package` / `scripts/package_bindings.py`, and the push to `kyart.py`). `build.py` is the ONLY accepted entry point for local dev and CI. `scripts/package.py` / `scripts/local.py` are internal implementation helpers, not a second, independent release path — and there is no other publish path at all: the private `scripts/publish.py` previewer was removed so the `--release-type` derivation exists in exactly one place. Preview without side effects: `python3 scripts/build.py publish --dry-run` (prints the would-be flow and exits 0 — no build, no packaging, no upload).

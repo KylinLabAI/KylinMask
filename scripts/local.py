@@ -67,6 +67,8 @@ _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
+import module_contract as mc  # noqa: E402
+
 # Unified artifact root (OutputFolder §0 / §9): `build/` is the ONLY one — no
 # second root (`out/` / `dist/` / `target/`) may exist. Everything below is
 # derived from it.
@@ -182,33 +184,24 @@ def lib_path() -> Path:
 
 
 def lib_env(extra=None):
-    """Env that lets FFI wrappers find the freshly built native lib."""
-    e = os.environ.copy()
-    lib = str(TARGET_RELEASE)
-    if sys.platform == "darwin":
-        e["DYLD_LIBRARY_PATH"] = lib + os.pathsep + e.get("DYLD_LIBRARY_PATH", "")
-        e["LIBRARY_PATH"] = lib + os.pathsep + e.get("LIBRARY_PATH", "")
-    elif sys.platform.startswith("win"):
-        e["PATH"] = lib + os.pathsep + e["PATH"]
-    else:
-        e["LD_LIBRARY_PATH"] = lib + os.pathsep + e.get("LD_LIBRARY_PATH", "")
-    # Canonical staged lib dir (build/<platform>/<config>/stage/lib) for linkers
-    # that ignore LIBRARY_PATH/LD_LIBRARY_PATH (e.g. MSVC via node-gyp). Wrappers
-    # that need an explicit -L read this; there is deliberately NO relative
-    # `target/release` fallback — build/ is the only artifact root (§9).
-    e["KYLINMASK_LIB_DIR"] = str(PACKAGES / "lib")
-    # cgo (wrappers/go) honours neither LIBRARY_PATH nor LD_LIBRARY_PATH: it only
-    # reads CGO_CFLAGS/CGO_LDFLAGS, so the staged prefix is injected explicitly.
-    # Windows links the DLL import library by name (`kylinmask.dll.lib`); the bare
-    # -lkylinmask would pick the MSVC staticlib and fail on CRT symbols under mingw.
+    """Build-only toolchain env; no module-location variables are injected.
+
+    Native modules are staged into the app-owned bundle by stage_module_bundle()
+    and resolved package-relatively by wrappers. cgo is the one toolchain that
+    needs explicit compiler/linker flags; CGO_CFLAGS/CGO_LDFLAGS are build
+    parameters, not runtime module-locator variables.
+    """
+    e = mc.clean_env()
     cgo_lib = "-L" + str(PACKAGES / "lib")
     if sys.platform.startswith("win"):
         cgo_lib += " -lkylinmask.dll"
+    else:
+        cgo_lib += " -Wl,-rpath," + str(PACKAGES / "lib")
     for var, flag in (("CGO_CFLAGS", "-I" + str(PACKAGES / "include")),
                       ("CGO_LDFLAGS", cgo_lib)):
         e[var] = flag + (" " + e[var] if e.get(var) else "")
     if extra:
-        e.update(extra)
+        e.update(mc.clean_env(extra))
     return e
 
 
@@ -256,6 +249,27 @@ def build_rust(platform_slug=None):
     run(cmd)
 
 
+def stage_module_bundle(platform_slug=None):
+    """Materialize the declared core into the app-owned bundle + wrapper packages."""
+    platform_slug = platform_slug or HOST_PLATFORM
+    if not lib_path().is_file():
+        build_rust(platform_slug)
+    staged = mc.stage_modules(stage_dir_for(platform_slug), platform_slug, lib_path())
+    item = staged["modules"]["kylinmask"]
+    print("==> staged %s (sha256 %s)" % (item["path"], item["sha256"]))
+    return staged
+
+
+def stage_binary_bundle(exe: Path):
+    """Co-locate the native module with a compiled consumer binary."""
+    name = mc.native_file_name("kylinmask", HOST_PLATFORM)
+    source = lib_path()
+    target = exe.parent / name if sys.platform.startswith("win") else exe.parent / "lib" / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(source.read_bytes())
+    return target
+
+
 def test_rust():
     run(["cargo", "test", "--release"])
 
@@ -299,7 +313,9 @@ def _cpp_build(src, out_bin, include, lib_dir):
     args = ["g++", "-std=c++17"]
     for d in include:
         args += ["-I", str(d)]
-    args += [str(src), "-L", str(lib_dir), "-lkylinmask", "-o", str(out_bin)]
+    rpath = "@loader_path/lib" if sys.platform == "darwin" else "$ORIGIN/lib"
+    args += [str(src), "-L", str(lib_dir), "-lkylinmask",
+             "-Wl,-rpath," + rpath, "-o", str(out_bin)]
     run(args)
 
 
@@ -309,16 +325,18 @@ def test_cpp():
         return
     test_cpp_src = REPO_ROOT / "test" / "integration" / "cpp" / "test.cpp"
     if test_cpp_src.is_file():
-        test_bin = cpp_test_bin("kylinmask_cpp_test")
+        test_bin = Path(cpp_test_bin("kylinmask_cpp_test"))
         _cpp_build(test_cpp_src, test_bin,
                    [REPO_ROOT / "wrappers" / "cpp" / "include", REPO_ROOT / "core" / "include"],
                    TARGET_RELEASE)
+        stage_binary_bundle(test_bin)
         run([test_bin], env=lib_env())
     # also exercise the in-repo example
     example = REPO_ROOT / "examples" / "cpp_with_core" / "main.cpp"
     if example.is_file():
-        example_bin = cpp_test_bin("cpp_with_core")
+        example_bin = Path(cpp_test_bin("cpp_with_core"))
         _cpp_build(example, example_bin, [PACKAGES / "include"], PACKAGES / "lib")
+        stage_binary_bundle(example_bin)
         run([example_bin], env=lib_env())
 
 
@@ -329,8 +347,7 @@ def build_python():
 def test_python():
     if skip("python", sys.executable):
         return
-    env = lib_env({"PYTHON_KYLINMASK_LIB": str(lib_path())})
-    run([sys.executable, "test/integration/python/test_kylinmask.py"], env=env)
+    run([sys.executable, "test/integration/python/test_kylinmask.py"], env=lib_env())
 
 
 def build_go():
@@ -396,8 +413,7 @@ def build_dart():
 def test_dart():
     if skip("dart", "dart"):
         return
-    env = lib_env({"KYLINMASK_LIB": str(lib_path())})
-    run(["dart", "test"], cwd=REPO_ROOT / "wrappers" / "dart", env=env)
+    run(["dart", "test"], cwd=REPO_ROOT / "wrappers" / "dart", env=lib_env())
 
 
 def _stage_node_tree():
@@ -430,6 +446,13 @@ def build_node():
         return
     run(["npm", "ci"], cwd=REPO_ROOT / "wrappers" / "node", env=lib_env())
     run(["npm", "run", "build"], cwd=REPO_ROOT / "wrappers" / "node", env=lib_env())
+    if sys.platform.startswith("win"):
+        # Windows app-local DLL search: the DLL must sit beside the .node addon.
+        addon_dir = REPO_ROOT / "wrappers" / "node" / "build" / "Release"
+        addon_dir.mkdir(parents=True, exist_ok=True)
+        dll = addon_dir / "kylinmask.dll"
+        dll.write_bytes(lib_path().read_bytes())
+        print("==> staged %s (app-local DLL)" % dll)
     _stage_node_tree()
 
 
@@ -485,8 +508,9 @@ def build_java():
     if exe is None:
         print("-- skip [java] — gradlew/gradle not on PATH")
         return
-    # `-Pk=v` — Gradle reads a bare `-Pk v` value as a task name.
-    run(exe + ["assemble", "-PkylinmaskLibDir=" + str(TARGET_RELEASE), "--no-daemon"],
+    # Native resolution is package-relative: module_contract staged the core into
+    # wrappers/<lang>/native before this build, so no path property is needed.
+    run(exe + ["assemble", "--no-daemon"],
         cwd=REPO_ROOT / "wrappers" / "java")
     _stage_jvm_jar("java", "java")
 
@@ -496,7 +520,7 @@ def test_java():
     if exe is None:
         print("-- skip [java] — gradlew/gradle not on PATH")
         return
-    run(exe + ["test", "-PkylinmaskLibDir=" + str(TARGET_RELEASE), "--no-daemon"],
+    run(exe + ["test", "--no-daemon"],
         cwd=REPO_ROOT / "wrappers" / "java")
 
 
@@ -505,8 +529,9 @@ def build_kotlin():
     if exe is None:
         print("-- skip [kotlin] — gradlew/gradle not on PATH")
         return
-    # `-Pk=v` — Gradle reads a bare `-Pk v` value as a task name.
-    run(exe + ["assemble", "-PkylinmaskLibDir=" + str(TARGET_RELEASE), "--no-daemon"],
+    # Native resolution is package-relative: module_contract staged the core into
+    # wrappers/<lang>/native before this build, so no path property is needed.
+    run(exe + ["assemble", "--no-daemon"],
         cwd=REPO_ROOT / "wrappers" / "kotlin")
     _stage_jvm_jar("kotlin", "kotlin")
 
@@ -516,7 +541,7 @@ def test_kotlin():
     if exe is None:
         print("-- skip [kotlin] — gradlew/gradle not on PATH")
         return
-    run(exe + ["test", "-PkylinmaskLibDir=" + str(TARGET_RELEASE), "--no-daemon"],
+    run(exe + ["test", "--no-daemon"],
         cwd=REPO_ROOT / "wrappers" / "kotlin")
 
 
@@ -629,7 +654,7 @@ def sample_smoke(lang, e2e_args=""):
         return
     print(f"\n=== sample smoke [{lang}] ===")
     run([sys.executable, str(runner), "--lang", lang] + shlex.split(e2e_args or ""),
-        env=lib_env())
+        env=mc.clean_env())
 
 
 # ArkTS has no host sample: the only sample is the on-device OHOS suite, which
@@ -670,8 +695,10 @@ def cmd_build(args):
             sys.exit("error: cross-target build only supports the native core, the "
                      "source-only cpp/python wrappers and the arkts NAPI bridge; "
                      "unsupported: " + ", ".join(unsupported))
-    # The native lib is a prerequisite for every FFI wrapper.
+    # The native lib is a prerequisite for every FFI wrapper. Stage it into the
+    # app-owned bundle and each wrapper package before any wrapper is built.
     build_rust(plat)
+    stage_module_bundle(plat)
     for l in langs:
         if l == "rust":
             continue
@@ -689,6 +716,7 @@ def cmd_test(args):
     if not lib_path().exists():
         print("=== test prerequisite: host core lib missing — building (rust) ===")
         build_rust()
+    stage_module_bundle()
     print(f"\n=== test [{', '.join(langs)}] ===")
     for l in langs:
         print(f"\n=== test [{l}] ===")
@@ -705,10 +733,8 @@ def cmd_test(args):
         runner = REPO_ROOT / "test" / "tools" / "conformance.py"
         if runner.is_file():
             print("\n=== cross-language conformance ===")
-            env = lib_env({"PYTHON_KYLINMASK_LIB": str(lib_path()),
-                           "KYLINMASK_LIB": str(lib_path())})
             run([sys.executable, str(runner)] +
-                [a for l in conformance for a in ("--lang", l)], env=env)
+                [a for l in conformance for a in ("--lang", l)], env=mc.clean_env())
     print("\n==> test done.")
 
 
