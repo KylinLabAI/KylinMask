@@ -25,7 +25,7 @@ git tag or this repo's source):
     --------- ------------------------------------ -----------------------------
     cpp       (the native kylinmask-<v>-<plat>.tgz carries .h + .hpp + libs)
     rust      kylinmask-<v>-rust-any.tar.gz        thin FFI crate (extern "C" decls; core resolved
-                                                   via KYLINMASK_LIB_DIR / the artifact store)
+                                                   from the app-owned bundle / artifact store)
     python    kylinmask-<v>-python-any.tar.gz      ctypes package (thin)
     dart      kylinmask-<v>-dart-any.tar.gz        pub package (dart:ffi over the Rust core, thin)
     node      kylinmask-<v>-ts-any.tar.gz          npm pack (dist JS + addon source, thin); `--lang node`
@@ -75,6 +75,12 @@ import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+import module_contract as mc  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WRAPPERS = REPO_ROOT / "wrappers"
@@ -555,10 +561,13 @@ class Packer:
         if not (self.release_dir / "stage" / "lib").exists():
             stage_native(self.platform, self.version)
         staged_lib = self.release_dir / "stage" / "lib"
-        node_env = os.environ.copy()
-        node_env["KYLINMASK_LIB_DIR"] = str(staged_lib)
-        if sys.platform.startswith("win"):
-            node_env["PATH"] = str(staged_lib) + os.pathsep + node_env.get("PATH", "")
+        core_lib = staged_lib / mc.native_file_name("kylinmask", self.platform)
+        if core_lib.is_file():
+            mc.stage_modules(self.release_dir / "stage", self.platform, core_lib)
+        # binding.gyp resolves the core from the wrapper's package-relative
+        # native/ bundle (or ../lib/<platform> in the assembled SDK); no
+        # module-location environment variable is injected here.
+        node_env = mc.clean_env()
         run(["npm", "ci"], cwd=src, env=node_env, check=self.strict)
         run(["npm", "run", "build"], cwd=src, env=node_env, check=self.strict)
         # Bundle every platform's core lib into the package (lib/<platform>/ +
@@ -878,8 +887,8 @@ class Packer:
 
         wrappers/rust declares ONLY the C-ABI externs (no masking logic, no core
         source, no git-tag pinning): build.rs points rustc at the core library
-        through KYLINMASK_LIB_DIR / KYLINMASK_LIB, which consumers resolve from
-        the artifact store (kyart pull / kyart add + install → vendor/). The
+        in the app-owned bundle, which consumers resolve from the artifact store
+        (kyart pull / kyart add + install → vendor/). The
         crate version is
         stamped to the release version at pack time (same pack-time stamping as
         the ArkTS HAR), so the published asset and every other wrapper report

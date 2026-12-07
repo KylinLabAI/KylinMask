@@ -16,23 +16,18 @@ python3 scripts/build.py build # -> build/<platform>/release/
 export PYTHONPATH=wrappers/python
 ```
 
-The loader resolves the core in this order: `PYTHON_KYLINMASK_LIB` (explicit
-path), the assembled version root (`../lib/<platform>/` next to the package),
-then the system loader path. There is NO bundled fallback — the package is
-thin and never embeds the core, so a missing core binary is a hard import
-error.
-`scripts/local.py test --lang python` sets `PYTHON_KYLINMASK_LIB` to
-`build/<platform>/release/<lib>` automatically — `build/` is the repo's only
-artifact root, there is no `target/`. You can also point it directly:
+The loader resolves the core only from app-owned bundle paths: the package's
+`native/` directory (staged by `scripts/module_contract.py` during build/test)
+and the assembled version root (`../lib/<platform>/` next to the package).
+There is no environment lookup, system-library fallback or pure-Python
+substitute — a missing core binary is a hard import error naming the module
+and the expected bundle path.
+`python3 scripts/build.py build` stages the core into `wrappers/python/kylinmask/native/`
+automatically — `build/` is the repo's only artifact root, there is no `target/`.
 
-```bash
-export KYLINMASK_LIB=/path/to/libkylinmask.so      # Linux
-export KYLINMASK_LIB=/path/to/libkylinmask.dylib   # macOS
-```
-
-```powershell
-$env:PYTHON_KYLINMASK_LIB = "build\windows-x64\release\kylinmask.dll"   # Windows
-```
+For one-off tooling that must inspect a specific binary, call
+`kylinmask.set_native_library_path(path)` in-process; this diagnostic hook never
+sets or reads an environment variable.
 
 ## Usage
 

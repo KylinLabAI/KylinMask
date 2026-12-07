@@ -4,27 +4,27 @@ KylinMask Python binding (ctypes over the C-ABI core).
 The `python-any` package is THIN: it ships only this binding, never the core.
 The core is published as its own `<os>-<arch>` slice and the store assembles the
 version directory, so at import we pick the core lib for the current runtime
-target from:
+target from app-owned bundle locations only:
 
-  1. PYTHON_KYLINMASK_LIB environment variable (explicit path)
-  2. the ASSEMBLED version root: `<version>/lib/<platform>/kylinmask.*` — the
+  1. the wrapper package bundle: `<package>/native/<native-file>` (staged by
+     `scripts/module_contract.py` during build/test)
+  2. the ASSEMBLED version root: `<version>/lib/<platform>/<native-file>` — the
      wrapper sits at `<version>/python/`, so that is ../lib/<platform>/ from here
-     (A′; the core is the dependency layer, the wrapper is the developer layer)
-  3. a system-installed `kylinmask` on the loader path
 
 where `<platform>` is `<os>-<arch>` (e.g. `linux-x64`, `darwin-arm64`,
 `windows-x64`, `android-arm64`). All public entry points are documented in API.md.
 
-There is NO bundled-library fallback (removed with TODO-013): the wrapper
-never embeds the core, so a missing core binary is a hard OSError at import —
-never a silent stale load.
+No module-location environment variable and no system library path is consulted.
+A missing core binary is a hard OSError naming the module and the expected
+bundle path — never a silent stale load or a pure-language substitute.
 """
 
 import ctypes
 import os
 import platform
 
-__all__ = ["KylinMaskError", "Engine", "version", "last_error", "default_config"]
+__all__ = ["KylinMaskError", "Engine", "version", "last_error", "default_config",
+           "set_native_library_path"]
 
 _LIB: ctypes.CDLL | None = None
 
@@ -51,29 +51,30 @@ def _platform_slug() -> str:
     return f"{system}-{arch}"
 
 
+def _native_file_name(system: str) -> str:
+    return {"windows": "kylinmask.dll", "darwin": "libkylinmask.dylib"}.get(
+        system, "libkylinmask.so")
+
+
 def _resolve_lib() -> ctypes.CDLL:
     here = os.path.dirname(os.path.abspath(__file__))
     system = platform.system().lower()
-    name = {"windows": "kylinmask.dll", "darwin": "libkylinmask.dylib",
-            "linux": "libkylinmask.so"}.get(system, "libkylinmask.so")
-    # 1) explicit env override wins — it is the escape hatch for odd layouts.
-    env_path = os.environ.get("PYTHON_KYLINMASK_LIB")
-    if env_path and os.path.exists(env_path):
-        return ctypes.CDLL(env_path)
-    # 2) ASSEMBLED version root (layered model / A′): this binding is published at
-    #    <version>/python/, and the store assembles the core slice for this host at
-    #    <version>/lib/<slug>/ — one level up from the package root.
+    name = _native_file_name(system)
     pkg_root = os.path.dirname(here)
-    assembled = os.path.normpath(
-        os.path.join(pkg_root, "..", "lib", _platform_slug(), name))
-    if os.path.exists(assembled):
-        return ctypes.CDLL(assembled)
-    # 3) system loader path — the loud end of the chain: no bundled fallback
-    #    exists, so a missing core binary raises OSError here (hard error).
-    return ctypes.CDLL(name)
+    candidates = [
+        os.path.join(here, "native", name),
+        os.path.normpath(os.path.join(pkg_root, "..", "lib", _platform_slug(), name)),
+    ]
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            return ctypes.CDLL(candidate)
+    raise OSError(
+        "kylinmask_unavailable: %s not found under the app bundle at %s; "
+        "run `python3 scripts/build.py build` and retry" % (name, candidates[0]))
 
 
-_LIB = _resolve_lib()
+_LIB: ctypes.CDLL | None = None
+_L: ctypes.CDLL | None = None
 
 
 class KylinMaskStringArray(ctypes.Structure):
@@ -83,68 +84,88 @@ class KylinMaskStringArray(ctypes.Structure):
 
 class KylinMaskStats(ctypes.Structure):
     _fields_ = [("total", ctypes.c_uint64),
-               ("rule_count", ctypes.c_size_t),
-               ("names", ctypes.POINTER(ctypes.c_char_p)),
-               ("counts", ctypes.POINTER(ctypes.c_uint64))]
+                ("rule_count", ctypes.c_size_t),
+                ("names", ctypes.POINTER(ctypes.c_char_p)),
+                ("counts", ctypes.POINTER(ctypes.c_uint64))]
 
 
-_L = _LIB
-_L.kylinmask_version.restype = ctypes.c_char_p
-_L.kylinmask_version.argtypes = []
+def _bind(lib: ctypes.CDLL) -> ctypes.CDLL:
+    """Bind one resolved library handle to all public entry points."""
+    global _LIB, _L
+    _LIB = _L = lib
 
-_L.kylinmask_last_error.restype = ctypes.c_char_p
-_L.kylinmask_last_error.argtypes = []
+    _L.kylinmask_version.restype = ctypes.c_char_p
+    _L.kylinmask_version.argtypes = []
 
-_L.kylinmask_default_config.restype = ctypes.c_void_p
-_L.kylinmask_default_config.argtypes = []
+    _L.kylinmask_last_error.restype = ctypes.c_char_p
+    _L.kylinmask_last_error.argtypes = []
 
-_L.kylinmask_create.restype = ctypes.c_void_p
-_L.kylinmask_create.argtypes = [ctypes.c_char_p, ctypes.c_size_t,
-                                ctypes.POINTER(ctypes.c_int)]
+    _L.kylinmask_default_config.restype = ctypes.c_void_p
+    _L.kylinmask_default_config.argtypes = []
 
-_L.kylinmask_destroy.restype = None
-_L.kylinmask_destroy.argtypes = [ctypes.c_void_p]
+    _L.kylinmask_create.restype = ctypes.c_void_p
+    _L.kylinmask_create.argtypes = [ctypes.c_char_p, ctypes.c_size_t,
+                                    ctypes.POINTER(ctypes.c_int)]
 
-_L.kylinmask_mask_text.restype = ctypes.c_void_p
-_L.kylinmask_mask_text.argtypes = [ctypes.c_void_p, ctypes.c_char_p,
-                                   ctypes.c_size_t, ctypes.POINTER(ctypes.c_int)]
+    _L.kylinmask_destroy.restype = None
+    _L.kylinmask_destroy.argtypes = [ctypes.c_void_p]
 
-_L.kylinmask_mask_json.restype = ctypes.c_void_p
-_L.kylinmask_mask_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p,
-                                   ctypes.c_size_t, ctypes.POINTER(ctypes.c_int)]
+    _L.kylinmask_mask_text.restype = ctypes.c_void_p
+    _L.kylinmask_mask_text.argtypes = [ctypes.c_void_p, ctypes.c_char_p,
+                                       ctypes.c_size_t, ctypes.POINTER(ctypes.c_int)]
 
-_L.kylinmask_free_string.restype = None
-_L.kylinmask_free_string.argtypes = [ctypes.c_void_p]
+    _L.kylinmask_mask_json.restype = ctypes.c_void_p
+    _L.kylinmask_mask_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p,
+                                       ctypes.c_size_t, ctypes.POINTER(ctypes.c_int)]
 
-_L.kylinmask_mask_batch.restype = KylinMaskStringArray
-_L.kylinmask_mask_batch.argtypes = [
-    ctypes.c_void_p,
-    ctypes.POINTER(ctypes.c_char_p),
-    ctypes.POINTER(ctypes.c_size_t),
-    ctypes.c_size_t,
-    ctypes.POINTER(ctypes.c_int),
-]
+    _L.kylinmask_free_string.restype = None
+    _L.kylinmask_free_string.argtypes = [ctypes.c_void_p]
 
-_L.kylinmask_free_string_array.restype = None
-_L.kylinmask_free_string_array.argtypes = [ctypes.c_void_p]
+    _L.kylinmask_mask_batch.restype = KylinMaskStringArray
+    _L.kylinmask_mask_batch.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_char_p),
+        ctypes.POINTER(ctypes.c_size_t),
+        ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_int),
+    ]
 
-_L.kylinmask_stream_create.restype = ctypes.c_void_p
-_L.kylinmask_stream_create.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+    _L.kylinmask_free_string_array.restype = None
+    _L.kylinmask_free_string_array.argtypes = [ctypes.c_void_p]
 
-_L.kylinmask_stream_push.restype = ctypes.c_void_p
-_L.kylinmask_stream_push.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
+    _L.kylinmask_stream_create.restype = ctypes.c_void_p
+    _L.kylinmask_stream_create.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
 
-_L.kylinmask_stream_finish.restype = ctypes.c_void_p
-_L.kylinmask_stream_finish.argtypes = [ctypes.c_void_p]
+    _L.kylinmask_stream_push.restype = ctypes.c_void_p
+    _L.kylinmask_stream_push.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
 
-_L.kylinmask_stream_destroy.restype = None
-_L.kylinmask_stream_destroy.argtypes = [ctypes.c_void_p]
+    _L.kylinmask_stream_finish.restype = ctypes.c_void_p
+    _L.kylinmask_stream_finish.argtypes = [ctypes.c_void_p]
 
-_L.kylinmask_stats.restype = KylinMaskStats
-_L.kylinmask_stats.argtypes = [ctypes.c_void_p]
+    _L.kylinmask_stream_destroy.restype = None
+    _L.kylinmask_stream_destroy.argtypes = [ctypes.c_void_p]
 
-_L.kylinmask_free_stats.restype = None
-_L.kylinmask_free_stats.argtypes = [ctypes.c_void_p]
+    _L.kylinmask_stats.restype = KylinMaskStats
+    _L.kylinmask_stats.argtypes = [ctypes.c_void_p]
+
+    _L.kylinmask_free_stats.restype = None
+    _L.kylinmask_free_stats.argtypes = [ctypes.c_void_p]
+    return lib
+
+
+def set_native_library_path(path: str) -> ctypes.CDLL:
+    """Diagnostic hook: bind an explicit library path for one-off tooling.
+
+    Normal resolution never reads an environment variable. This hook exists so
+    a harness can verify a specific binary (e.g. E2E-34) without changing the
+    process environment or the installed bundle.
+    """
+    if not os.path.isfile(path):
+        raise OSError("kylinmask_unavailable: %s not found" % path)
+    return _bind(ctypes.CDLL(path))
+
+
+_bind(_resolve_lib())
 
 
 class KylinMaskError(RuntimeError):

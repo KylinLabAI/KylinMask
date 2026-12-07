@@ -5,7 +5,7 @@
 // scripts/e2e.py diffs it against test/integration/e2e/cases.json.
 //
 // The stage prefix reaches cgo through CGO_CFLAGS/CGO_LDFLAGS (scripts/local.py),
-// and libkylinmask.so resolves at run time through LD_LIBRARY_PATH.
+// and libkylinmask.so resolves from the executable-relative bundle.
 //
 // The case suite is kept identical to sampleMacGoTest on purpose: Go has no
 // include mechanism for a `package main`, so this file mirrors it one-to-one.

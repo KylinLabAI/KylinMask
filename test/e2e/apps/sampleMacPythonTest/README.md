@@ -2,8 +2,8 @@
 
 Standalone consumer script: it imports **only** the published python-any slot
 from the kyart-restored vendor tree (`sys.path` gets `VENDOR_DIR/python`) and
-resolves the core dylib through the binding's loader (`KYLINMASK_LIB`, set by
-the suite runner; computed from `VENDOR_DIR` when unset). It never touches the
+resolves the core dylib through the binding's package-relative loader rooted at
+`VENDOR_DIR/lib/<platform>`. It never touches the
 repo's `core/`, `wrappers/` or `build/` trees. Expected values are the fixed
 literals of the shared case set (`--cases`); nothing is recomputed.
 `binding = "ctypes"`.
@@ -12,7 +12,6 @@ literals of the shared case set (`--cases`); nothing is recomputed.
 
 ```bash
 VENDOR_DIR=$PWD/../../vendor/kylinmask \
-KYLINMASK_LIB=$VENDOR_DIR/lib/<os-arch>/libkylinmask.dylib \
   python3 main.py --cases ../../cases/v1.json --out <out>/sampleMacPythonTest.json \
   --report <out>/sampleMacPythonTest.env.json
 
@@ -35,9 +34,9 @@ Exit codes: 0 all cases ok · 1 functional failure · 2 environment/setup failur
   attribute on the exception is picked up automatically).
 - C06 100× `Engine()` → `mask` → destroy (the wrapper releases the handle in
   `Engine.__del__`).
-- C08 `--negative-missing-lib`: re-executes `sys.executable -c "import
-  kylinmask"` with `KYLINMASK_LIB`/`PYTHON_KYLINMASK_LIB` pointed at
-  `<vendor>/lib/<os-arch>/does-not-exist.dylib`; a hard import error is the
+- C08 `--negative-missing-lib`: re-executes the binding with the in-process
+  diagnostic hook pointed at `<vendor>/lib/<os-arch>/does-not-exist.dylib`;
+  a hard load error is the
   expected outcome (C08 `load_failed`, exit 0), any silent success is a
   functional failure (exit 1).
 

@@ -1,5 +1,5 @@
-//! ABI conformance for the thin Rust façade. Requires `KYLINMASK_LIB_DIR`
-//! (or `KYLINMASK_LIB`) to point at the staged core — see `build.rs`.
+//! ABI conformance for the thin Rust façade. Requires the staged core in the
+//! package-relative native bundle — see `build.rs`.
 
 use kylinmask::{default_config, version, Engine};
 

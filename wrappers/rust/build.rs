@@ -1,33 +1,76 @@
 //! Link search paths for the KylinMask core.
 //!
-//! The crate is THIN: it declares the C-ABI symbols and links the published
-//! shared library. Point it at the staged core with `KYLINMASK_LIB_DIR`
-//! (a directory) or `KYLINMASK_LIB` (the library file itself).
+//! This crate is THIN: it declares the C-ABI symbols and links the published
+//! shared library from an app-owned bundle. No module-location environment
+//! variable is read. Candidate locations are the package's own `native/`
+//! directory (staged by scripts/module_contract.py), the assembled SDK's
+//! `../lib/<platform>/`, and the repo build bundle.
 //!
 //! On Windows the staged import library is `kylinmask.dll.lib`; rustc looks for
 //! `kylinmask.lib`, so we copy it into OUT_DIR under that name and search there
 //! first (the repo's `kylinmask.lib` is the staticlib and must not be picked).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+fn host_slug() -> String {
+    let os = if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    };
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
+    format!("{os}-{arch}")
+}
+
+fn native_file_name() -> &'static str {
+    if cfg!(windows) {
+        "kylinmask.dll"
+    } else if cfg!(target_os = "macos") {
+        "libkylinmask.dylib"
+    } else {
+        "libkylinmask.so"
+    }
+}
+
+fn candidate_dirs(crate_dir: &Path) -> Vec<PathBuf> {
+    let slug = host_slug();
+    vec![
+        crate_dir.join("native"),
+        crate_dir.join("..").join("lib").join(&slug),
+        crate_dir
+            .join("..")
+            .join("..")
+            .join("build")
+            .join(slug)
+            .join("release")
+            .join("stage")
+            .join("lib"),
+    ]
+}
 
 fn main() {
-    // Declared before any early exit so a later change of the env is noticed
-    // even if the first run found nothing to do.
-    println!("cargo:rerun-if-env-changed=KYLINMASK_LIB_DIR");
-    println!("cargo:rerun-if-env-changed=KYLINMASK_LIB");
+    let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let candidates = candidate_dirs(&crate_dir);
+    let name = native_file_name();
+    let dir = candidates
+        .iter()
+        .find(|d| d.join(name).is_file())
+        .cloned()
+        .unwrap_or_else(|| {
+            panic!(
+                "kylinmask_unavailable: {} not found under the app bundle at {}",
+                name,
+                candidates[0].display()
+            )
+        });
 
-    let lib = std::env::var("KYLINMASK_LIB").ok().map(PathBuf::from);
-    let dir = std::env::var("KYLINMASK_LIB_DIR").ok().map(PathBuf::from)
-        .or_else(|| lib.clone())
-        .map(|p| if p.is_dir() { p } else { p.parent().map(PathBuf::from).unwrap_or(p) });
-
-    let dir = match dir {
-        Some(d) if d.is_dir() => d,
-        _ => panic!(
-            "kylinmask: set KYLINMASK_LIB_DIR (or KYLINMASK_LIB) to the staged core \
-             library directory, e.g. build/<platform>/release/stage/lib"
-        ),
-    };
+    println!("cargo:rerun-if-changed={}", dir.join(name).display());
 
     if cfg!(windows) {
         let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
@@ -43,7 +86,7 @@ fn main() {
                 dll_lib.display()
             );
         }
-        // The DLL must be next to the binary or on PATH at run time.
+        // The DLL is co-located with the consumer executable by the E2E harness.
     }
     println!("cargo:rustc-link-search=native={}", dir.display());
 }

@@ -2,7 +2,7 @@
 """sampleLinuxPythonTest — Linux consumer of the published Python binding.
 
 Runs the same case suite as the macOS sample (one source of truth). `kylinmask`
-resolves the core from `PYTHON_KYLINMASK_LIB` / `KYLINMASK_LIB` down to
+resolves the core from the package-relative native bundle down to
 `libkylinmask.so`, and hard-fails with exit 2 when nothing loadable is found.
 
 Usage: python3 main.py [--case <ID>] [--all] [--config <path>] [--input <text>]

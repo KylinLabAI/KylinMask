@@ -485,9 +485,7 @@ fun sampleMain(argv: Array<String>) {
         System.err.println("sampleMacKotlinTest: cannot load the native core: $e")
         exitProcess(2)
     }
-    if (libLabel == "<runtime>") {
-        System.getenv("KYLINMASK_LIB")?.let { libLabel = it }
-    }
+    // A non-<runtime> label is the explicit --lib diagnostic path from E2E-34.
 
     if (config != null || hasInput) {
         val r = Result()

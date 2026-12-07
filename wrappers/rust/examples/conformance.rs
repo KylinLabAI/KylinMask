@@ -10,7 +10,7 @@
 //! gaps — never a silent pass).
 //!
 //! Run from wrappers/rust:
-//!     KYLINMASK_LIB_DIR=<staged lib dir> \
+//!     # core staged under wrappers/rust/native by scripts/build.py \
 //!     cargo run --release --example conformance -- <cases.json>
 
 use std::collections::BTreeMap;

@@ -102,10 +102,12 @@ def rss_mib() -> float:
         return 0.0
 
 
-def load_sdk():
-    """Import the published binding (never a local reimplementation)."""
+def load_sdk(explicit_lib=None):
+    """Import the binding; an explicit path is a diagnostic hook, never an env var."""
     try:
         import kylinmask  # noqa: F401  (PYTHONPATH=wrappers/python)
+        if explicit_lib is not None:
+            kylinmask.set_native_library_path(explicit_lib)
     except Exception as exc:  # hard-fail: no pure-Python fallback
         print(f"sampleMacPythonTest: cannot load the KylinMask binding: {exc}",
               file=sys.stderr)
@@ -503,9 +505,8 @@ def main(argv: list[str]) -> int:
             print(f"sampleMacPythonTest: native core not found: {args['lib']}",
                   file=sys.stderr)
             return 2
-        os.environ["PYTHON_KYLINMASK_LIB"] = args["lib"]
 
-    km = load_sdk()
+    km = load_sdk(args["lib"])
     lib = getattr(km._LIB, "_name", "") or ""
     try:
         version = km.version()

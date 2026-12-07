@@ -253,9 +253,6 @@ LANG_TOOL_PROBES = {
     "dart": ("dart", "flutter"),
 }
 
-ENVVAR = PRODUCT.upper().replace("-", "_") + "_LIB"
-
-
 def log(msg):
     print(msg, flush=True)
 
@@ -848,8 +845,7 @@ def cmd_build(args):
                 "(build them on their own host with `build --lang %s` and no "
                 "--platform)" % (", ".join(dropped), platform_slug, ",".join(dropped)))
         run_step(selected, "build", platform_slug, True)
-        # after build, must print the local direct-connect environment variable hint (ScriptContract §2.1 / Consumption §3)
-        log("%s=%s" % (ENVVAR, root / "stage" / "lib"))
+        log("staged app-owned native bundle: %s" % (root / "stage" / "lib"))
         built = True
     if not built:
         fail("nothing was built: none of --lang %s can be produced for %s "

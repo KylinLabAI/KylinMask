@@ -372,7 +372,7 @@ async function main() {
     console.error(`sampleMacNodeTest: native core failed to load: ${e.message}`);
     return 2;
   }
-  const lib = process.env.KYLINMASK_LIB || '<runtime>';
+  const lib = '<runtime>';
 
   if (args.config || args.input !== null) {
     const r = result();

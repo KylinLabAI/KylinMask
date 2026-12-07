@@ -25,14 +25,17 @@ cd examples/cpp_with_core
 mkdir -p ../../build/<platform>/<config>/test
 g++ main.cpp -o ../../build/<platform>/<config>/test/cpp_with_core \
   -I../../build/<platform>/<config>/stage/include \
-  -L../../build/<platform>/<config>/stage/lib -lkylinmask
-LD_LIBRARY_PATH=../../build/<platform>/<config>/stage/lib \
-  ../../build/<platform>/<config>/test/cpp_with_core   # Linux
+  -L../../build/<platform>/<config>/stage/lib -lkylinmask \
+  -Wl,-rpath,'$ORIGIN/lib'
+mkdir -p ../../build/<platform>/<config>/test/lib
+cp ../../build/<platform>/<config>/stage/lib/libkylinmask.so \
+   ../../build/<platform>/<config>/test/lib/            # Linux
+../../build/<platform>/<config>/test/cpp_with_core
 ```
 
-Add `-Wl,-rpath,$PWD/../../build/<platform>/<config>/stage/lib` at link time if the shared lib
-is not in the dynamic linker search path at runtime (macOS uses
-`DYLD_LIBRARY_PATH` or `install_name_tool` instead).
+Use `-Wl,-rpath,@loader_path/lib` on macOS and copy `libkylinmask.dylib` into the
+sibling `lib/` directory. The executable-relative loader path is baked at link
+time; no loader-path environment variable is used.
 
 ## Build & run (Windows / MSVC)
 
@@ -45,10 +48,9 @@ cl /nologo /W4 /I..\..\build\<platform>\<config>\stage\include main.cpp ^
 ..\..\build\<platform>\<config>\test\cpp_with_core.exe
 ```
 
-(`kylinmask.lib` staged by `scripts/package.py` is the static library, so the
-`.exe` runs without the DLL on `PATH`. With MinGW g++, link `-lkylinmask`
-against `build/<platform>/<config>/stage/lib` and put the directory containing `kylinmask.dll`
-on `PATH`.)
+(`kylinmask.lib` staged by `scripts/package.py` is the static library, so this
+`.exe` needs no DLL. A dynamically linked consumer copies `kylinmask.dll` beside
+the executable instead of adding a directory to `PATH`.)
 
 ## Expected output
 

@@ -2,7 +2,7 @@
 //
 // Exercises the published JNA facade plus the public `KylinMask.Lib` C-ABI
 // surface for numeric error codes. Requires the native core; Gradle sets
-// jna.library.path from -PkylinmaskLibDir / KYLINMASK_LIB_DIR (see build.gradle.kts).
+// jna.library.path from the package-relative native bundle (see build.gradle.kts).
 package ai.kylinlab.kylinmask;
 
 import com.sun.jna.Pointer;

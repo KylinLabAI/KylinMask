@@ -28,8 +28,7 @@ consumer binary. Instead:
   `KYLINMASK_PLATFORM`, emits `cargo:rustc-link-search=native=…` and fails the
   build (panic) if the pinned dylib is missing;
 - the binding loads the published dylib at runtime via `dlopen` from the
-  vendor path (explicit `KYLINMASK_LIB` override supported, no fallback —
-  which is exactly what case C08 asserts).
+  app-owned vendor path (no fallback — exactly what case C08 asserts).
 
 This must be revisited once upstream publishes `@rpath`-relative install names.
 
