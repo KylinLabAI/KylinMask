@@ -14,6 +14,9 @@ wrappers/kotlin/.gradle/
 wrappers/kotlin/.kotlin/
 wrappers/kotlin/bin/
 wrappers/swift/.build/
+# The macOS Swift sample relinks against -lkylinmask, so SPM drops its .build/
+# metadata inside the sample tree too (same class as the wrapper entry above).
+samples/sampleMacSwiftTest/.build/
 wrappers/*/build/
 # Dart resolves packages into .dart_tool/ (package config, not source)
 .dart_tool/

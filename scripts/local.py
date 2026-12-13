@@ -184,12 +184,21 @@ def lib_path() -> Path:
 
 
 def lib_env(extra=None):
-    """Build-only toolchain env; no module-location variables are injected.
+    """Build-only toolchain env; no *runtime* module-location variable is injected.
 
     Native modules are staged into the app-owned bundle by stage_module_bundle()
     and resolved package-relatively by wrappers. cgo is the one toolchain that
     needs explicit compiler/linker flags; CGO_CFLAGS/CGO_LDFLAGS are build
     parameters, not runtime module-locator variables.
+
+    LIBRARY_PATH is the one *link-time* search path the builder owns: the Swift
+    package is deliberately thin (it carries no core and declares only
+    `.linkedLibrary("kylinmask")`), so `ld` must find the staged slice at link
+    time. It is exempt from the module-location ban because it never decides how
+    a *loaded* module is resolved — that stays package-relative per the
+    TODO-015 contract — while every runtime locator in
+    `module_contract.MODULE_LOCATION_VARS` stays stripped. Windows needs no
+    linker equivalent for Swift, so its behaviour is unchanged.
     """
     e = mc.clean_env()
     cgo_lib = "-L" + str(PACKAGES / "lib")
@@ -197,6 +206,8 @@ def lib_env(extra=None):
         cgo_lib += " -lkylinmask.dll"
     else:
         cgo_lib += " -Wl,-rpath," + str(PACKAGES / "lib")
+        e["LIBRARY_PATH"] = str(PACKAGES / "lib") + (
+            os.pathsep + e["LIBRARY_PATH"] if e.get("LIBRARY_PATH") else "")
     for var, flag in (("CGO_CFLAGS", "-I" + str(PACKAGES / "include")),
                       ("CGO_LDFLAGS", cgo_lib)):
         e[var] = flag + (" " + e[var] if e.get(var) else "")
@@ -653,8 +664,12 @@ def sample_smoke(lang, e2e_args=""):
     if not runner.is_file():
         return
     print(f"\n=== sample smoke [{lang}] ===")
+    # lib_env() — the sample build is a *fresh link* too: a Swift sample relinks
+    # against -lkylinmask, so the child needs the staged slice on the link-time
+    # search path (runtime resolution stays package-relative; e2e.py's own
+    # hidden_env strips LIBRARY_PATH for the "must hard-fail without the core" cases).
     run([sys.executable, str(runner), "--lang", lang] + shlex.split(e2e_args or ""),
-        env=mc.clean_env())
+        env=lib_env())
 
 
 # ArkTS has no host sample: the only sample is the on-device OHOS suite, which
