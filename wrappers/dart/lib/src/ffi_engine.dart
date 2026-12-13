@@ -33,21 +33,56 @@ String _arch() {
   return 'x64';
 }
 
-/// Best-effort package root: walk up from the current script to `pubspec.yaml`.
+/// Best-effort package root: walk up from the current script to `pubspec.yaml`,
+/// then from the working directory — `dart test` runs the suite from a kernel
+/// file under the system temp dir, so the script path is not inside the package
+/// and the script walk alone finds nothing. The working directory is only
+/// trusted when it *is* this package, so an unrelated project's cwd cannot
+/// inject a foreign `native/` copy.
 /// Returns null when it cannot be located (e.g. a compiled/snapshot app, where
 /// the native lib is bundled by the Flutter build instead).
 String? _packageRoot() {
+  final scriptRoot = _walkToRoot(_rootSearchStarts());
+  return scriptRoot ?? _ownPackageRootIn(Directory.current);
+}
+
+/// Anchors for the script walk (a normal `dart run`).
+List<Directory> _rootSearchStarts() {
   try {
-    var dir = File(Platform.script.toFilePath()).parent;
+    return [File(Platform.script.toFilePath()).parent];
+  } catch (_) {
+    // Non-file script URI (compiled/snapshot) — the script anchor is unusable.
+    return const [];
+  }
+}
+
+/// Walk each anchor up to a `pubspec.yaml` (max 8 levels).
+String? _walkToRoot(List<Directory> starts) {
+  for (final start in starts) {
+    var dir = start;
     for (var i = 0; i < 8; i++) {
       if (File(_join(dir.path, 'pubspec.yaml')).existsSync()) return dir.path;
       final parent = dir.parent;
       if (parent.path == dir.path) break;
       dir = parent;
     }
+  }
+  return null;
+}
+
+/// The cwd anchor, accepted only when the cwd's package *is* `kylinmask` — the
+/// dev/test layout (`dart test` from `wrappers/dart`). Any other package keeps
+/// the load fail-closed instead of picking up a foreign `native/` slice.
+String? _ownPackageRootIn(Directory start) {
+  final root = _walkToRoot([start]);
+  if (root == null) return null;
+  try {
+    final pubspec = File(_join(root, 'pubspec.yaml')).readAsLinesSync();
+    for (final line in pubspec) {
+      if (RegExp(r'^name:\s*kylinmask\s*$').hasMatch(line)) return root;
+    }
   } catch (_) {
-    // Non-file script URI (compiled/snapshot) — the native lib is supplied by
-    // the embedding package, so no environment or system fallback is used.
+    // Unreadable pubspec — treat as not this package.
   }
   return null;
 }
