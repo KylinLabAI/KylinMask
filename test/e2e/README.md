@@ -3,7 +3,9 @@
 This subtree is a **strict external consumer** of KylinMask: it resolves the
 SDK only through the published KylinArtifacts bytes (declared in
 [`kylinartifacts.json`](kylinartifacts.json), restored from the committed
-[`kylinartifacts.lock`](kylinartifacts.lock) with `kyart install --frozen`).
+[`kylinartifacts.lock`](kylinartifacts.lock) with `kyart install --frozen` —
+only when the lock-verified readiness gate cannot prove the local bytes; see
+[Dependency restore](#dependency-restore-lock-verified-skip-non-interactive-fallback)).
 It never imports `core/` source, the internal headers outside the published
 `include/` slice, or the repo's `build/` tree, and it never commits vendor
 bytes. Although colocated in the SDK repo, it exists to prove what a
@@ -18,7 +20,7 @@ Reference: `sdk-e2e-sample-app-matrix.md` §2–§8, §10, §11.
 test/e2e/
 ├── README.md                ← this file: matrix, how to run, justified omissions
 ├── kylinartifacts.json      ← dependency declaration (published SDK, version pinned)
-├── kylinartifacts.lock      ← committed lock; restored with `kyart install --frozen`
+├── kylinartifacts.lock      ← committed lock; restored with `kyart install --frozen` only when the readiness gate cannot prove the bytes
 ├── cases/
 │   ├── v1.json              ← shared case set (fixed reviewed goldens, ABI major 2)
 │   └── README.md            ← case → public API mapping
@@ -86,11 +88,53 @@ Coverage: 11/11 public language entry points, 6/6 platforms.
 python3 test/e2e/scripts/run.py --all                 # the full matrix (skips are explicit)
 python3 test/e2e/scripts/run.py --app sampleMacRustTest
 python3 test/e2e/scripts/run.py --platform darwin-x64 --strict
+python3 test/e2e/scripts/run.py --all --force-install # restore even a ready vendor tree
+python3 test/e2e/scripts/run.py --all --skip-install  # never restore (no readiness gate)
 python3 test/e2e/scripts/compare.py --results build/e2e/results
 ```
 
 `--strict` (mandatory in CI) turns a missing toolchain, emulator, device or
 published slot into a hard cell failure — never a silently green matrix.
+
+## Dependency restore: lock-verified skip, non-interactive fallback
+
+`kylinartifacts.lock` stays the authority for the SDK bytes, but restore is no
+longer unconditional. Before any app runs, the runner proves **locally** (no
+KyArt or Git call) that the vendor tree still holds the locked bytes: manifest
+and lock agree, the host's `platforms[<os>-arch>]` proof exists,
+`vendor/kylinmask` resolves to exactly `<store>/store/kylinmask/<version>` under
+the KyArt machine store (a file-level hardlink tree counts, a copied directory
+does not), the store's `.kyart-store.json` index contains every locked slot, the
+locked core `sha256` matches the index, and every slot's bytes are still
+present. Any check the gate cannot prove means restore — never a silent skip.
+
+| Vendor tree | Default | `--skip-install` | `--force-install` |
+|---|---|---|---|
+| Ready (every check passes) | skip | skip (no gate) | restore |
+| Unproven: missing, wrong version, wrong sha, missing slot, foreign link | restore | skip (no gate) | restore |
+
+- Skip line (ready tree): `==> deps already satisfy test/e2e/kylinartifacts.lock; skip kyart install`
+- Restore line: `==> restoring from test/e2e/kylinartifacts.lock with kyart install --frozen (<reason>)`
+- `--skip-install` is a hard override (deps you restored yourself) and
+  `--force-install` always restores; supplying **both** is an error that exits
+  non-zero before app selection.
+- A restore runs with a process-scoped empty Git credential helper
+  (`GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=credential.helper`,
+  `GIT_CONFIG_VALUE_0=`): Git resets its helper list for that child process
+  tree, so the macOS `osxkeychain` helper never runs and no keychain dialog
+  appears. `GIT_TERMINAL_PROMPT=0` keeps the terminal prompt off too, so an
+  authentication failure fails fast instead of hanging or prompting.
+- `KYLINMASK_E2E_ALLOW_GUI_CRED=1` is the explicit opt-out: the host's
+  configured helper chain is left intact for a private mirror that genuinely
+  needs it.
+- `build/e2e/logs/kyart-install.log` stays the failure artifact and records the
+  decision, the credential-helper state, the command and the exit code — never a
+  token or a credential value.
+
+The reusable pattern (readiness checks, empty-helper injection, opt-out, do/don't
+table) lives in the workspace best-practice doc
+`KylinLab.OPC/KylinLab.OPC.Engineering/best_practice/non-interactive-dependency-bootstrap-keychain-popups.md`;
+other repositories with a scripted dependency bootstrap can adopt it unchanged.
 
 ## Justified omissions & environment notes
 

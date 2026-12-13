@@ -18,7 +18,13 @@ toolchain homes, because moving any of them would break the toolchain
 | C++ | `test/integration/cpp/test.cpp` | standalone script — placed under `test/integration/` (it exercises the compiled library) |
 | Python | `test/integration/python/test_kylinmask.py` | standalone script — exercises the compiled library |
 
-Justified omission: no test is physically located under `test/unit/` today.
-If a future unit test is toolchain-portable (a standalone script over a pure
-unit with no library load), put it here and register it in the suite map
+Toolchain-portable tests — standalone scripts over a pure unit with no library
+load — live in this folder directly:
+
+| Script | What it pins | Run |
+|---|---|---|
+| `test/unit/test_module_contract.py` | the single consumer-side module contract (TODO-015) | `python3 test/unit/test_module_contract.py` |
+| `test/unit/test_e2e_dependency_gate.py` | the consumer E2E dependency readiness gate and the `kyart install --frozen` environment (TODO-017) | `python3 test/unit/test_e2e_dependency_gate.py` |
+
+A new script placed here must be added to that table and to the suite map
 (`test/README.md`).
