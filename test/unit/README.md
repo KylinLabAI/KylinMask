@@ -26,6 +26,7 @@ load — live in this folder directly:
 | `test/unit/test_module_contract.py` | the single consumer-side module contract (TODO-015) | `python3 test/unit/test_module_contract.py` |
 | `test/unit/test_e2e_dependency_gate.py` | the consumer E2E dependency readiness gate and the `kyart install --frozen` environment (TODO-017) | `python3 test/unit/test_e2e_dependency_gate.py` |
 | `test/unit/test_e2e_sample_bundle.py` | the source-only sample native bundle of `scripts/e2e.py` (TODO-016): staging into `<sample>/native/` and the E2E-03 hide/restore | `python3 test/unit/test_e2e_sample_bundle.py` |
+| `test/unit/test_build_env.py` | the build env `scripts/local.py` hands its children: the Swift link-time `LIBRARY_PATH` (TODO-016) and — since pipeline #103 — that `stage_module_bundle` stages each target from **its own** slice (host from `lib_path()`, cross from `build/<slug>/release/stage/lib`), never the host core | `python3 test/unit/test_build_env.py` |
 
 A new script placed here must be added to that table and to the suite map
 (`test/README.md`).

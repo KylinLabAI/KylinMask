@@ -260,12 +260,38 @@ def build_rust(platform_slug=None):
     run(cmd)
 
 
+def stage_slice_path(platform_slug: str) -> Path:
+    """The slice `stage_module_bundle` must copy for `platform_slug`.
+
+    The host is served from cargo's own output for the host tree (`lib_path()`),
+    exactly as before. A cross target is compiled by `scripts/package.py` into
+    `build/<slug>/release/stage/lib/`, so its bytes must come from there:
+    reading the host slice wrote the host architecture into every cross stage
+    (both `ios-sim-*` slices became the macOS core, and `lipo -create` then
+    refused the identical pair), which also poisoned `ios-arm64` / `darwin-x64`
+    on an arm64 runner.
+    """
+    if platform_slug == HOST_PLATFORM:
+        return lib_path()
+    return stage_dir_for(platform_slug) / "lib" / mc.native_file_name("kylinmask", platform_slug)
+
+
 def stage_module_bundle(platform_slug=None):
-    """Materialize the declared core into the app-owned bundle + wrapper packages."""
+    """Materialize the declared core into the app-owned bundle + wrapper packages.
+
+    The source is the *target* platform's own slice (see `stage_slice_path`), so
+    a cross build never overwrites its freshly built core with the host's.
+    Wrapper-package copies are host artefacts, so a cross build leaves them be.
+    """
     platform_slug = platform_slug or HOST_PLATFORM
-    if not lib_path().is_file():
+    source = stage_slice_path(platform_slug)
+    if not source.is_file():
         build_rust(platform_slug)
-    staged = mc.stage_modules(stage_dir_for(platform_slug), platform_slug, lib_path())
+    if not source.is_file():
+        raise FileNotFoundError(
+            mc.missing_module_message("kylinmask", source, platform_slug))
+    staged = mc.stage_modules(stage_dir_for(platform_slug), platform_slug, source,
+                              stage_wrappers=platform_slug == HOST_PLATFORM)
     item = staged["modules"]["kylinmask"]
     print("==> staged %s (sha256 %s)" % (item["path"], item["sha256"]))
     return staged
