@@ -121,7 +121,7 @@ final class E2ECases {
     // MARK: - cases
 
     private func versionCase(_ id: String) -> CaseOutcome {
-        let expected = "kylinmask/0.1.4"
+        let expected = "kylinmask/0.1.5"
         let actual = kylinMaskVersion()
         return check(id, actual == expected, "expected \(expected), got \(actual)")
     }

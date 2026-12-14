@@ -139,7 +139,7 @@ KylinMaskEngine* create_raw(const std::string& json, int32_t* err) {
 // ── cases ─────────────────────────────────────────────────────────────────────
 Result case_version() {
   Result r;
-  r.expected = "kylinmask/0.1.4";
+  r.expected = "kylinmask/0.1.5";
   r.actual = kylinmask::version();
   r.ok = r.actual == r.expected;
   return r;

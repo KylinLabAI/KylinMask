@@ -5,6 +5,21 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
 
 ## [Unreleased]
 
+## [0.1.5] — 2026-12-14
+
+### Fixed (release — the Gitee mirror stops failing silently)
+- **The Gitee release step now sends `target_commitish`.** Gitee's `POST /releases`
+  requires it (branch name or commit SHA) and answers `400 target_commitish is missing`
+  without it — GitHub does not, so the omission looked harmless. The step now resolves
+  the mirror tag's commit and passes it, and echoes it to the log.
+- **Release assets are attached through `.../releases/{id}/attach_files`.** The previous
+  upload targeted `.../releases/tags/{tag}/assets`, a GitHub-style path Gitee does not
+  serve, so a release could be created and still carry zero files.
+- **Gitee API failures print their HTTP status and body.** `curl -sf` produced no output
+  on 4xx, so v0.1.4 aborted with an empty log after the store and the GitHub release had
+  already landed. Every call is now checked explicitly, and an asset-less release fails
+  the step instead of printing "published".
+
 ## [0.1.4] — 2026-12-14
 
 ### Fixed (release — store-mode E2E no longer depends on a throttled CDN)

@@ -4,7 +4,7 @@ description: >-
   C-FFI core (libkylinmask). No pure-Dart fallback: the native library is
   required at runtime from the app-owned native bundle; build with
   `python3 scripts/build.py build`.
-version: 0.1.4
+version: 0.1.5
 homepage: https://gitee.com/KylinLab/KylinMask
 repository: https://gitee.com/KylinLab/KylinMask
 

@@ -286,19 +286,47 @@ steps:
           # Annotated (publish contract §13); the note is the release body.
           git tag -a "$TAG" -m "$NOTES" && git push origin "$TAG"
         fi
-        # -f: an API error must fail the step, never print "published" after a silent 4xx/5xx
+        # Gitee's POST /releases REQUIRES `target_commitish` (branch name or commit SHA).
+        # GitHub does not, so omitting it looked harmless — it is not: Gitee answers
+        # 400 {"messages":["target_commitish is missing"]}. v0.1.4 died exactly here,
+        # *after* the store and the GitHub release were live, and `curl -sf` swallowed
+        # that body so the log showed only a silent abort. Every Gitee call below now
+        # prints its HTTP status and the response body when it fails.
+        TARGET_SHA=$(git -C /tmp/gitee-mirror rev-parse "refs/tags/$TAG^{commit}")
+        echo "  Gitee release target_commitish=${TARGET_SHA} (tag $${TAG})"
         # The token travels in a shell variable and reaches curl on STDIN (--data @-,
         # --config -), never through argv: an argument is visible to `ps` for the
         # duration of the call, and this runner also serves other builds.
-        RELEASE_BODY=$(printf '{"tag_name":"%s","name":"%s","body":%s,"prerelease":false,"access_token":"%s"}' \
-          "$TAG" "$TAG" "$MESSAGE_JSON" "$GITEE_RELEASE_TOKEN")
-        printf '%s' "$RELEASE_BODY" | curl -sf -X POST \
+        RELEASE_BODY=$(printf '{"tag_name":"%s","name":"%s","body":%s,"target_commitish":"%s","prerelease":false,"access_token":"%s"}' \
+          "$TAG" "$TAG" "$MESSAGE_JSON" "$TARGET_SHA" "$${GITEE_RELEASE_TOKEN}")
+        GITEE_RESP=/tmp/gitee-release.json
+        CODE=$(printf '%s' "$RELEASE_BODY" | curl -s -o "$GITEE_RESP" -w '%{http_code}' -X POST \
           "https://gitee.com/api/v5/repos/$${GITEE_OWNER}/$${GITEE_REPO}/releases" \
-          -H "Content-Type: application/json" --data @- >/dev/null
+          -H "Content-Type: application/json" --data @-)
+        case "$CODE" in
+          2*) ;;
+          *) echo "ERROR: Gitee release create failed (HTTP $CODE):"; cat "$GITEE_RESP"; exit 1;;
+        esac
+        RELEASE_ID=$(python3 -c "import json,sys; print(json.load(open('$GITEE_RESP'))['id'])") \
+          || { echo "ERROR: Gitee release create returned no id:"; cat "$GITEE_RESP"; exit 1; }
+        echo "  Gitee release created (HTTP $CODE, id=${RELEASE_ID})"
+        # Assets go to `.../releases/{id}/attach_files` (multipart). Gitee has no
+        # GitHub-style `.../releases/tags/{tag}/assets` endpoint — that path 404s, so a
+        # release could be created and still end up with zero downloadable files.
+        UPLOADED=0
         for f in "$DIST_DIR"/*; do
           [ -f "$f" ] || continue
-          printf 'url = "https://gitee.com/api/v5/repos/%s/%s/releases/tags/%s/assets?access_token=%s"\nform = "file=@%s"\n' \
-            "$${GITEE_OWNER}" "$${GITEE_REPO}" "$TAG" "$${GITEE_RELEASE_TOKEN}" "$f" \
-            | curl -sf -X POST --config - >/dev/null
+          ACODE=$(printf 'url = "https://gitee.com/api/v5/repos/%s/%s/releases/%s/attach_files?access_token=%s"\nform = "file=@%s"\n' \
+            "$${GITEE_OWNER}" "$${GITEE_REPO}" "$RELEASE_ID" "$${GITEE_RELEASE_TOKEN}" "$f" \
+            | curl -s -o /tmp/gitee-asset.json -w '%{http_code}' -X POST --config -)
+          case "$ACODE" in
+            2*) UPLOADED=$((UPLOADED+1));;
+            *) echo "ERROR: Gitee asset upload failed for $(basename "$f") (HTTP $ACODE):"; cat /tmp/gitee-asset.json; exit 1;;
+          esac
         done
+        if [ "$UPLOADED" -eq 0 ]; then
+          echo "error: Gitee release ${TAG} would carry no assets — refusing to claim it is published."
+          exit 1
+        fi
+        echo "  Gitee assets attached: ${UPLOADED}"
         echo "OK Gitee release published: https://gitee.com/$${GITEE_OWNER}/$${GITEE_REPO}/releases/tag/$${TAG}"
