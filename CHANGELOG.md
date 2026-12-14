@@ -5,6 +5,22 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
 
 ## [Unreleased]
 
+## [0.1.2] — 2026-12-14
+
+### Fixed (release — Gitee mirror)
+- **The mirror step can create its annotated tag.** The linux agent runs as root with
+  no global git identity, so `git tag -a` in the freshly cloned `<App>-SDK` mirror died
+  with `Committer identity unknown` — after the artifact store and the GitHub release
+  had already accepted the version, leaving `v0.1.1` half-delivered. The mirror repo now
+  gets `user.name` / `user.email` right after the clone.
+
+### Changed (version)
+- `v0.1.2` supersedes `v0.1.1` for channel delivery: `v0.1.1` reached the artifact store
+  (17 assets, store-mode E2E 36/36) and the GitHub release, but not the Gitee mirror, and
+  an official version is immutable once its store release exists. The version is bumped
+  across `Cargo.toml` / `Cargo.lock`, the `wrappers/*` manifests and every E2E-01 version
+  expectation.
+
 ## [0.1.1] — 2026-12-14
 
 ### Fixed (release — hub asset upload)

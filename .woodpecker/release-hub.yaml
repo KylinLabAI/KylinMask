@@ -242,6 +242,12 @@ steps:
         rm -rf /tmp/gitee-mirror
         git clone --depth 1 "https://gitee.com/$${GITEE_OWNER}/$${GITEE_REPO}.git" /tmp/gitee-mirror
         cd /tmp/gitee-mirror && git fetch --tags
+        # `git tag -a` writes a tagger line, so the runner needs an identity. The linux
+        # agent runs as root with no global git config, and without this the annotated
+        # tag dies with "Committer identity unknown" AFTER the store + GitHub release
+        # already landed — a half-delivered official version.
+        git config user.name "KylinLab CI"
+        git config user.email "ci@kylinlab.ai"
         # Engine §14 red line / Rule 17: a tag is never deleted, moved or reused — create it
         # only when it is absent; an existing tag is kept as-is and the release reuses it.
         if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
