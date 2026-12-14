@@ -5,6 +5,21 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
 
 ## [Unreleased]
 
+## [0.1.3] — 2026-12-14
+
+### Fixed (release — store-mode E2E hang)
+- **The hub's store-mode E2E can no longer hang a published version.** Its `kyart pull`
+  downloads the just-published asset through `gh`, which has no socket timeout: a dead
+  TCP flow to the GitHub asset CDN left the step blocked for 35+ minutes *after* the
+  version was already in the store, so the number could never reach a channel release.
+  The check now runs under `timeout -k 10 900` with up to four attempts on a fresh
+  connection.
+
+### Changed (version)
+- `v0.1.3` supersedes `v0.1.2` for channel delivery: `v0.1.2` reached the artifact store
+  (17 assets) but its run stalled before the channel releases, and an official version is
+  immutable once its store release exists.
+
 ## [0.1.2] — 2026-12-14
 
 ### Fixed (release — Gitee mirror)

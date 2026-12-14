@@ -188,7 +188,24 @@ steps:
       #     ctypes-only) instead of `build.py test`. The remaining six
       #     published platforms are declared as cells in the GitHub release
       #     track (release.yml: store-mode / store-mode-ohos).
-      - python3 scripts/e2e.py --lang python --platform linux-x64 --store "$VERSION" --nightly --report "build/e2e/matrix-store-linux-x64.json" --strict
+      - |
+        # A GitHub asset download can stall on a dead TCP flow, and `gh` has no socket
+        # timeout: the step then hangs forever *after* the version is published, so the
+        # number is burned without ever reaching a channel release. Bound each attempt
+        # and retry on a fresh connection.
+        ok=0
+        for attempt in 1 2 3 4; do
+          echo "::group::store-mode E2E (attempt $attempt)"
+          if timeout -k 10 900 python3 scripts/e2e.py --lang python --platform linux-x64 --store "$VERSION" --nightly --report "build/e2e/matrix-store-linux-x64.json" --strict; then
+            ok=1
+            echo "::endgroup::"
+            break
+          fi
+          echo "::endgroup::"
+          echo "store-mode E2E attempt $attempt did not pass (or timed out after 900s) — retrying on a fresh connection"
+          sleep 20
+        done
+        [ "$ok" = "1" ] || { echo "error: store-mode E2E did not pass after 4 attempts"; exit 1; }
       # GUARD: a pre-release (-rc) must NEVER get a public release — KylinArtifacts only.
       # 5) GitHub release (external / licensed consumers)
       - |

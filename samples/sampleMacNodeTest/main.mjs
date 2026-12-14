@@ -88,7 +88,7 @@ if (!isMainThread && workerData?.mode === 'concurrency') {
 // ── cases ─────────────────────────────────────────────────────────────────────
 function caseVersion(sdk) {
   const r = result();
-  r.expected = 'kylinmask/0.1.2';
+  r.expected = 'kylinmask/0.1.3';
   r.actual = sdk.version();
   r.ok = r.actual === r.expected;
   return r;
