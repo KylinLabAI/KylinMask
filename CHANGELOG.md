@@ -5,6 +5,23 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
 
 ## [Unreleased]
 
+## [0.1.1] — 2026-12-14
+
+### Fixed (release — hub asset upload)
+- **The hub no longer hands a directory to `gh release create`.** Step 5 uploaded
+  `build/dist/*`, which also matches `build/dist/slices/` (the staged per-slice
+  input tree); `gh` read it as an asset and the whole call failed
+  (`read build/dist/slices: is a directory`) *after* the store publish had
+  already succeeded — a half-delivered release. Assets are now the regular files
+  under `build/dist/` only, and an empty asset list fails the step loudly instead
+  of minting an asset-free release.
+
+### Changed (version)
+- **Version bumped to 0.1.1** across `Cargo.toml` / `Cargo.lock` and the
+  `wrappers/{rust,node,js-lite,dart}` manifests, so the official tag can advance
+  past the immutable `v0.1.0` store release (see the 0.1.0 partial-delivery note
+  below). The E2E-01 version expectation follows the build.
+
 ### Fixed (build — cross-target staging)
 - **A cross build no longer overwrites its own core with the host library.**
   `scripts/local.py` `stage_module_bundle()` always copied `lib_path()` (the

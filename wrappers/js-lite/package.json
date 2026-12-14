@@ -1,6 +1,6 @@
 {
   "name": "@kylinlab/kylinmask-lite",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "KylinMask WASM binding over the Rust core \u2014 structured + builtin PII masking for browsers, Electron and WeChat miniprograms (no JS fallback; runs the native Rust engine via WebAssembly)",
   "main": "lib/engine.js",
   "type": "module",

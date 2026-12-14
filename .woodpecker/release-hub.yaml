@@ -197,8 +197,19 @@ steps:
           exit 0
         fi
         export GH_TOKEN="$GH_CI_PUBLIC_TOKEN"
+        # ONLY regular files are assets. `build/dist/` also holds `slices/`, the
+        # staged per-slice input tree, and `gh` hands every glob match to the
+        # assets upload — a directory in that list fails the whole call
+        # ("read build/dist/slices: is a directory") after the store publish has
+        # already happened, which leaves the release half-delivered.
+        echo "assets: $(find build/dist -maxdepth 1 -type f | wc -l) file(s) under build/dist"
+        [ -n "$(find build/dist -maxdepth 1 -type f -print -quit)" ] || {
+          echo "error: build/dist holds no asset files — refusing to mint an asset-free release."
+          exit 1
+        }
         gh release create "$TAG" --repo "$GITHUB_APP_REPO" --title "$TAG" \
-          --notes "$(git tag -l --format='%(contents)' "$TAG")" build/dist/*
+          --notes "$(git tag -l --format='%(contents)' "$TAG")" \
+          $(find build/dist -maxdepth 1 -type f | sort)
       # 6) Gitee mirror (idempotent: skip if the release already exists)
       - |
         if echo "$TAG" | grep -q -- '-rc'; then

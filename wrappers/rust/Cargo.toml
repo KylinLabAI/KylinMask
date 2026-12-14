@@ -1,6 +1,6 @@
 [package]
 name = "kylinmask"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Thin Rust façade over the KylinMask C-ABI core (no masking logic)"
 license = "LicenseRef-Proprietary"
