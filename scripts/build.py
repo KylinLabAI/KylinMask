@@ -1032,6 +1032,9 @@ def cmd_clean(args):
         rmtree(BUILD_ROOT)          # clean:all is the only tier that includes the dependency cache
         for rel in WRAPPER_CACHES:
             rmtree(REPO_ROOT / rel)
+        for sample in sorted((REPO_ROOT / "samples").iterdir()):
+            for name in ("native", "native.e2e-hidden"):
+                rmtree(sample / name)
         return 0
     if level == "cache":
         rmtree(CACHE_ROOT)          # only an explicit clean:cache clears the cache

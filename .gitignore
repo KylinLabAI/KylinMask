@@ -35,6 +35,12 @@ wrappers/python/kylinmask/native/libkylinmask.*
 wrappers/python/kylinmask/native/kylinmask.dll
 wrappers/python/kylinmask/native/kylinmask.dll.lib
 
+# ---- app-owned native copies staged into source-only samples ----
+# scripts/e2e.py writes these for `dart run` samples; cleared by `clean:all`
+# alongside the wrapper caches. `*.e2e-hidden` is the E2E-03 parked copy.
+samples/*/native/
+samples/*/native.e2e-hidden/
+
 # ---- canonical docs are symlinked from kylin_app (do not commit resolved copies) ----
 docs/engineering
 docs/production

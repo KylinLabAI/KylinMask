@@ -5,6 +5,14 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
 
 ## [Unreleased]
 
+### Fixed (E2E sample smoke)
+- **Source-only samples get the core from an app-owned bundle.** Since native
+  modules are resolved from bundles only, a `dart run` sample (no compiled
+  binary) had no channel left: `scripts/e2e.py` now stages the build slice into
+  `samples/<sample>/native/`, and the E2E-03 "missing core must hard-fail"
+  check parks that bundle (and the `../lib/<slug>/` sibling) for its run, so
+  the case still proves a fail-closed load instead of silently passing.
+
 ### Changed (native module lifecycle)
 - **Native modules are now resolved from app-owned bundles only.** A committed
   module contract (`configs/module-contract.json`) drives build staging, wrapper
