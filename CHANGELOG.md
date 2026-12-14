@@ -5,6 +5,17 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
 
 ## [Unreleased]
 
+### Fixed (build — cross-target staging)
+- **A cross build no longer overwrites its own core with the host library.**
+  `scripts/local.py` `stage_module_bundle()` always copied `lib_path()` (the
+  *host* core) into the target stage, so `scripts/build.py build --platform
+  ios-sim-arm64,ios-sim-x64 --allow-cross` left both slices holding the host
+  architecture; `package --platform ios-arm64` then failed in `lipo -create`
+  (`rc=1`, "same architecture"), and `ios-arm64` / `darwin-x64` were poisoned
+  the same way on an arm64 runner. Each target now stages from its own
+  `build/<slug>/release/stage/lib/` slice (the host keeps `lib_path()`), and a
+  cross build no longer writes the host wrapper-package copies.
+
 ### Fixed (E2E sample smoke)
 - **Source-only samples get the core from an app-owned bundle.** Since native
   modules are resolved from bundles only, a `dart run` sample (no compiled
