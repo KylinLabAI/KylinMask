@@ -25,6 +25,7 @@ load — live in this folder directly:
 |---|---|---|
 | `test/unit/test_module_contract.py` | the single consumer-side module contract (TODO-015) | `python3 test/unit/test_module_contract.py` |
 | `test/unit/test_e2e_dependency_gate.py` | the consumer E2E dependency readiness gate and the `kyart install --frozen` environment (TODO-017) | `python3 test/unit/test_e2e_dependency_gate.py` |
+| `test/unit/test_e2e_sample_bundle.py` | the source-only sample native bundle of `scripts/e2e.py` (TODO-016): staging into `<sample>/native/` and the E2E-03 hide/restore | `python3 test/unit/test_e2e_sample_bundle.py` |
 
 A new script placed here must be added to that table and to the suite map
 (`test/README.md`).

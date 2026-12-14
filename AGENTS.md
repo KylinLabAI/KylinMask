@@ -190,14 +190,18 @@ python3 scripts/build.py publish --dry-run
 > root, so any direct `cargo` invocation must redirect it as well, e.g.
 > `CARGO_TARGET_DIR=$PWD/build/<platform> cargo clippy`.
 >
-> Two kinds of output legitimately sit outside `build/` — both gitignored and
-> both cleared by `clean`. (1) in-package artifacts shipped inside an npm
+> Three kinds of output legitimately sit outside `build/` — all gitignored and
+> all cleared by `clean`. (1) in-package artifacts shipped inside an npm
 > tarball: `wrappers/node/build/` (node-gyp), `wrappers/node/dist/` (tsc),
 > `wrappers/node/lib/` + `wrappers/node/include/` (the per-platform core libs
 > bundled at pack time), `wrappers/js-lite/lib/wasm/` (wasm-bindgen glue).
 > (2) toolchain metadata its own tool insists on: `wrappers/java/{build,.gradle}`,
 > `wrappers/kotlin/{build,.gradle,.kotlin,bin}`,
 > `wrappers/swift/.build`, `wrappers/dart/{.dart_tool,pubspec.lock}`.
+> (3) the app-owned `native/` copy staged into a source-only sample by
+> `scripts/e2e.py` (`samples/*/native/`, plus the E2E-03 parked
+> `native.e2e-hidden/`): a `dart run` sample has no compiled binary to co-locate
+> the core with, and its wrapper resolves that directory only.
 
 
 ## Build script dev subcommand (`sdk` form)

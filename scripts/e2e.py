@@ -36,6 +36,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Sequence
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
@@ -210,14 +211,45 @@ def run_env(plat: str, stage: Path, extra=None) -> dict:
     return env
 
 
+def _stage_slice(target: Path, stage: Path, plat: str) -> Path:
+    """Copy the staged native module to `target`, creating its parent dirs."""
+    name = lib_filename(plat)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes((stage / "lib" / name).read_bytes())
+    return target
+
+
 def stage_runtime_bundle(exe: Path, stage: Path, plat: str) -> Path:
     """Co-locate the staged native module with a compiled sample binary."""
     name = lib_filename(plat)
-    source = stage / "lib" / name
     target = exe.parent / name if plat.startswith("windows") else exe.parent / "lib" / name
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(source.read_bytes())
-    return target
+    return _stage_slice(target, stage, plat)
+
+
+def stage_app_bundle(bundle_dir: Path, stage: Path, plat: str) -> Path:
+    """Place the staged native module in an app-owned `native/` bundle.
+
+    Source-only samples (`dart run`) have no compiled binary for
+    `stage_runtime_bundle` to sit beside, so their wrapper resolves the core
+    from the app root's `native/` directory. Nothing else stages that copy:
+    since the module contract stopped reading loader environment variables,
+    the sample has no other channel to the core. Only samples that map to one
+    platform per job may use this — `SAMPLES` pairs a darwin/x64 + arm64 dart
+    cell on the same directory, so a second concurrent run on the same host
+    would overwrite the slice.
+    """
+    return _stage_slice(bundle_dir / lib_filename(plat), stage, plat)
+
+
+def app_root_bundles(sample: Path, plat: str) -> list:
+    """Every directory a source-only sample resolves the core from.
+
+    Mirrors the wrapper's app-root chain: the `native/` bundle (including its
+    mobile `native/<slug>/` form) and the assembled `../lib/<slug>/` next to
+    the app root. Only `native/` is staged by `stage_app_bundle`; the sibling
+    is listed as the E2E-03 fallback because nothing writes it today.
+    """
+    return [sample / "native", sample.parent / "lib" / plat]
 
 
 def _win_shim(command: list) -> str | None:
@@ -394,6 +426,8 @@ def build_dart(plat: str, sample: Path, stage: Path, no_build: bool) -> list:
     if not (sample / ".dart_tool" / "package_config.json").is_file():
         log(f"dart pub get ({sample.name})")
         invoke(dart + ["pub", "get"], os.environ.copy(), cwd=sample, check=True)
+    staged = stage_app_bundle(sample / "native", stage, plat)
+    log(f"staged {staged} (app-owned bundle)")
     return dart + ["run", sample / "main.dart"]
 
 
@@ -630,8 +664,44 @@ def judge(case: dict, rec: dict) -> list:
 
 
 # ── special run modes ─────────────────────────────────────────────────────────
-def run_expect_exit(cmd, env, stage: Path, want: int) -> list:
-    r = invoke(cmd + ["--all", "--lib", LIB_MISSING], hidden_env(env, stage))
+def run_expect_exit(cmd, env, stage: Path, want: int,
+                    hide: Sequence[Path] = (), guard_root: Path | None = None) -> list:
+    """The core must be unreachable on *every* app-root channel for this check.
+
+    Stripping loader environment variables is not enough once a sample owns a
+    resolved bundle, so each `hide` directory is parked for the run and
+    restored afterwards. Only directories under `guard_root` (default
+    `samples/`) are parked: an arbitrary `--sample` directory outside that
+    tree is deliberately left alone, so its E2E-03 run reports a visible
+    `exit=0, expected 2` instead of renaming files the caller owns.
+    Parking happens inside the `try`, so a failure part-way through still
+    restores whatever was already parked.
+    """
+    guard_root = REPO_ROOT / "samples" if guard_root is None else Path(guard_root)
+    parked: list = []
+    try:
+        for path in hide:
+            path = Path(path)
+            try:
+                path.relative_to(guard_root)
+            except ValueError:
+                continue
+            if not path.is_dir():
+                continue
+            stash = path.with_name(path.name + ".e2e-hidden")
+            if stash.exists():
+                shutil.rmtree(stash)
+            path.rename(stash)
+            parked.append((path, stash))
+        r = invoke(cmd + ["--all", "--lib", LIB_MISSING], hidden_env(env, stage))
+    finally:
+        for path, stash in parked:
+            try:
+                if path.exists():
+                    shutil.rmtree(path)
+                stash.rename(path)
+            except OSError as exc:  # never mask the original failure
+                log(f"warning: could not restore {path}: {exc}")
     if r.returncode != want:
         tail = (r.stderr or "").strip().splitlines()
         detail = f"; stderr: {tail[-1][:200]}" if tail else ""
@@ -1367,7 +1437,8 @@ def main():
         for case in wanted_cases:
             mode = case.get("run", {}).get("mode", "sample")
             if mode == "expect_exit":
-                fails = run_expect_exit(cmd, env, stage, case["run"]["exit"])
+                fails = run_expect_exit(cmd, env, stage, case["run"]["exit"],
+                                        hide=app_root_bundles(sample, plat))
             elif mode == "lookup":
                 fails = run_lookup(cmd, env, stage, plat, case["run"]["exit"])
             elif mode == "all":
