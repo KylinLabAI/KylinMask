@@ -1,6 +1,6 @@
 {
   "name": "@kylinlab/kylinmask",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "KylinMask Node.js / TypeScript SDK \u2014 high-performance native text masking (NAPI addon)",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

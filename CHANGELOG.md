@@ -5,6 +5,17 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
 
 ## [Unreleased]
 
+## [0.1.6] — 2026-12-15
+
+### Fixed (release — the version is re-cut after an interrupted publish)
+- **No code change.** The `v0.1.5` pipeline published 16 of the 17 artifact-store
+  packages and was terminated while the last one (`windows-x64`) was uploading, so that
+  version exists in the store without a Windows slice and can never be completed —
+  official versions are immutable. The same tree ships as `0.1.6`.
+- The Gitee mirror fix from `0.1.5` travels with it: `target_commitish` on release
+  creation, assets through `.../releases/{id}/attach_files`, and every Gitee call
+  printing its HTTP status and body when it fails.
+
 ## [0.1.5] — 2026-12-14
 
 ### Fixed (release — the Gitee mirror stops failing silently)

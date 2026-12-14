@@ -131,7 +131,7 @@ fn code_of(e: &Error) -> i32 {
 }
 
 fn case_version() -> Result_ {
-    let expected = "kylinmask/0.1.5".to_string();
+    let expected = "kylinmask/0.1.6".to_string();
     let actual = version();
     Result_ { ok: actual == expected, expected, actual, ..Default::default() }
 }
