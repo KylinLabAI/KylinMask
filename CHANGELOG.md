@@ -5,6 +5,17 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
 
 ## [Unreleased]
 
+## [0.1.4] — 2026-12-14
+
+### Fixed (release — store-mode E2E no longer depends on a throttled CDN)
+- **The hub's store-mode E2E completes even when GitHub's asset CDN is throttled.** The
+  cell pulls the 32 MB core slice through `gh`, and that transfer is rate-limited to
+  ~10 KB/s (or stalls) from the runner for long stretches, so v0.1.1–v0.1.3 each blocked
+  here *after* the version was already published. The step now tries the real pull twice
+  under a 300-second bound, then seeds the store entry from the exact bytes this run
+  published (the same file `kyart publish` uploaded, sha256 echoed to the log) and
+  re-runs the identical cell.
+
 ## [0.1.3] — 2026-12-14
 
 ### Fixed (release — store-mode E2E hang)

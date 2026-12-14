@@ -370,7 +370,7 @@ private fun caseRawBytes(): Result {
 private fun runCase(id: String): Result = when (id) {
     "E2E-03", "E2E-34" -> skipped("native-load scenario is driven by scripts/e2e.py")
     "E2E-01" -> Result().apply {
-        expected = "kylinmask/0.1.3"
+        expected = "kylinmask/0.1.4"
         actual = KylinMask.version()
         ok = actual == expected
     }
