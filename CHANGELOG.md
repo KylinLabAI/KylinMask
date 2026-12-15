@@ -5,6 +5,12 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
 
 ## [Unreleased]
 
+## [0.1.8] — 2026-12-16
+
+### Changed (official release)
+- **No code change since `0.1.7`.** This official release ships the same tree as
+  `0.1.6`/`0.1.7`; every feature and fix listed below is included unchanged.
+
 ## [0.1.7] — 2026-12-16
 
 ### Changed (official release)

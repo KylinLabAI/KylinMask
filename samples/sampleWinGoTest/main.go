@@ -139,7 +139,7 @@ func rssMiB() float64 {
 
 // ── cases ─────────────────────────────────────────────────────────────────────
 func caseVersion() result {
-	r := result{expected: "kylinmask/0.1.7", actual: kylinmask.Version()}
+	r := result{expected: "kylinmask/0.1.8", actual: kylinmask.Version()}
 	r.ok = r.actual == r.expected
 	return r
 }
