@@ -110,7 +110,7 @@ fn take_string(p: *mut c_char) -> String {
     }
 }
 
-/// The core library version, e.g. `kylinmask/0.1.6`.
+/// The core library version, e.g. `kylinmask/0.1.7`.
 pub fn version() -> String {
     // SAFETY: static string owned by the library, never freed.
     let p = unsafe { kylinmask_version() };
