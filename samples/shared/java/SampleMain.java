@@ -439,7 +439,7 @@ public final class SampleMain {
                 return skipped("native-load scenario is driven by scripts/e2e.py");
             case "E2E-01": {
                 Result r = new Result();
-                r.expected = "kylinmask/0.1.8";
+                r.expected = "kylinmask/0.1.9";
                 r.actual = KylinMask.version();
                 r.ok = r.actual.equals(r.expected);
                 return r;

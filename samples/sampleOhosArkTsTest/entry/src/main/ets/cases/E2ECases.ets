@@ -94,7 +94,7 @@ export class E2ECases {
     try {
       switch (id) {
         case 'E2E-01':
-          return eq(id, 'kylinmask/0.1.8', MaskEngine.version());
+          return eq(id, 'kylinmask/0.1.9', MaskEngine.version());
         case 'E2E-02': {
           const cfg: string = MaskEngine.defaultConfig();
           const engine = new MaskEngine(cfg);

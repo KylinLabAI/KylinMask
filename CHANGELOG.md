@@ -5,6 +5,14 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
 
 ## [Unreleased]
 
+## [0.1.9] — 2026-12-16
+
+### Changed (official release)
+- **No code change since `0.1.8`.** This official release ships the same tree as
+  `0.1.6`/`0.1.7`/`0.1.8`; every feature and fix listed below is included unchanged.
+- The `v0.1.8` pipeline never produced a build (`build-native-apple` aborted before
+  compiling), so that version was never published; the same tree ships as `0.1.9`.
+
 ## [0.1.8] — 2026-12-16
 
 ### Changed (official release)
