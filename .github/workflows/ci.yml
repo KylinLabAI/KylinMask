@@ -1,4 +1,5 @@
 # ci.yml — INTERNAL TEST ENV (Stage J, J-0) — KylinMask SDK (binary, B.4b)
+# skill-contract: app-ci-workflow-creator/1
 #
 # Thin orchestration: every build/test/package/publish step is ONE call to the
 # in-repo build script `scripts/build.py` (owned by
@@ -76,6 +77,42 @@ jobs:
           echo "OK Version check passed"
 
   # ------------------------------------------------------------------
+  # Skill-contract drift gate + static release-skill audits (fail-closed).
+  # Clones the KylinAgents release skills and verifies the contract stamps,
+  # build.py contract and shape coverage of THIS (GitHub standby) backend.
+  # ------------------------------------------------------------------
+  skill-contract:
+    name: Skill-contract drift gate
+    needs: verify-version
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - name: Clone KylinAgents release skills
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/kylinagents
+          git clone --depth 1 https://gitee.com/KylinLab/KylinAgents.git /tmp/kylinagents
+      - name: Drift gate + shape coverage + static audits (GitHub workflows)
+        run: |
+          set -euo pipefail
+          SKILLS=/tmp/kylinagents/agents/qa-release-manager/skills
+          python3 "$SKILLS/app-release-artifact-gate/scripts/check_skill_contract_drift.py" --repo . --skill-root "$SKILLS"
+          python3 "$SKILLS/app-ci-workflow-creator/scripts/audit_shape_coverage.py" --shape ci/repo-shape.json --generated-dir .github/workflows --build-py scripts/build.py --repo . --require-ci-slices
+          python3 "$SKILLS/app-release-build-script-creator/scripts/audit_platform_matrix.py" --build-py scripts/build.py
+          python3 "$SKILLS/app-release-build-script-creator/scripts/audit_binding_coverage.py" scripts/build.py
+          python3 "$SKILLS/app-release-build-script-creator/scripts/audit_signing_material.py" . --build-py scripts/build.py
+          python3 "$SKILLS/app-release-build-script-creator/scripts/audit_dry_run_coverage.py" scripts/build.py
+          python3 "$SKILLS/app-release-build-script-creator/scripts/audit_prerequisite_scope.py" scripts/build.py
+          python3 "$SKILLS/app-release-build-script-creator/scripts/audit_module_contract.py" .
+          python3 "$SKILLS/app-release-build-script-creator/scripts/audit_frozen_deps.py" . --build-py scripts/build.py
+          python3 "$SKILLS/app-release-build-script-creator/scripts/audit_dev_launch.py" . --build-py scripts/build.py
+          python3 "$SKILLS/app-release-build-script-creator/scripts/audit_target_arch.py" . --build-py scripts/build.py
+          python3 "$SKILLS/app-ci-workflow-creator/scripts/audit_toolchain_wiring_coverage.py" --build-py scripts/build.py --workflows .github/workflows
+
+  # ------------------------------------------------------------------
   # Consumer E2E same-change-set gate (TODO-010): API / case-set / golden
   # touches must land together with their app + case updates in ONE change
   # set. On the rc-tag track the change set is everything since the previous
@@ -109,7 +146,7 @@ jobs:
   # ------------------------------------------------------------------
   test:
     name: Test (${{ matrix.platform }})
-    needs: [verify-version, e2e-changeset-gate]
+    needs: [verify-version, e2e-changeset-gate, skill-contract]
     if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ${{ matrix.os }}
     strategy:
@@ -141,7 +178,7 @@ jobs:
       # ---------------------------------------------------------------- #
       # Windows row provisioning (P2: never assume a toolchain)          #
       # ---------------------------------------------------------------- #
-      # cl.exe for the cpp sample; also the compiler node-gyp uses.
+      # MSVC cl for the cpp sample; also the compiler node-gyp uses.
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
       - uses: actions/setup-node@v4
@@ -453,7 +490,7 @@ jobs:
   # ------------------------------------------------------------------
   build-libs:
     name: Build native (${{ matrix.host }})
-    needs: verify-version
+    needs: [verify-version, skill-contract]
     if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ${{ matrix.os }}
     strategy:
@@ -465,9 +502,10 @@ jobs:
             platforms: 'linux-x64'
           - os: macos-latest
             host: apple
-            # ios-sim-* are BUILD-STAGE-ONLY inputs to the XCFramework: built,
-            # never packaged as standalone native tarballs.
-            platforms: 'darwin-arm64 darwin-x64 ios-arm64 ios-sim-arm64 ios-sim-x64 android-arm64'
+            # ios-sim-* and android-x64 are CI-slice targets (Engine §3.2): built
+            # and packaged into build/dist/slices/ on the owning macOS builder,
+            # never as standalone publish-time tarballs.
+            platforms: 'darwin-arm64 darwin-x64 ios-arm64 ios-sim-arm64 ios-sim-x64 android-arm64 android-x64'
           - os: windows-latest
             host: windows
             platforms: 'windows-x64 ohos-arm64'
@@ -551,9 +589,26 @@ jobs:
             python3 "$SCRIPT" build --platform "$p" --lang rust,cpp,python --version "$TAG" --allow-cross --strict
           done
           for p in ${{ matrix.platforms }}; do
-            case "$p" in ios-sim-*) continue;; esac
-            python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross --strict
+            case "$p" in
+              ios-sim-*|android-x64) continue;;
+              *) python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross --strict;;
+            esac
           done
+      # CI slices (ios-sim-arm64, ios-sim-x64, android-x64): packaged into the
+      # isolated build/dist/slices/ namespace — never publish-time assets, but
+      # parity with the Woodpecker canonical backend requires a real slice row.
+      - name: Package CI slice ios-sim-arm64
+        if: runner.os == 'macOS'
+        shell: bash
+        run: python3 "$SCRIPT" package --platform ios-sim-arm64 --slices --version "$TAG" --allow-cross --strict
+      - name: Package CI slice ios-sim-x64
+        if: runner.os == 'macOS'
+        shell: bash
+        run: python3 "$SCRIPT" package --platform ios-sim-x64 --slices --version "$TAG" --allow-cross --strict
+      - name: Package CI slice android-x64
+        if: runner.os == 'macOS'
+        shell: bash
+        run: python3 "$SCRIPT" package --platform android-x64 --slices --version "$TAG" --allow-cross --strict
       # darwin-x64 is a CROSS build on this arm64 runner: prove the staged
       # slices really carry the architectures their slugs promise before the
       # packaged tarballs flow downstream (a wrong --target or a host-arch
@@ -595,8 +650,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          python3 scripts/package_bindings.py --version "$TAG" --allow-cross --strict \
-            --lang arkts
+          python3 "$SCRIPT" package --lang arkts --platform any --version "$TAG" --strict
       - name: Build Node and JVM transport inputs on the builder
         if: runner.os == 'macOS'
         run: |
@@ -668,8 +722,14 @@ jobs:
           cargo install wasm-bindgen-cli --version 0.2.99 --locked
       - name: Package language bindings (kylinmask-<tag>-<language>-any)
         run: |
-          python3 scripts/package_bindings.py --version "$TAG" --allow-cross --strict \
-            --lang python --lang dart --lang node --lang js-lite --lang java --lang kotlin --lang go
+          python3 "$SCRIPT" package --lang python --platform any --version "$TAG" --strict
+          python3 "$SCRIPT" package --lang rust --platform any --version "$TAG" --strict
+          python3 "$SCRIPT" package --lang dart --platform any --version "$TAG" --strict
+          python3 "$SCRIPT" package --lang node --platform any --version "$TAG" --strict
+          python3 "$SCRIPT" package --lang js-lite --platform any --version "$TAG" --strict
+          python3 "$SCRIPT" package --lang java --platform any --version "$TAG" --strict
+          python3 "$SCRIPT" package --lang kotlin --platform any --version "$TAG" --strict
+          python3 "$SCRIPT" package --lang go --platform any --version "$TAG" --strict
       - name: Debug list artifacts
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
@@ -704,8 +764,7 @@ jobs:
           path: build/dist/
       - name: Package swift-any (XCFramework; needs xcodebuild / lipo)
         run: |
-          python3 scripts/package_bindings.py --version "$TAG" --allow-cross --strict \
-            --lang swift
+          python3 "$SCRIPT" package --lang swift --platform any --version "$TAG" --strict
       - name: Debug list artifacts
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4

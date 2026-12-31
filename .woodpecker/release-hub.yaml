@@ -1,4 +1,5 @@
 # .woodpecker/release-hub.yaml
+# skill-contract: app-ci-workflow-creator/1
 #
 # KylinMask SDK — PUBLIC RELEASE (vX.Y.Z): the Linux HUB workflow
 # (bundle + KylinArtifacts + `KylinMask-SDK` GitHub release + Gitee mirror).
@@ -157,10 +158,27 @@ steps:
       - python3 scripts/build.py package --lang java   --platform any --version "$VERSION" --strict
       - python3 scripts/build.py package --lang kotlin --platform any --version "$VERSION" --strict
       - ls -l build/dist/
-      # 2b) shape gate (fail-closed: 0 = full coverage, 1 = findings, 2 = bad input).
-      #     It re-checks build.py's CI slice slugs, the slice rows and the binding
-      #     packaging against ci/repo-shape.json on every release run.
-      - python3 scripts/audit_shape_coverage.py --shape ci/repo-shape.json --generated-dir .woodpecker --build-py scripts/build.py --require-ci-slices
+      # 2b) Skill-contract drift gate + static skill audits (fail-closed): clone the
+      #     KylinAgents release skills outside the worktree and verify every generated
+      #     artifact's stamp, the build-script contract, the shape coverage on THIS
+      #     backend (with --require-ci-slices) and the binding/matrix/signing audits.
+      - |
+        set -e
+        rm -rf /tmp/kylinagents
+        git clone --depth 1 https://gitee.com/KylinLab/KylinAgents.git /tmp/kylinagents
+        SKILLS=/tmp/kylinagents/agents/qa-release-manager/skills
+        python3 "$SKILLS/app-release-artifact-gate/scripts/check_skill_contract_drift.py" --repo . --skill-root "$SKILLS"
+        python3 "$SKILLS/app-ci-workflow-creator/scripts/audit_shape_coverage.py" --shape ci/repo-shape.json --generated-dir .woodpecker --build-py scripts/build.py --repo . --require-ci-slices
+        python3 "$SKILLS/app-release-build-script-creator/scripts/audit_platform_matrix.py" --build-py scripts/build.py
+        python3 "$SKILLS/app-release-build-script-creator/scripts/audit_binding_coverage.py" scripts/build.py
+        python3 "$SKILLS/app-release-build-script-creator/scripts/audit_signing_material.py" . --build-py scripts/build.py
+        python3 "$SKILLS/app-release-build-script-creator/scripts/audit_dry_run_coverage.py" scripts/build.py
+        python3 "$SKILLS/app-release-build-script-creator/scripts/audit_prerequisite_scope.py" scripts/build.py
+        python3 "$SKILLS/app-release-build-script-creator/scripts/audit_module_contract.py" .
+        python3 "$SKILLS/app-release-build-script-creator/scripts/audit_frozen_deps.py" . --build-py scripts/build.py
+        python3 "$SKILLS/app-release-build-script-creator/scripts/audit_dev_launch.py" . --build-py scripts/build.py
+        python3 "$SKILLS/app-release-build-script-creator/scripts/audit_target_arch.py" . --build-py scripts/build.py
+        python3 "$SKILLS/app-ci-workflow-creator/scripts/audit_toolchain_wiring_coverage.py" --build-py scripts/build.py --workflows .woodpecker
       # drop the transport inputs (the builder-compiled JVM jars + the node package tree):
       # they are NOT assets — each -any bundle already embeds the jar — and the GitHub/Gitee
       # uploads below read build/dist/ directly.
