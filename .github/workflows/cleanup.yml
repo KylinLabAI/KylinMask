@@ -1,4 +1,5 @@
 # cleanup.yml — Auto Cleanup Artifacts & Caches
+# skill-contract: app-ci-workflow-creator/1
 #
 # Runs in the SOURCE repo (all CI/CD lives here by design):
 #   - artifacts/caches: GH_CI_CLEANUP_TOKEN (PAT, actions:write). Scheduled

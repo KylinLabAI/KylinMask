@@ -8,7 +8,11 @@
     "client": "Cargo.toml:1"
   },
   "exemptions": [],
-  "notes": [],
+  "native_sdk_slices": [],
+  "notes": [
+    "audit contract: KylinMask consumes no Kylin SDK (no kylinartifacts.json/lock), so native_sdk_slices is empty and kyart slice requirements are out of scope here; the enforceable obligations are the platform matrix, the CI slice rows (ios-sim-arm64, ios-sim-x64, android-x64) and binding coverage.",
+    "sdk_core=false (Rust-core classification decision): the Rust core's public C-ABI header lives at core/include/kylinmask.h with per-platform packages staged under build/<platform>/<config>/stage; current discovery only recognises a root include/ or lib/ install prefix, so the core is classified with the delivered bindings (shape client+sdk) rather than as a standalone generic C-ABI sdk_core surface. No KylinArtifacts dependency and no publish-time C-ABI core slice obligation follows from this classification."
+  ],
   "shape": "client+sdk",
   "surfaces": {
     "bindings": [

@@ -28,6 +28,19 @@ import time
 from pathlib import Path
 
 PRODUCT = "kylinmask"
+# Skill-contract stamp (drift gate): identifies the generator contract version
+# this script was emitted from. check_skill_contract_drift.py verifies it in CI
+# and fails when a hand edit or stale generated file diverges from the skill.
+SKILL_CONTRACT = "app-release-build-script-creator/1"
+# Package identity: product slug + team domain. This is a package identifier,
+# NOT a signing certificate identity, and it is never read from a secret.
+IDENTITY = PRODUCT + ".kylinlab.tech"
+# Repo-owned mobile signing capability (outside the refreshable generated block).
+# Canonical input names live in RELEASE_SIGNING_INPUTS; prepare_release_signing()
+# fails closed at `build` if a complete set is configured for a platform absent
+# from this tuple. Extend it ONLY when run_step() implements signed export for
+# that target. Default () never misreports an unsigned artifact as signed.
+SIGNED_EXPORT_PLATFORMS = ()
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILD_ROOT = REPO_ROOT / "build"
 CACHE_ROOT = BUILD_ROOT / ".cache"
@@ -119,6 +132,7 @@ SLICES_ROOT = DIST_ROOT / "slices"
 # is folded into that AAR at aggregation. It is never a publish-time asset, never
 # a release-asset <platform> and never a KylinArtifacts slot.
 ANDROID_ABI_DIRS = {"android-arm64": "arm64-v8a", "android-x64": "x86_64"}
+AAR_ABI_DIRS = ("arm64-v8a", "x86_64")
 
 # CI slice names get their OWN regex (PackageConfig §8.1). It deliberately
 # excludes device slugs such as `android-arm64`: a publish-time target must never
@@ -129,6 +143,19 @@ SLICE_ASSET_NAME_RE = re.compile(
     r"-v\d+(?:\.\d+)*(?:-rc\d+)?"
     r"-(?:ios-sim-(?:arm64|x64)|android-x64)"
     r"\.slices(?:\.tar\.gz|\.tgz|\.zip)$"
+)
+
+# PackageConfig §2 / §8: publish-time asset name `<product>-<version>-<platform>.<ext>`
+# (an SDK language binding inserts <language> before <platform>). Kept SEPARATE from
+# SLICE_ASSET_NAME_RE so slice-only slugs never match a publish asset; KylinMask's
+# legacy `ohos-arm64` platform slug is accepted alongside the scaffold's canonical
+# ohos-desktop/mobile-arm64 slugs.
+ASSET_NAME_RE = re.compile(
+    r"^(?P<product>[a-z0-9]+(?:-[a-z0-9]+)*)"
+    r"-(?P<version>v\d+(?:\.\d+)*(?:-rc\d+)?)"
+    r"(?:-(?P<language>[a-z][a-z0-9]*))?"
+    r"-(?P<platform>any|(?:darwin|windows|linux|ios)-(?:x64|arm64)|ohos-(?:desktop|mobile)-arm64|ohos-arm64|android-arm64)"
+    r"(?P<ext>\.(?:tar\.)?[a-zA-Z0-9]+(?:\.[a-zA-Z0-9]+)*)$"
 )
 
 # Engine §3.1: technically inside the capability envelope, but DISABLED by org
@@ -844,6 +871,9 @@ def cmd_build(args):
             log("  note: skipping the host-bound %s for the cross target %s "
                 "(build them on their own host with `build --lang %s` and no "
                 "--platform)" % (", ".join(dropped), platform_slug, ",".join(dropped)))
+        if signing_platform_for(platform_slug):
+            prepare_release_signing(getattr(args, "version", "") or "",
+                                    "build", platform_slug)
         run_step(selected, "build", platform_slug, True)
         log("staged app-owned native bundle: %s" % (root / "stage" / "lib"))
         built = True
@@ -1309,6 +1339,7 @@ def cmd_publish(args):
     if any(token.startswith("--release-type") for token in sys.argv[1:]):
         fail("--release-type is mechanically derived from -rcN and then appended by this script; callers never pass it (Engine §4.4)")
     version = resolve_version(args.version)
+    prepare_release_signing(version, "publish")
     prefix = PRODUCT + "-" + version + "-"
     # When this version's assets are already staged in build/dist/ (e.g. downloaded
     # from a build matrix by CI), publish them directly and do not rebuild. Assets
@@ -1490,6 +1521,99 @@ def add_common(parser):
     parser.add_argument("--dry-run", action="store_true",
                         help="print every command, execute nothing (zero side effects)")
 
+
+
+# ── Mobile release signing gate (current scaffold generated block) ───────────
+# Canonical mobile release signing inputs. Single source of truth:
+# app-ci-workflow-creator/references/signing-policy.md ("Mobile signing inputs").
+# Only NAMES are logged or shown in errors; values never enter argv or the trace.
+RELEASE_SIGNING_INPUTS = {
+    "android": (
+        "ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD",
+        "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD",
+    ),
+    "ios": (
+        "IOS_TEAM_ID", "IOS_DISTRIBUTION_CERT_BASE64",
+        "IOS_DISTRIBUTION_CERT_PASSWORD", "IOS_PROVISIONING_PROFILE_BASE64",
+    ),
+    "ohos": (
+        "OHOS_KEYSTORE_BASE64", "OHOS_KEYSTORE_PASSWORD",
+        "OHOS_KEY_ALIAS", "OHOS_KEY_PASSWORD", "OHOS_PROFILE_BASE64",
+    ),
+}
+LEGACY_ENV_ALIASES = {"IOS_TEAM_ID": ("ios_team_id",)}
+SIGNING_PLACEHOLDERS = {"", "NOT_PROVIDED", "NOT_CONFIGURED", "********"}
+
+
+def _signing_input_usable(name):
+    """Whether any alias for a logical signing input holds usable material."""
+    for candidate in (name,) + LEGACY_ENV_ALIASES.get(name, ()):
+        value = os.environ.get(candidate)
+        if value is None:
+            continue
+        value = value.strip()
+        if not value or value in SIGNING_PLACEHOLDERS:
+            continue
+        if value.startswith("<") and value.endswith(">"):
+            continue
+        return True
+    return False
+
+
+def signing_platform_for(platform_slug):
+    """Map a build platform slug to the single signing group that builder owns."""
+    for token in ("android", "ios", "ohos"):
+        if platform_slug and platform_slug.startswith(token):
+            return token
+    return None
+
+
+def signing_state(version, platform_slug=None):
+    """Classify canonical mobile signing inputs as signed / unsigned / partial.
+
+    Missing or placeholder values select the unsigned path. A partially
+    configured set is a real configuration error and remains fatal.
+    """
+    only = signing_platform_for(platform_slug) if platform_slug else None
+    platforms = (only,) if only else tuple(RELEASE_SIGNING_INPUTS)
+    states = {}
+    for platform in platforms:
+        names = RELEASE_SIGNING_INPUTS[platform]
+        missing = [name for name in names if not _signing_input_usable(name)]
+        if not missing:
+            state = "signed"
+        elif len(missing) == len(names):
+            state = "unsigned"
+        else:
+            state = "partial"
+        states[platform] = {"state": state, "missing": missing}
+    return states
+
+
+def prepare_release_signing(version, stage, platform_slug=None):
+    """Select the signed/unsigned mobile path; partial or unsupported config fails closed."""
+    states = signing_state(version, platform_slug)
+    partial = [p for p, info in states.items() if info["state"] == "partial"]
+    if partial:
+        flat = sorted({name for p in partial for name in states[p]["missing"]})
+        fail("configured signing inputs for %s are incomplete: %s. Configure the full "
+             "set or remove all values to publish an unsigned package; no network call "
+             "has been made." % (", ".join(partial), ", ".join(flat)))
+    if stage == "build":
+        unsupported = [p for p, info in states.items()
+                       if info["state"] == "signed" and p not in SIGNED_EXPORT_PLATFORMS]
+        if unsupported:
+            fail("signing material is configured for %s but this build script does not "
+                 "implement signed export for those targets (SIGNED_EXPORT_PLATFORMS "
+                 "must declare them after run_step() implements and verifies the signed "
+                 "path); remove the values to publish unsigned artifacts"
+                 % ", ".join(unsupported))
+    unsigned = [p for p, info in states.items() if info["state"] == "unsigned"]
+    signed = [p for p, info in states.items() if info["state"] == "signed"]
+    if stage != "publish" and unsigned:
+        log("  Warning: no usable signing material for %s; publishing unsigned "
+            "artifact(s) for %s (not store-ready)" % (", ".join(unsigned), version))
+    return states
 
 
 DEV_PLAN = {'project_form': 'sdk',
