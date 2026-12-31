@@ -143,6 +143,25 @@ steps:
       - cp -r "$BRIDGE/macos/dist/." build/dist/
       - cp -r "$BRIDGE/windows/dist/." build/dist/
       - ls -l build/dist/
+      # Hub assembly validation (Shape contract §4; no compiler, no build.py
+      # package): the builders deliver COMPLETE per-platform core packages
+      # rather than a build/dist/_fragments/<os>-<arch>/ fragment tree, so
+      # after the bridge merge every expected core-slice tarball must sit
+      # directly in build/dist/, and no *.slices.* file may leak into the
+      # publish root (CI slices stay in build/dist/slices/).
+      - |
+        for p in darwin-arm64 darwin-x64 windows-x64 linux-x64 ios-arm64 android-arm64 ohos-arm64; do
+          n=$(find build/dist -maxdepth 1 -type f -name "kylinmask-*$p.tar.gz" | wc -l | tr -d ' ')
+          if [ "$n" -lt 1 ]; then
+            echo "ERROR: no core-slice tarball for $p in build/dist/ (this repo folds the canonical build/dist/_fragments/<os>-<arch>/ assembly into the merged publish root) - the builder shipped nothing publishable for $p."
+            exit 1
+          fi
+        done
+        if find build/dist -maxdepth 1 -name '*.slices.*' | grep -q .; then
+          echo "ERROR: a CI slice leaked into the publish root build/dist/ (CI slices belong to build/dist/slices/)."
+          exit 1
+        fi
+        echo "OK all core slices present in build/dist/; slices isolated in build/dist/slices/"
       # consolidated compiler-free -any bundles (each embeds every platform's core lib; see
       # the Rule 0 note). The JVM bundles are assembled HERE from the jars the builders
       # compiled — the hub itself never runs Gradle/JDK (Engine §3.1).
