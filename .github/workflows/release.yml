@@ -190,16 +190,10 @@ jobs:
         include:
           - os: ubuntu-latest
             host: linux
-            platforms: 'linux-x64'
           - os: macos-latest
             host: apple
-            # ios-sim-* and android-x64 are CI-slice targets (Engine §3.2): built
-            # and packaged into build/dist/slices/ on the owning macOS builder,
-            # never as standalone publish-time tarballs.
-            platforms: 'darwin-arm64 darwin-x64 ios-arm64 ios-sim-arm64 ios-sim-x64 android-arm64 android-x64'
           - os: windows-latest
             host: windows
-            platforms: 'windows-x64 ohos-arm64'
     env:
       TAG: ${{ github.event.inputs.RELEASE_TAG }}
     steps:
@@ -271,21 +265,45 @@ jobs:
           SDK="${{ steps.setup-ohos.outputs.ohos_sdk_native }}"
           if command -v cygpath >/dev/null 2>&1; then SDK="$(cygpath -m "$SDK")"; fi
           echo "OHOS_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-      - name: Build and package native assets (kylinmask-tag-<platform>.tar.gz)
+      # Build + package native assets, one host at a time, with LITERAL
+      # `build --platform <slug>` rows (the shape gate reads the emitted
+      # commands, so a shell-variable loop is invisible coverage). Same
+      # commands the loop ran, one host block per matrix row.
+      - name: Build + package native assets (linux-x64)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python3 "$SCRIPT" build --platform linux-x64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+          python3 "$SCRIPT" package --platform linux-x64 --version "$TAG" --allow-cross --strict
+      - name: Build + package native assets (Apple set + android-arm64)
+        if: runner.os == 'macOS'
         shell: bash
         run: |
           # Build everything first: the ios-arm64 package step assembles the
-          # XCFramework from the already-staged simulator slices (both REQUIRED
-          # on the owning macOS builder — a device-only framework fails closed).
-          for p in ${{ matrix.platforms }}; do
-            python3 "$SCRIPT" build --platform "$p" --lang rust,cpp,python --version "$TAG" --allow-cross --strict
-          done
-          for p in ${{ matrix.platforms }}; do
-            case "$p" in
-              ios-sim-*|android-x64) continue;;
-              *) python3 "$SCRIPT" package --platform "$p" --version "$TAG" --allow-cross --strict;;
-            esac
-          done
+          # XCFramework from the already-staged simulator slices.
+          # ios-sim-* and android-x64 are CI-slice targets (Engine §3.2): built
+          # and packaged into build/dist/slices/ on the owning macOS builder,
+          # never as standalone publish-time tarballs (the package rows below
+          # skip them).
+          python3 "$SCRIPT" build --platform darwin-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+          python3 "$SCRIPT" build --platform darwin-x64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+          python3 "$SCRIPT" build --platform ios-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+          python3 "$SCRIPT" build --platform ios-sim-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+          python3 "$SCRIPT" build --platform ios-sim-x64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+          python3 "$SCRIPT" build --platform android-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+          python3 "$SCRIPT" build --platform android-x64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+          python3 "$SCRIPT" package --platform darwin-arm64 --version "$TAG" --allow-cross --strict
+          python3 "$SCRIPT" package --platform darwin-x64 --version "$TAG" --allow-cross --strict
+          python3 "$SCRIPT" package --platform ios-arm64 --version "$TAG" --allow-cross --strict
+          python3 "$SCRIPT" package --platform android-arm64 --version "$TAG" --allow-cross --strict
+      - name: Build + package native assets (windows-x64 + ohos-arm64)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python3 "$SCRIPT" build --platform windows-x64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+          python3 "$SCRIPT" package --platform windows-x64 --version "$TAG" --allow-cross --strict
+          python3 "$SCRIPT" build --platform ohos-arm64 --lang rust,cpp,python --version "$TAG" --allow-cross --strict
+          python3 "$SCRIPT" package --platform ohos-arm64 --version "$TAG" --allow-cross --strict
       # CI slices (ios-sim-arm64, ios-sim-x64, android-x64): packaged into the
       # isolated build/dist/slices/ namespace — never publish-time assets, but
       # parity with the Woodpecker canonical backend requires a real slice row.
@@ -328,6 +346,22 @@ jobs:
           }
           check darwin-arm64 arm64
           check darwin-x64 x86_64
+      # ohos-arm64 (Windows host): the NAPI bridge is the only binary the ArkTS
+      # wrapper ships; it is linked against the core archive the steps above
+      # staged. The HAR must be assembled on THIS host — build/dist/ is what
+      # travels between jobs, and the bridge lives under
+      # build/ohos-arm64/release/pkg/arkts/ (same flow as ci.yml's build-libs).
+      - name: Build the ArkTS NAPI bridge (ohos-arm64)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python3 "$SCRIPT" build --platform ohos-arm64 --lang arkts \
+            --version "$TAG" --allow-cross --strict
+      - name: Package the ArkTS HAR (arkts-ohos-arm64)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python3 "$SCRIPT" package --lang arkts --platform any --version "$TAG" --strict
       - name: Build Node and JVM transport inputs on the builder
         if: runner.os == 'macOS'
         run: |
@@ -493,6 +527,27 @@ jobs:
           path: build/dist/
       - name: Drop builder-only transport inputs
         run: rm -rf build/dist/kylinmask-java.jar build/dist/kylinmask-kotlin.jar build/dist/kylinmask-node
+      # Hub assembly validation (Shape contract §4; no compiler, no `build.py
+      # package`): the builders deliver COMPLETE per-platform core packages
+      # rather than a build/dist/_fragments/<os>-<arch>/ fragment tree, so
+      # after the artifact merge every expected core-slice tarball must sit
+      # directly in build/dist/, and no *.slices.* file may leak into the
+      # publish root (CI slices live only in build/dist/slices/).
+      - name: Validate the assembled core slices before publish
+        run: |
+          set -euo pipefail
+          for p in darwin-arm64 darwin-x64 windows-x64 linux-x64 ios-arm64 android-arm64 ohos-arm64; do
+            n=$(find build/dist -maxdepth 1 -type f -name "kylinmask-*$p.tar.gz" | wc -l | tr -d ' ')
+            if [ "$n" -lt 1 ]; then
+              echo "::error::no core-slice tarball for $p in build/dist/ (this repo folds the canonical build/dist/_fragments/<os>-<arch>/ assembly into the merged publish root) — the $p builder shipped nothing publishable."
+              exit 1
+            fi
+          done
+          if find build/dist -maxdepth 1 -name '*.slices.*' | grep -q .; then
+            echo "::error::a CI slice leaked into the publish root build/dist/ (CI slices belong to build/dist/slices/)."
+            exit 1
+          fi
+          echo "OK all core slices present in build/dist/; slices isolated in build/dist/slices/"
       # `kyart` is NOT a package-manager install: it ships inside the
       # central-store checkout, which `publish` resolves via KYLINARTIFACTS_DIR
       # (Engine term mapping table). No wait_for_mirror loop here — the STORE's

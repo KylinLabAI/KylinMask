@@ -1,29 +1,67 @@
 {
   "evidence": {
+    "binding:arkts": "wrappers/arkts/oh-package.json5:1",
+    "binding:cpp": "wrappers/cpp/include/kylinmask.hpp:1",
     "binding:dart": "wrappers/dart/pubspec.yaml:1",
     "binding:go": "wrappers/go/go.mod:1",
+    "binding:java": "wrappers/java/build.gradle.kts:1",
+    "binding:js-lite": "wrappers/js-lite/package.json:1",
+    "binding:kotlin": "wrappers/kotlin/build.gradle.kts:1",
     "binding:node": "wrappers/js-lite/package.json:1",
+    "binding:python": "wrappers/python/kylinmask/__init__.py:1",
     "binding:rust": "wrappers/rust/Cargo.toml:1",
     "binding:swift": "wrappers/swift/Package.swift:1",
-    "client": "Cargo.toml:1"
+    "client": "Cargo.toml:1",
+    "sdk_core": "core/include/kylinmask.h:49",
+    "sdk_core:producer": "core/Cargo.toml:12"
   },
-  "exemptions": [],
+  "exemptions": [
+    {
+      "surface": "binding:cpp",
+      "owner": "KylinMask release engineer (qa-release-manager)",
+      "reason": "The C++ wrapper is source-consumed via the C-ABI headers already shipped inside every core slice tarball; there is no cpp binding package to package (scripts/build.py BINDING_LANGS deliberately excludes cpp; scripts/package_bindings.py Packer.note 'cpp': 'no separate asset - the native tarball already carries .h + .hpp + libs'). Adding one would change published package bytes, which TODO-020 scopes out.",
+      "signed_at": "2026-12-31",
+      "expires_at": "2027-03-31",
+      "linked_plan": "Re-evaluate at expiry: open a delivery-contract change to add a packaged cpp binding asset, or re-sign this exemption with the same evidence."
+    },
+    {
+      "surface": "core-slice:ohos-desktop-arm64",
+      "owner": "KylinMask release engineer (qa-release-manager)",
+      "reason": "KylinMask publishes ONE unified OHOS core slice under the legacy slug ohos-arm64 (cross-built on the Windows builder; scripts/build.py PLATFORM_SLUGS/HOST_MATRIX carry ohos-arm64 only). The canonical ohos-desktop-arm64/ohos-mobile-arm64 split exceeds the published delivery set; renaming shipped assets is a delivery-contract change outside TODO-020's scope.",
+      "signed_at": "2026-12-31",
+      "expires_at": "2027-03-31",
+      "linked_plan": "Re-evaluate at expiry: open a delivery-contract change to adopt the canonical ohos-desktop-arm64/ohos-mobile-arm64 slugs in scripts/build.py and the pipelines, or re-sign this exemption with the same evidence."
+    },
+    {
+      "surface": "core-slice:ohos-mobile-arm64",
+      "owner": "KylinMask release engineer (qa-release-manager)",
+      "reason": "KylinMask publishes ONE unified OHOS core slice under the legacy slug ohos-arm64 (cross-built on the Windows builder; scripts/build.py PLATFORM_SLUGS/HOST_MATRIX carry ohos-arm64 only). The canonical ohos-desktop-arm64/ohos-mobile-arm64 split exceeds the published delivery set; renaming shipped assets is a delivery-contract change outside TODO-020's scope.",
+      "signed_at": "2026-12-31",
+      "expires_at": "2027-03-31",
+      "linked_plan": "Re-evaluate at expiry: open a delivery-contract change to adopt the canonical ohos-desktop-arm64/ohos-mobile-arm64 slugs in scripts/build.py and the pipelines, or re-sign this exemption with the same evidence."
+    }
+  ],
   "native_sdk_slices": [],
   "notes": [
-    "audit contract: KylinMask consumes no Kylin SDK (no kylinartifacts.json/lock), so native_sdk_slices is empty and kyart slice requirements are out of scope here; the enforceable obligations are the platform matrix, the CI slice rows (ios-sim-arm64, ios-sim-x64, android-x64) and binding coverage.",
-    "sdk_core=false (Rust-core classification decision): the Rust core's public C-ABI header lives at core/include/kylinmask.h with per-platform packages staged under build/<platform>/<config>/stage; current discovery only recognises a root include/ or lib/ install prefix, so the core is classified with the delivered bindings (shape client+sdk) rather than as a standalone generic C-ABI sdk_core surface. No KylinArtifacts dependency and no publish-time C-ABI core slice obligation follows from this classification."
+    "audit contract: KylinMask consumes no Kylin SDK (no kylinartifacts.json/lock), so native_sdk_slices is empty and kyart slice requirements are out of scope here."
   ],
   "shape": "client+sdk",
   "surfaces": {
     "bindings": [
+      "arkts",
+      "cpp",
       "dart",
       "go",
+      "java",
+      "js-lite",
+      "kotlin",
       "node",
+      "python",
       "rust",
       "swift"
     ],
     "client": true,
-    "sdk_core": false,
+    "sdk_core": true,
     "server": false
   },
   "unknowns": []
