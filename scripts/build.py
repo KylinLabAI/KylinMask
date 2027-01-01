@@ -31,7 +31,7 @@ PRODUCT = "kylinmask"
 # Skill-contract stamp (drift gate): identifies the generator contract version
 # this script was emitted from. check_skill_contract_drift.py verifies it in CI
 # and fails when a hand edit or stale generated file diverges from the skill.
-SKILL_CONTRACT = "app-release-build-script-creator/1"
+SKILL_CONTRACT = "app-release-build-script-creator/2"
 # Package identity: product slug + team domain. This is a package identifier,
 # NOT a signing certificate identity, and it is never read from a secret.
 IDENTITY = PRODUCT + ".kylinlab.tech"
