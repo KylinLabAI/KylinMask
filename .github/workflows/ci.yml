@@ -24,12 +24,13 @@ name: CI — Internal Test Environment
 on:
   # Manual trigger ONLY — tag auto-trigger is disabled (app-ci-workflow-creator).
   # The tag is checked out via `ref:` in the build jobs; create it first (publish
-  # contract §13: tags are ANNOTATED and product-prefixed):
-  #   git tag -a kylinmask-vX.Y.Z-rcN -m 'release notes' && git push origin kylinmask-vX.Y.Z-rcN
+  # contract §13: the SOURCE tag IS the version — ANNOTATED, bare
+  # `vX.Y.Z-rcN`, no product prefix):
+  #   git tag -a vX.Y.Z-rcN -m 'release notes' && git push origin vX.Y.Z-rcN
   workflow_dispatch:
     inputs:
       RELEASE_TAG:
-        description: 'Pre-release tag to test & publish, e.g. kylinmask-v0.1.0-rc1 (must match kylinmask-v*-rc*)'
+        description: 'Pre-release source tag to test & publish, e.g. v0.1.0-rc1 (must match v*-rc*)'
         required: true
         type: string
 
@@ -60,8 +61,11 @@ jobs:
       - name: Cargo.toml version must match the pre-release (vX.Y.Z-rcN) tag
         run: |
           set -euo pipefail
-          TAG_VERSION="${RELEASE_TAG#kylinmask-}"  # kylinmask-v1.2.0-rc1 -> v1.2.0-rc1 (full tag input)
-          TAG_VERSION="${TAG_VERSION#v}"           # v1.2.0-rc1 (legacy bare tag unchanged) -> 1.2.0-rc1
+          case "${RELEASE_TAG}" in
+            v*-rc*) ;;                             # bare pre-release source tag vX.Y.Z-rcN
+            *) echo "::error::RELEASE_TAG '${RELEASE_TAG}' is not a pre-release source tag (expected bare vX.Y.Z-rcN, no product prefix)"; exit 1;;
+          esac
+          TAG_VERSION="${RELEASE_TAG#v}"           # bare source tag v1.2.0-rc1 -> 1.2.0-rc1
           TAG_VERSION="${TAG_VERSION%%-*}"         # 1.2.0-rc1  -> 1.2.0
           CARGO_VERSION=$(python3 -c "
           import re
@@ -863,7 +867,7 @@ jobs:
       # (Engine term mapping table).
       #
       # The KylinArtifacts remotes are PRIVATE and the publish path is plain `git`:
-      # the tooling is cloned, and `kyart` pushes the `<product>-v<version>` tag plus
+      # the tooling is cloned, and `kyart` pushes the STORE tag `<product>-v<version>` plus
       # `manifest.json`/`checksums.txt` to the Gitee primary. A GitHub runner has no
       # system git credential store, so git needs explicit credentials — supplied
       # through git's env-config (the same shape the Woodpecker hub uses), so they

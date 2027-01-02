@@ -62,12 +62,13 @@ steps:
         esac
       - |
         set -euo pipefail
-        # The -rc guard above already returned, so only an official `<product>-vX.Y.Z`
-        # (or the legacy bare `vX.Y.Z`) reaches here: strip the product prefix when
-        # present and then the leading `v`. Any suffix on a non-rc tag
-        # (v1.2.0-beta1) must NOT be trimmed away — that would let it pass this
-        # gate as 1.2.0 and proceed to an official release.
-        VERSION="$${TAG#"$PRODUCT"-}"
+        # The -rc guard above already returned, so only an official bare
+        # `vX.Y.Z` SOURCE tag (publish contract §13: the source tag IS the
+        # version, no product prefix) reaches here. Any suffix on a non-rc tag
+        # (v1.2.0-beta1) or a product-prefixed store-shaped tag must NOT be
+        # trimmed into something that passes — the exact compare below rejects
+        # both.
+        VERSION="$TAG"
         TAG_VERSION="$${VERSION#v}"
         CARGO_VERSION=$(python3 -c "
         import re

@@ -158,7 +158,7 @@ CI 有两条轨，产物一致：**内网 Woodpecker 集群**（`.woodpecker/*.y
 - **禁止**在 README / `wrappers/*/README.md` / 文档中写注册中心安装命令（`pip install kylinmask`、`npm i @kylinlab/kylinmask`、`dependencies { kylinmask = "x" }` 等）。**所有消费方（含 Rust）一律消费 KylinArtifacts 二进制 + C-ABI**：经 KylinArtifacts 工具（`kyart pull` / `kyart add` + `kyart install`，清单 `kylinartifacts.json` 由 `kyart add` 写入）拉取核心切片与 thin wrapper，运行时 `dlopen` / FFI 链接，**禁止** `git` 源码依赖本仓库（KuXia 已按此迁移，作为样板）。
 - 各语言 wrapper **只发二进制**（wheel / tarball / jar / 嵌原生库的包 / XCFramework / `.so` per ABI）。Rust 例外同形：thin FFI crate 源码资产 `rust-any`，核心二进制从 app-owned bundle（`native/` 或 `<version>/lib/<platform>/`）经 KylinArtifacts 解析（禁止 git 源码依赖）；Go 为 cgo 源码 `go-any`，同为注册中心强制的例外而非常态。
 - 二进制**永不进 git**，只作为 Release Assets；release 仓库只放资产与文档，不放源码。
-- 版本号唯一真源：`Cargo.toml` 的 `[workspace.package] version`；release tag = `kylinmask-v<ver>`（注释 tag；裸 `v<ver>` 版本 tag 自发布契约迁移起禁止新建，旧 pin 随迁移协调）；各 wrapper 版本号与之对齐。
+- 版本号唯一真源：`Cargo.toml` 的 `[workspace.package] version`；**源仓库**的 release tag 就是版本号本身——裸 `v<ver>`（注释 tag，无产品前缀，须用 `git tag -a v<ver>` 创建并推送）；`kylinmask-v<ver>` 是 **KylinArtifacts 商店 tag**（由 `kyart publish` 自动创建），不得作为源仓库 tag 新建；各 wrapper 版本号与之对齐。
 
 
 ## Common Commands
