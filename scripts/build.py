@@ -540,64 +540,46 @@ def read_plain_version_file():
 def read_git_version_tag():
     """ScriptContract §3.3, third tier: the repo's own newest release git tag.
 
-    Publish contract §13 shape: `<product>-v<version>` (annotated). Legacy bare
-    `v*` tags are still read as a fallback while existing consumer pins migrate,
-    but a bare tag must never be CREATED again — cmd_publish refuses it.
+    Publish contract §13 shape: the SOURCE tag is the version itself — bare
+    `v<version>` (annotated, no product-name prefix). The KylinArtifacts store
+    tag `<product>-v<version>` is a different tag set created automatically by
+    `kyart publish`; it is never a source tag.
     Returns '' when git is unavailable, the tree is not a checkout, or no
     compliant tag exists (the caller still fails loudly).
     """
     if shutil.which("git") is None:
         return ""
-    for pattern, legacy in ((PRODUCT + "-v*", False), ("v*", True)):
-        try:
-            out = subprocess.run(
-                ["git", "-C", str(REPO_ROOT), "tag", "--list", pattern,
-                 "--sort=-v:refname"],
-                capture_output=True, text=True, check=False)
-        except OSError:
-            return ""
-        for line in (out.stdout or "").splitlines():
-            value = normalize_version_input(line)
-            if value and VERSION_RE.match(value):
-                if legacy:
-                    log("  WARNING: version %s comes from a legacy bare `v*` tag — "
-                        "the publish contract now requires `%s-v<version>` "
-                        "(annotated); do not create bare version tags."
-                        % (value, PRODUCT))
-                log("  version %s (from `git tag`)" % value)
-                return value
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "tag", "--list", "v*",
+             "--sort=-v:refname"],
+            capture_output=True, text=True, check=False)
+    except OSError:
+        return ""
+    for line in (out.stdout or "").splitlines():
+        value = line.strip()
+        if value and VERSION_RE.match(value):
+            log("  version %s (from `git tag`)" % value)
+            return value
     return ""
-
-
-def normalize_version_input(version_arg):
-    """Accept the official release tag `<product>-vX.Y.Z(-rcN)` as --version.
-
-    Publish contract §13: the official (and pre-release) tag is
-    `<product>-v<version>` (annotated; bare `v<version>` tags are forbidden).
-    CI passes the dispatched tag straight through, so the contract layer
-    normalizes it to the asset version token (`v<version>`) in ONE place —
-    every asset name, gate regex and store key downstream stays v-prefixed.
-    """
-    if version_arg.startswith(PRODUCT + "-v"):
-        token = version_arg[len(PRODUCT) + 1:]
-        log("  version %s (official tag %s — product prefix stripped)" % (token, version_arg))
-        return token
-    return version_arg
 
 
 def resolve_version(version_arg):
     """ScriptContract §2.4 / §3.3: `--version` -> repo package manifest -> plain
-    version file -> the repo's own newest product-prefixed git tag -> loud failure.
+    version file -> the repo's own newest bare `v*` git tag -> loud failure.
 
+    `--version` is the source-tag version token, byte-identical to the source
+    tag: `v<version>` (publish contract §13). A product-prefixed value is the
+    KylinArtifacts store tag shape, not a source tag, and is rejected here.
     The chain must never dead-end on a missing manifest and must never fall back
     to a silent `dev`.
     """
     if version_arg:
-        version_arg = normalize_version_input(version_arg)
         if not VERSION_RE.match(version_arg):
-            fail(r"invalid --version '%s' (must be v\d+(\.\d+)*(-rc\d+)? or the "
-                 r"official tag %s-v\d+(\.\d+)*(-rc\d+)?; see Engine quick-reference)"
-                 % (version_arg, PRODUCT))
+            fail(r"invalid --version '%s' (must be the bare source-tag version "
+                 r"v\d+(\.\d+)*(-rc\d+)?; no product prefix — the "
+                 r"`<product>-v<version>` tag belongs to the artifact store only; "
+                 r"see Engine quick-reference)" % version_arg)
         return version_arg
     value = read_manifest_version() or read_plain_version_file() or read_git_version_tag()
     if value:
@@ -606,7 +588,7 @@ def resolve_version(version_arg):
          "§3.3; a 'dev' fallback is an anti-pattern). Probed: "
          + ", ".join(MANIFEST_VERSION_FILES) + ", *.csproj, "
          + ", ".join(PLAIN_VERSION_FILES) + ", " + PRODUCT + "_*.version, "
-         "then the repo's own `%s-v*` git tags" % PRODUCT)
+         "then the repo's own `v*` git tags")
 
 
 def build_dir(platform_slug, config):
@@ -1273,10 +1255,11 @@ def read_release_notes(version, notes_file=""):
         return text, "--notes-file %s" % path
     if shutil.which("git") is None:
         return "", "git is not on PATH"
-    # Publish contract §13: the release tag is `<product>-v<version>`; legacy
-    # bare `v<version>` tags are still accepted as a note source while pins
-    # migrate (the tag-shape gate in cmd_publish owns the hard policy).
-    for tag in (PRODUCT + "-" + version, version):
+    # Publish contract §13: the SOURCE tag is the version itself — bare
+    # `v<version>` (annotated). A legacy product-prefixed tag is still read as
+    # a note source for historical releases; the tag-shape gate in cmd_publish
+    # owns the hard policy.
+    for tag in (version, PRODUCT + "-" + version):
         try:
             kind = subprocess.run(["git", "-C", str(REPO_ROOT), "cat-file", "-t", tag],
                                   capture_output=True, text=True,
@@ -1297,8 +1280,8 @@ def read_release_notes(version, notes_file=""):
         text = (out.stdout or "").strip()
         if text:
             return text, "annotated tag message of %s" % tag
-    return "", "no annotated tag %s (or legacy %s) in this checkout" % (
-        PRODUCT + "-" + version, version)
+    return "", "no annotated tag %s (or legacy store-shaped %s) in this checkout" % (
+        version, PRODUCT + "-" + version)
 
 
 def deliver_channel(channel, version, release_type, assets):
@@ -1314,7 +1297,7 @@ def deliver_channel(channel, version, release_type, assets):
         if release_type != "official":
             fail("channel github-release is official-only: %s is a pre-release, and "
                  "pre-releases reach KylinArtifacts only (channel policy)" % version)
-        tag = PRODUCT + "-" + version
+        tag = version
         notes = subprocess.run(
             ["git", "-C", str(REPO_ROOT), "tag", "-l", "--format=%(contents)", tag],
             capture_output=True, text=True, check=False).stdout.strip()
@@ -1326,6 +1309,51 @@ def deliver_channel(channel, version, release_type, assets):
         run(cmd)
         return
     fail("unknown channel %s (declared: %s)" % (channel, ", ".join(CHANNELS)))
+
+
+def check_source_tag_gate(version, release_type):
+    """Publish contract §13 tag-shape gate for the SOURCE repository.
+
+    The source tag is the version itself — bare `v<version>`, ANNOTATED, never
+    deleted or moved. The `<product>-v<version>` tag is the KylinArtifacts store
+    tag and is created by `kyart publish`, never by the source repo. Official
+    publishes fail closed on a missing/lightweight bare tag or on a
+    product-prefixed twin; pre-releases (KylinArtifacts-only) warn so an rc
+    publish is never blocked by tag prose.
+    """
+    release_tag = version
+    store_tag = PRODUCT + "-" + version
+    tag_kind = ""
+    store_tag_kind = ""
+    if shutil.which("git"):
+        probe = subprocess.run(["git", "-C", str(REPO_ROOT), "cat-file", "-t", release_tag],
+                               capture_output=True, text=True, check=False)
+        tag_kind = (probe.stdout or "").strip()
+        probe_store = subprocess.run(["git", "-C", str(REPO_ROOT), "cat-file", "-t", store_tag],
+                                     capture_output=True, text=True, check=False)
+        store_tag_kind = (probe_store.stdout or "").strip()
+    if release_type == "official":
+        if tag_kind != "tag":
+            fail("official publish requires the ANNOTATED source tag %s (publish "
+                 "contract §13: the source tag IS the version, bare, no product "
+                 "prefix). Create it first:\n"
+                 "  git tag -a %s -m 'release notes' && git push origin %s"
+                 % (release_tag, release_tag, release_tag))
+        if store_tag_kind:
+            fail("product-prefixed tag %s is not a source tag (publish contract §13: "
+                 "the source tag is the bare version %s; `<product>-v<version>` is the "
+                 "KylinArtifacts store tag, created by `kyart publish`)."
+                 % (store_tag, release_tag))
+        log("  tag: %s (annotated, official source tag)" % release_tag)
+        return
+    if tag_kind != "tag":
+        log("  WARNING: annotated tag %s not found in this checkout — the "
+            "pre-release publish continues, but the store release body will "
+            "fall back to a per-platform string." % release_tag)
+    if store_tag_kind:
+        log("  WARNING: product-prefixed tag %s exists — that is the artifact "
+            "store tag shape, not a source tag; source tags are bare %s."
+            % (store_tag, version))
 
 
 def cmd_publish(args):
@@ -1390,42 +1418,7 @@ def cmd_publish(args):
     run([sys.executable, str(REPO_ROOT / "scripts" / "validate_release_assets.py"),
          "--version", version], cwd=REPO_ROOT)
 
-    # Tag-shape gate (publish contract §13): a tag is `<product>-v<version>`,
-    # ANNOTATED, never deleted or moved; bare version tags are forbidden. Official
-    # publishes fail closed on a missing/lightweight product tag; pre-releases
-    # (KylinArtifacts-only) warn so an rc publish is never blocked by tag prose.
-    release_tag = PRODUCT + "-" + version
-    tag_kind = ""
-    if shutil.which("git"):
-        probe = subprocess.run(["git", "-C", str(REPO_ROOT), "cat-file", "-t", release_tag],
-                               capture_output=True, text=True, check=False)
-        tag_kind = (probe.stdout or "").strip()
-        bare = subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "-q", "--verify",
-                               "refs/tags/" + version], capture_output=True, text=True,
-                              check=False)
-        has_bare = bare.returncode == 0
-    else:
-        has_bare = False
-    if release_type == "official":
-        if tag_kind != "tag":
-            fail("official publish requires the ANNOTATED tag %s (publish contract "
-                 "§13). Create it first:\n"
-                 "  git tag -a %s -m 'release notes' && git push origin %s"
-                 % (release_tag, release_tag, release_tag))
-        if has_bare:
-            fail("bare version tag %s is forbidden (publish contract §13: tags are "
-                 "`<product>-v<version>`). Keep the legacy tag for existing pins but "
-                 "publish under %s; never create bare version tags again."
-                 % (version, release_tag))
-        log("  tag: %s (annotated, official)" % release_tag)
-    else:
-        if tag_kind != "tag":
-            log("  WARNING: annotated tag %s not found in this checkout — the "
-                "pre-release publish continues, but the store release body will "
-                "fall back to a per-platform string." % release_tag)
-        if has_bare:
-            log("  WARNING: legacy bare tag %s exists (forbidden shape since the "
-                "publish contract §13 migration) — do not create new ones." % version)
+    check_source_tag_gate(version, release_type)
 
     # A publish that cannot reach the store MUST fail loudly. An unfilled
     # placeholder that exits 0 would publish nothing while CI reports green.

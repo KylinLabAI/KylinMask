@@ -58,16 +58,14 @@ steps:
         from_secret: GITEE_RELEASE_TOKEN
     commands:
       - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
-      # Publish contract §13: tags are `<product>-v<version>`; the scripts'
-      # asset version token stays v-prefixed — strip the product prefix once,
-      # here (a bare `v*` manual input passes through unchanged).
-      # `$${...}` is REQUIRED (Rule 22): the parse layer would otherwise try to
-      # expand the non-name `TAG#kylinmask-`, find it undefined and blank VERSION
-      # to the empty string (observed: every binding packaged v0.1.0 and the hub
-      # then could not find the rc5 android tarball).
-      - export VERSION="$${TAG#kylinmask-}"
+      # Publish contract §13: the SOURCE tag IS the version token — bare
+      # `v<version>[-rcN]`, no product prefix. The KylinArtifacts store tag
+      # (`<product>-v<version>`) is a different tag set, created automatically by
+      # `kyart publish`; a product-prefixed manual input is rejected by build.py
+      # (fail-closed) and never stripped here.
+      - export VERSION="$TAG"
       # The hub's default clone does not fetch tags; the release-note source
-      # (annotated `kylinmask-v<version>` tag) and rc-track tag warnings need
+      # (annotated bare `v<version>` source tag) and rc-track tag warnings need
       # the tag object locally. Best-effort — a missing tag is a warning here.
       - git fetch --depth 1 origin "refs/tags/$TAG" || echo "  (tag $${TAG} not on origin — rc publish continues without the tag note)"
       # Gitee git access, supplied through git's env-config so nothing is written to disk

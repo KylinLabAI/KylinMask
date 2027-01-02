@@ -259,8 +259,8 @@ def main():
             PRODUCT, " for " + args.version if args.version else "", dist))
     if args.version:
         # A file scoped to THIS version that still fails the name contract must
-        # not escape the gate silently (e.g. a double-prefixed
-        # `kylinmask-kylinmask-v...` from an unnormalized direct engine call).
+        # not escape the gate silently (e.g. a product- or double-prefixed
+        # `kylinmask-kylinmask-v...` asset from an unsanitized direct call).
         for stray in sorted(p for p in dist.iterdir()
                             if p.is_file()
                             and p.name.startswith(PRODUCT + "-" + args.version + "-")):

@@ -966,11 +966,15 @@ def cmd_package(args):
     if not args.allow_cross:
         check_platform(plat)
     version = args.version or f"v{read_version()}"
-    # Same normalization as build.py resolve_version: the official tag
-    # `kylinmask-v<version>` is accepted and reduced to the asset version token,
-    # so a direct engine call can never mint a double-prefixed asset name.
+    # Same contract as build.py resolve_version: the source tag IS the version
+    # (`v<version>`, no product prefix), so the asset version token is the tag
+    # byte-for-byte. A product-prefixed value is the KylinArtifacts store tag
+    # shape and is rejected here rather than stripped (a direct engine call can
+    # never mint a double-prefixed asset name).
     if version.startswith(f"{PRODUCT}-v"):
-        version = version[len(PRODUCT) + 1:]
+        sys.exit(f"error: --version '{version}' is not a source-tag version — pass the "
+                 f"bare v<version> token (the '{PRODUCT}-' prefix belongs to the artifact "
+                 "store tag only)")
     if not version.startswith("v"):
         version = f"v{version}"
     staged = stage_dir_for(plat)

@@ -953,11 +953,15 @@ def main():
     args = ap.parse_args()
 
     version = args.version or f"v{read_version()}"
-    # CI passes the official tag (`kylinmask-vX.Y.Z`) straight through; the
-    # asset version token stays the v-prefixed version (same normalization as
-    # build.py resolve_version — one shape in, one shape on disk).
+    # CI passes the bare source tag (`vX.Y.Z`, no product prefix) straight
+    # through; the asset version token is that tag byte-for-byte (same contract
+    # as build.py resolve_version — one shape in, one shape on disk). A
+    # product-prefixed value is the artifact store tag shape and is rejected
+    # rather than stripped.
     if version.startswith(PRODUCT + "-v"):
-        version = version[len(PRODUCT) + 1:]
+        sys.exit(f"error: --version '{version}' is not a source-tag version — pass the "
+                 f"bare v<version> token (the '{PRODUCT}-' prefix belongs to the artifact "
+                 "store tag only)")
     if not version.startswith("v"):
         version = f"v{version}"
     langs = args.lang or LANGS
