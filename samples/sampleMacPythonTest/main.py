@@ -118,7 +118,7 @@ def load_sdk(explicit_lib=None):
 # ── cases ─────────────────────────────────────────────────────────────────────
 def case_version(km) -> Result:
     r = Result()
-    r.expected = "kylinmask/0.1.10"
+    r.expected = "kylinmask/0.1.11"
     r.actual = km.version()
     r.ok = r.actual == r.expected
     return r

@@ -42,7 +42,7 @@ class KylinMaskTest {
 
     @Test
     void versionIsSemver() {
-        assertEquals("kylinmask/0.1.10", KylinMask.version());
+        assertEquals("kylinmask/0.1.11", KylinMask.version());
     }
 
     @Test

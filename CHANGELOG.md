@@ -5,6 +5,18 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
 
 ## [Unreleased]
 
+## [0.1.11] — 2027-01-02
+
+### Changed (official release)
+- **No product code change since `0.1.10`.** This official release ships the same
+  product tree as `0.1.10`; every feature and fix listed below is included unchanged.
+- Restored the source-repo release-tag contract: the source tag is now the bare
+  annotated version `v0.1.11` (no product prefix); the `kylinmask-v<version>` tag is
+  the KylinArtifacts store tag created automatically by `kyart publish` (TODO-022).
+- Woodpecker release hub and GitHub SDK release asset selection now exclude macOS
+  AppleDouble sidecar files (`._*`), so the ten spurious `default._*` assets from
+  `v0.1.10` no longer appear.
+
 ## [0.1.10] — 2027-01-02
 
 ### Changed (official release)

@@ -217,7 +217,7 @@ Future<Result> runCase(String id) async {
     return skipped('native-load scenario is driven by scripts/e2e.py');
   }
   if (id == 'E2E-01') {
-    final r = Result()..expected = 'kylinmask/0.1.10';
+    final r = Result()..expected = 'kylinmask/0.1.11';
     r.actual = nativeVersion() ?? '';
     r.ok = r.actual == r.expected;
     return r;
