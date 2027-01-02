@@ -352,7 +352,7 @@ private func runCase(_ id: String) -> CaseResult {
         return skipped("link-time loader; covered by the build/link gate")
     case "E2E-01":
         var r = CaseResult()
-        r.expected = "kylinmask/0.1.9"
+        r.expected = "kylinmask/0.1.10"
         r.actual = version
         r.ok = r.actual == r.expected
         return r

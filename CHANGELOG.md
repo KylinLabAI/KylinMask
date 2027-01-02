@@ -5,6 +5,15 @@ semantic versioning (`MAJOR.MINOR.PATCH`).
 
 ## [Unreleased]
 
+## [0.1.10] — 2027-01-02
+
+### Changed (official release)
+- **No product code change since `0.1.9`.** This official release ships the same
+  product tree as `0.1.6`–`0.1.9`; every feature and fix listed below is included
+  unchanged. Changes since `0.1.9` are CI/build-script alignment and docs only.
+- The `v0.1.7`, `v0.1.8` and `v0.1.9` pipelines reached no channel; `v0.1.10` is
+  the next official release cut from the current `master`.
+
 ## [0.1.9] — 2026-12-16
 
 ### Changed (official release)

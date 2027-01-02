@@ -28,7 +28,7 @@ class E2ECases(private val assets: AssetManager) {
         }
         return try {
             when (id) {
-                "E2E-01" -> eq(id, "kylinmask/0.1.9", ai.kylinlab.kylinmask.KylinMask.version())
+                "E2E-01" -> eq(id, "kylinmask/0.1.10", ai.kylinlab.kylinmask.KylinMask.version())
                 "E2E-02" -> {
                     val cfg = ai.kylinlab.kylinmask.KylinMask.defaultConfig()
                     val masked = MaskEngine(cfg).use { it.mask("13812345678") }

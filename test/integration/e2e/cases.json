@@ -34,7 +34,7 @@
         "version"
       ],
       "nightly": false,
-      "expected": "kylinmask/0.1.9"
+      "expected": "kylinmask/0.1.10"
     },
     {
       "id": "E2E-02",
